@@ -30,6 +30,7 @@ class CoreViewController: UIViewController {
     var removingWalletForIncorrectPin = false
     var isRemovalInFlight = false
     var removalCarriedOnAfterBlock = false
+    var walletIsBeingRemoved = false
     var isContinuingStartWallet = false
     
     // Client details (bittrWallet now lives on BitcoinManager.shared)
