@@ -304,6 +304,7 @@ extension CoreViewController {
     }
     
     func performWalletReset() {
+        self.walletIsBeingRemoved = true
         self.hideSettings()
         self.fullViewCover.alpha = 0.8
         self.genericSpinner.startAnimating()
@@ -375,6 +376,7 @@ extension CoreViewController {
                     // than leaving the app half-reset for the rest of the session.
                     self.resettingPin = wasResettingPin
                     self.removingWalletForIncorrectPin = wasRemovingWalletForIncorrectPin
+                    self.walletIsBeingRemoved = false
                     if removalClaimed {
                         BitcoinManager.shared.endWalletRemoval()
                     }
@@ -411,6 +413,7 @@ extension CoreViewController {
                 self.pendingNotificationId = nil
                 self.pendingSuggestedSwapAmount = 0
                 self.payoutsWithInvoice.removeAll()
+                self.walletIsBeingRemoved = false
                 
                 // Hide signup view and launch create wallet flow.
                 Log.info("ResetApp - Launching signup after cleanup")
