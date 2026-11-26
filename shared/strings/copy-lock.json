@@ -232,9 +232,8 @@
       "texts": {},
       "why": "iOS notification permission alert. Android's wording differs, so the Android port needs its own matcher here rather than a shared one.",
       "flows": [
-        "shared/flows/features/buy_signup.yaml",
         "shared/flows/features/buy_signup_no_notifications.yaml",
-        "shared/flows/onboarding/happy_path_signup.yaml"
+        "shared/flows/helpers/register_iban.yaml"
       ]
     },
     {
@@ -480,6 +479,20 @@
       },
       "flows": [
         "shared/flows/features/send_swap_suggestion_lightning.yaml"
+      ]
+    },
+    {
+      "matcher": "We couldn't register this device for notifications.*",
+      "class": "copy",
+      "keys": [
+        "tokenregistrationfail"
+      ],
+      "texts": {
+        "tokenregistrationfail": "We couldn't register this device for notifications. Please check your internet connection and try again, or continue with regular payouts."
+      },
+      "why": "The alert register_iban.yaml answers with Try again when notification registration fails during signup.",
+      "flows": [
+        "shared/flows/helpers/register_iban.yaml"
       ]
     },
     {
