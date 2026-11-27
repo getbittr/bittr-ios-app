@@ -185,3 +185,9 @@ appId: ${APP_ID}
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: shared/docs/screenshots/bitcoin_map/08_back_to_user
+
+# Close the MapViewController, so the flow ends on Home.
+- tapOn:
+    id: "header.downButton"
+- assertVisible:
+    id: "home.headerLabel"
