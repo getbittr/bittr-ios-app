@@ -37,35 +37,41 @@ appId: ${APP_ID}
 env:
   SLOW_SYNC: "0"
 ---
-# Launch without clearState so existing wallet state is preserved across runs.
-# `-slowSync 0` is the normal case and means "off" (see the header note).
-- launchApp:
-    arguments:
-      slowSync: ${SLOW_SYNC}
-- runFlow: ../helpers/wait_for_launch.yaml
-
-# Auto-recover if no wallet exists yet (full onboarding lands on Home).
+# Start on Home without clearing state. If there is no wallet yet, create one
+# and complete the bittr signup (full onboarding lands on Home).
+# With SLOW_SYNC set, launch fresh with `-slowSync` instead (see the header note),
+# so step 0's header tap catches the held sync overlay.
 - runFlow:
     when:
-      visible:
-        id: "signup.create.start.createWalletButton"
-    file: ../onboarding/happy_path_wallet.yaml
+      true: ${SLOW_SYNC != '0'}
+    commands:
+      - launchApp:
+          arguments:
+            slowSync: ${SLOW_SYNC}
+      - runFlow: ../helpers/wait_for_launch.yaml
+      - runFlow:
+          when:
+            visible:
+              id: "signup.create.start.createWalletButton"
+          file: ../onboarding/happy_path_wallet.yaml
+      - runFlow:
+          when:
+            visible:
+              id: "signup.create.ready.topLabelOne"
+          file: ../onboarding/happy_path_signup.yaml
+      - runFlow:
+          when:
+            visible:
+              id: "unlock.topLabel"
+          file: ../helpers/unlock.yaml
+      - assertVisible:
+          id: "home.headerLabel"
 - runFlow:
     when:
-      visible:
-        id: "signup.create.ready.topLabelOne"
-    file: ../onboarding/happy_path_signup.yaml
-
-# If the app launched into the PIN unlock screen (existing wallet), enter PIN.
-- runFlow:
-    when:
-      visible:
-        id: "unlock.topLabel"
-    file: ../helpers/unlock.yaml
-
-# Should be on Home now.
-- assertVisible:
-    id: "home.headerLabel"
+      true: ${SLOW_SYNC == '0'}
+    file: ../helpers/start_on_home.yaml
+    env:
+      ONBOARDING: create
 
 # As soon as the PIN view has lowered and Home is up, tap the syncing-status
 # header button (it overlays the spinner) — done as early as possible to catch
