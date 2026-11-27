@@ -11,17 +11,24 @@ import LDKNode
 class CoreViewController: UIViewController {
     
     // App start booleans
+    private var isAwaitingProtectedData = false
+    private var walletIsOnDevice = false
+    var launchAnimationHasPlayed = false
+    private var didCheckWalletRemoval = false
     var userHasSignedIn = false
     var walletHasSynced = false
-    // True while checkWalletAvailability is waiting for the Keychain to become
-    // readable (device locked / transient read error) before it decides.
-    private var isAwaitingProtectedData = false
+    
+    // Backgrounded app
+    var backgroundedAt:Date?
+    var deferredPresentation:(() -> Void)? // A screen someone asked for while the PIN was up.
+    var privacyCover:UIView? // Hides the wallet from the app switcher snapshot.
+    var lockedDuringSignup = false
     
     // Pin reset
     var resettingPin = false
     var removingWalletForIncorrectPin = false
     var isRemovalInFlight = false
-
+    
     // True while continueStartWallet's post-start work is running. Several
     // startWallet callers can be attached to a single node start, and they all
     // get told when it finishes — but that work is global, not per-caller.
@@ -45,6 +52,7 @@ class CoreViewController: UIViewController {
     
     // Other VCs
     var homeVC:HomeViewController?
+    var pinVC:PinViewController?
     var settingsVC:SettingsViewController?
     var signupVC:SignupViewController?
     var buyVC:BuyViewController?
@@ -82,6 +90,8 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var logoViewWidth: NSLayoutConstraint!
     @IBOutlet weak var finalLogo: UIImageView!
     var logoHasMovedUp = false
+    var pinIsMissing = false
+    var currentPage:CurrentPage = .signup
     
     // Year view
     @IBOutlet weak var yearView: UIView!
@@ -91,10 +101,12 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var homeContainerView: UIView!
     @IBOutlet weak var homeContainerViewLeading: NSLayoutConstraint!
     @IBOutlet weak var homeContainerViewTrailing: NSLayoutConstraint!
+    @IBOutlet weak var homeContainerTop: NSLayoutConstraint!
     @IBOutlet weak var infoContainerView: UIView!
     
     // Menu bar elements
     @IBOutlet weak var menuBarContainer: UIView!
+    @IBOutlet weak var menuBarBottom: NSLayoutConstraint!
     @IBOutlet weak var selectedView: UIView!
     @IBOutlet weak var selectedViewLeading: NSLayoutConstraint!
     @IBOutlet weak var selectedViewTrailing: NSLayoutConstraint!
@@ -114,12 +126,12 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var pinContainerView: UIView!
     @IBOutlet weak var signupContainerView: UIView!
     @IBOutlet weak var signupBottom: NSLayoutConstraint!
-    @IBOutlet weak var blackSignupBackground: UIView!
     @IBOutlet weak var pinBottom: NSLayoutConstraint!
     
     // Syncing status
     @IBOutlet weak var statusConversion: UILabel!
     @IBOutlet weak var statusLightning: UILabel!
+    @IBOutlet weak var statusSync: UILabel!
     @IBOutlet weak var statusFinal: UILabel!
     @IBOutlet weak var syncStack: UIView!
     @IBOutlet weak var syncViewBottom: NSLayoutConstraint!
@@ -129,9 +141,14 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var statusView: UIView!
     @IBOutlet weak var spinnerConversion: UIActivityIndicatorView!
     @IBOutlet weak var spinnerLDK: UIActivityIndicatorView!
+    @IBOutlet weak var spinnerSync: UIActivityIndicatorView!
     @IBOutlet weak var spinnerFinal: UIActivityIndicatorView!
     @IBOutlet weak var checkmarkConversion: UIImageView!
     @IBOutlet weak var checkmarkLDK: UIImageView!
+    @IBOutlet weak var checkmarkSync: UIImageView!
+    @IBOutlet weak var problemConversion: UIImageView!
+    @IBOutlet weak var problemLDK: UIImageView!
+    @IBOutlet weak var problemSync: UIImageView!
     @IBOutlet weak var checkmarkFinal: UIImageView!
     
     // Generic spinner
@@ -143,8 +160,6 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var settingsBackgroundButton: UIButton!
     @IBOutlet weak var settingsContainer: UIView!
     @IBOutlet weak var settingsContainerTop: NSLayoutConstraint!
-    // Open-position constant of settingsContainerTop, set by showSettings and
-    // used by the swipe-to-dismiss handler (handleSettingsPan).
     var settingsOpenConstant: CGFloat = 0
 
     override func viewDidLoad() {
@@ -165,17 +180,42 @@ class CoreViewController: UIViewController {
 
         // Check wallet.
         self.checkWalletAvailability()
+        
+        // Watch for the app being backgrounded.
+        NotificationCenter.default.addObserver(self, selector: #selector(self.appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
     
     @objc func checkWalletAvailability() {
         // Decide which screen the launch ends on based on whether a wallet exists.
         
-        switch CacheManager.walletSecretsPresence() {
+        self.pinIsMissing = false
+        var presence = CacheManager.walletSecretsPresence()
+        if presence == .pinMissing, CacheManager.getFailedPinAttempts() >= 10 {
+            // A locked-out wallet is removed on launch, so there is no PIN to set.
+            presence = .present
+        }
+        switch presence {
         case .present:
             Log.info("Wallet is available.")
             self.finishAwaitingProtectedDataIfNeeded()
             self.signupContainerView.alpha = 0
             self.pinContainerView.alpha = 1
+            self.currentPage = .pin
+            
+        case .pinMissing:
+            Log.info("Wallet is available, but its PIN is missing.")
+            self.finishAwaitingProtectedDataIfNeeded()
+            self.signupContainerView.alpha = 1
+            self.pinContainerView.alpha = 0
+            // Setting a new PIN requires the wallet's recovery phrase.
+            self.resettingPin = true
+            // Explained by checkWalletRemoval, so it doesn't compete with a removal alert.
+            self.pinIsMissing = true
+            self.launchSignup(onPage: 2, checkConnection: false)
+            self.currentPage = .signup
             
         case .absent:
             Log.info("No wallet on this device.")
@@ -183,13 +223,17 @@ class CoreViewController: UIViewController {
             self.signupContainerView.alpha = 1
             self.pinContainerView.alpha = 0
             // Clear any stale cached client data and show the create-wallet flow.
-            CacheManager.deleteClientInfo()
+            self.forgetWallet()
             self.launchSignup(onPage: 3)
+            self.currentPage = .signup
             
         case .unavailable:
             Log.info("The Keychain could not be read.")
             self.presentKeychainUnavailable()
         }
+        
+        self.walletIsOnDevice = presence == .present || presence == .pinMissing
+        self.checkWalletRemovalIfReady()
     }
     
     private func presentKeychainUnavailable() {
@@ -198,13 +242,14 @@ class CoreViewController: UIViewController {
         self.pinContainerView.alpha = 1
         self.fullViewCover.alpha = 0.8
         self.genericSpinner.startAnimating()
+        self.currentPage = .pin
         
         if !self.isAwaitingProtectedData {
             self.isAwaitingProtectedData = true
             NotificationCenter.default.addObserver(self, selector: #selector(self.checkWalletAvailability), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         }
         
-        self.showAlert(title: Language.getWord(withID: "keychainunavailabletitle"), message: Language.getWord(withID: "keychainunavailable"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.checkWalletAvailability() }])
+        self.showKeychainUnavailableAlert { self.checkWalletAvailability() }
     }
     
     private func finishAwaitingProtectedDataIfNeeded() {
@@ -213,6 +258,14 @@ class CoreViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         self.fullViewCover.alpha = 0
         self.genericSpinner.stopAnimating()
+        self.hideAlert()
+    }
+    
+    // Runs checkWalletRemoval once per launch, as soon as a wallet is known to be on the device and the launch animation has played.
+    func checkWalletRemovalIfReady() {
+        guard self.walletIsOnDevice, self.launchAnimationHasPlayed, !self.didCheckWalletRemoval else { return }
+        self.didCheckWalletRemoval = true
+        self.checkWalletRemoval()
     }
     
     func checkWalletRemoval() {
@@ -230,7 +283,26 @@ class CoreViewController: UIViewController {
         } else if CacheManager.walletRemovalIsInProgress() {
             Log.info("A wallet removal was left in progress — offering to resume it on launch.")
             self.showAlert(title: Language.getWord(withID: "removewalletfromdevice"), message: Language.getWord(withID: "removalinprogress"), buttons: [.action(Language.getWord(withID: "cancel")) { self.cancelWalletRemoval() }, .action(Language.getWord(withID: "removewalletfromdevice")) { self.resumeWalletRemoval() }])
+        } else if self.pinIsMissing {
+            self.showPinMissingAlert()
         }
+    }
+    
+    // Deletes the wallet's stored details and secrets, and the in-memory details read from them.
+    // Main thread only, since the UI reads the in-memory details.
+    func forgetWallet() {
+        CacheManager.deleteClientInfo()
+        BitcoinManager.shared.bittrWallet = CacheManager.parseDevice()
+    }
+    
+    func showPinMissingAlert(then followUp: (() -> Void)? = nil) {
+        let okay = Language.getWord(withID: "okay")
+        let button = followUp.map { AlertButton.action(okay, $0) } ?? AlertButton.dismiss(okay)
+        self.showAlert(title: Language.getWord(withID: "pinmissing"), message: Language.getWord(withID: "pinmissing2"), buttons: [button])
+    }
+    
+    func showKeychainUnavailableAlert(retry: @escaping () -> Void) {
+        self.showAlert(title: Language.getWord(withID: "keychainunavailabletitle"), message: Language.getWord(withID: "keychainunavailable"), buttons: [.action(Language.getWord(withID: "tryagain"), retry)])
     }
     
     override func viewWillDisappear(_ animated: Bool) {

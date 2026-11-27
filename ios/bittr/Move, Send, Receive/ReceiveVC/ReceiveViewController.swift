@@ -25,15 +25,12 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
     @IBOutlet weak var boltStack: UIView!
     @IBOutlet weak var boltStackWidth: NSLayoutConstraint! // 0 or 19
     @IBOutlet weak var addressTitle: UILabel!
-    @IBOutlet weak var addressLabel: UILabel!
     @IBOutlet weak var cardsStack: UIView!
     @IBOutlet weak var iconQuestion: UIImageView!
     @IBOutlet weak var questionButton: UIButton!
     
     // Lower address
-    @IBOutlet weak var lowerAddressStack: UIView!
-    @IBOutlet weak var lowerAddressStackHeight: NSLayoutConstraint!
-    @IBOutlet weak var lowerAddressLabel: UILabel!
+    @IBOutlet weak var lowerAddressLabel: GroupedLabel!
     
     // Copy
     @IBOutlet weak var copyIcon: UIImageView!
@@ -105,7 +102,12 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
     
     // Type
     var currentType:TransactionType = .onchain
+    var copyWhenCodeIsReady = false
     var currentCopyableText = ""
+    // What the shown code was made from, so that any change to it makes the code again.
+    var codeInputs:ReceiveInputs?
+    // Counts up with every request for a code, so a request that has been replaced never shows its result.
+    var codeRequest = 0
     
     var keyboardIsActive = false
     var maximumReceivableLNSats:Int?
@@ -132,8 +134,7 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         self.selectCurrency(.satoshis)
         
         self.addressTitle.accessibilityIdentifier = TestID.Receive.addressTitle
-        self.addressLabel.accessibilityIdentifier = TestID.Receive.addressLabel
-        self.lowerAddressLabel.accessibilityIdentifier = TestID.Receive.invoiceLabel
+        self.lowerAddressLabel.accessibilityIdentifier = TestID.Receive.addressLabel
         self.qrImageView.accessibilityIdentifier = TestID.Receive.qrImageView
         self.qrSpinner.accessibilityIdentifier = TestID.Receive.qrSpinner
         self.questionButton.accessibilityIdentifier = TestID.Receive.questionButton
@@ -165,41 +166,44 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         }
     }
     
-    func setLabels(for type:TransactionType, newAddress:Bool = false) async {
+    func setLabels(for type:TransactionType, newAddress:Bool = false, request:Int, inputs:ReceiveInputs) async {
         DispatchQueue.main.async {
+            guard request == self.codeRequest else { return }
             self.updateCards(for: type)
-            self.currentType = type
         }
         
-        // Gather
-        let onchainAddress:String = {
+        // Gather. Nil when there is no address, so nothing stands in for one in a code.
+        let onchainAddress:String? = {
             if type == .onchain || type == .bitcoinqr {
                 if newAddress {
                     let nextUnusedAddress = BitcoinManager.shared.bittrWallet.onchainAddresses?.getNextUnusedAddress()
                     if nextUnusedAddress == nil {
-                        self.showAlert(title: Language.getWord(withID: "address"), message: Language.getWord(withID: "noaddressavailable"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                        DispatchQueue.main.async {
+                            guard request == self.codeRequest else { return }
+                            self.showAlert(title: Language.getWord(withID: "address"), message: Language.getWord(withID: "noaddressavailable"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                        }
                     }
-                    return nextUnusedAddress ?? self.getCachedOnchainAddress() ?? Language.getWord(withID: "unavailable")
+                    return nextUnusedAddress ?? self.getCachedOnchainAddress()
                 } else {
-                    return self.getCachedOnchainAddress() ?? Language.getWord(withID: "unavailable")
+                    return self.getCachedOnchainAddress()
                 }
             } else {
-                return ""
+                return nil
             }
         }()
         
-        let enteredDescription = (self.bothDescriptionTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        let enteredDescription = inputs.description
         
         // Read the entered amount once, as whole satoshis, and derive everything else from it.
+        let enteredAmount = inputs.amount
         let amountInSatoshis:Int? = {
-            let enteredAmount = (self.bothAmountTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !enteredAmount.isEmpty else {
+            guard let currency = inputs.currency else {
                 // No amount has been entered. Create a zero invoice.
                 return nil
             }
             
             // An amount has been entered. Convert the selected currency to satoshis.
-            switch self.selectedCurrency {
+            switch currency {
             case .satoshis:
                 return enteredAmount.parsedUserAmount(allowingFraction: false)?.satoshis()
             case .bitcoin:
@@ -214,10 +218,12 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
                 return (fiatAmount / rate).satoshisFromBitcoin()
             }
         }()
-        let amountInBTC:CGFloat? = amountInSatoshis.map { $0.inBTC() }
+        // An amount that can't be read, or comes to 0 satoshis, gets no code, rather than one without the amount.
+        let amountIsInvalid = !enteredAmount.isEmpty && (amountInSatoshis ?? 0) == 0
+        let rateIsMissing = inputs.currency == .currency && BitcoinManager.shared.bittrWallet.getCorrectBitcoinValue().currentValue <= 0
         
-        let lightningInvoice:String = await {
-            guard !(type == .onchain || type == .lnurl) else {
+        let lightningInvoice:String? = await {
+            guard !(type == .onchain || type == .lnurl), !amountIsInvalid else {
                 return nil
             }
             
@@ -225,29 +231,38 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
                 return await self.getZeroInvoice(enteredDescription: enteredDescription)
             }
             return await self.getRegularInvoice(amountMsat: UInt64(amountInSatoshis) * 1_000, description: enteredDescription, expirySecs: 3600)
-        }() ?? Language.getWord(withID: "unavailable")
+        }()
         
-        var amountText:String = ""
-        var labelText:String = ""
-        
-        if amountInBTC != nil {
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .decimal
-            formatter.minimumFractionDigits = 0
-            formatter.maximumFractionDigits = 8
-            formatter.usesGroupingSeparator = false
-            amountText = "?amount=\(formatter.string(from: amountInBTC! as NSNumber)!)".replacingOccurrences(of: ",", with: ".")
+        // Written out from whole satoshis in ASCII digits, so neither rounding nor the phone's locale can change it.
+        let amount:String? = amountInSatoshis.map { satoshis in
+            var fraction = String(format: "%08ld", satoshis % Bitcoin.satoshisPerBitcoin)
+            while fraction.hasSuffix("0") {
+                fraction.removeLast()
+            }
+            let wholeBitcoin = String(satoshis / Bitcoin.satoshisPerBitcoin)
+            return fraction.isEmpty ? wholeBitcoin : wholeBitcoin + "." + fraction
         }
-        if enteredDescription != "" {
-            labelText = "&label=\(enteredDescription)"
+        let amountText = amount.map { "?amount=\($0)" } ?? ""
+        var bitcoinQRParameters = amount.map { ["amount=\($0)"] } ?? []
+        // Only unreserved characters stay as typed, so no label can end its parameter or the URI early.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        if enteredDescription != "", let label = enteredDescription.addingPercentEncoding(withAllowedCharacters: unreserved) {
+            bitcoinQRParameters.append("label=\(label)")
         }
         
-        let bitcoinQR:String = "bitcoin:\(onchainAddress)\(amountText)\(labelText)&lightning=\(lightningInvoice)"
+        // The Bitcoin QR needs both halves, so without either it isn't made at all.
+        var bitcoinQR:String?
+        if let onchainAddress, let lightningInvoice {
+            bitcoinQRParameters.append("lightning=\(lightningInvoice)")
+            // The first parameter follows a question mark, with or without an amount.
+            bitcoinQR = "bitcoin:\(onchainAddress)?" + bitcoinQRParameters.joined(separator: "&")
+        }
         
-        let userLightningURL = self.userLNURL()
-        let lnurl = userLightningURL ?? Language.getWord(withID: "unavailable")
+        let lnurl = self.userLNURL()
         
         DispatchQueue.main.async {
+            
+            guard request == self.codeRequest else { return }
             
             // Show lightning bolt.
             switch type {
@@ -262,52 +277,73 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
                 self.boltStackWidth.constant = 19
             }
             
-            // Set labels. Optional: an unavailable LNURL has no QR (see .lnurl).
-            let qrCode:UIImage?
+            // Set labels, and the code's content only from data that is there.
+            var qrContent:String?
+            // Never truncate an onchain address.
+            self.lowerAddressLabel.numberOfLines = type == .onchain ? 0 : 3
             switch type {
             case .onchain:
                 self.addressTitle.text = Language.getWord(withID: "address")
-                self.addressLabel.text = onchainAddress + amountText
-                self.lowerAddressLabel.text = ""
-                qrCode = "bitcoin:\(onchainAddress)\(amountText)".uppercased().toBigQRCode()!
-                self.hideLowerAddress()
-                self.currentCopyableText = amountText.isEmpty
-                    ? onchainAddress
-                    : "bitcoin:\(onchainAddress)\(amountText)"
+                if let onchainAddress {
+                    self.lowerAddressLabel.text = onchainAddress.inGroupsOfFour() + (amountText.isEmpty ? "" : "\n" + amountText)
+                    self.lowerAddressLabel.font = .monospacedSystemFont(ofSize: 15, weight: .bold)
+                    qrContent = "bitcoin:\(onchainAddress)\(amountText)".uppercased()
+                    self.currentCopyableText = amountText.isEmpty
+                        ? onchainAddress
+                        : "bitcoin:\(onchainAddress)\(amountText)"
+                }
             case .lightning:
                 self.addressTitle.text = Language.getWord(withID: "invoice")
-                self.addressLabel.text = ""
-                self.lowerAddressLabel.text = lightningInvoice
-                qrCode = "lightning:\(lightningInvoice)".uppercased().toBigQRCode()!
-                self.showLowerAddress()
-                self.currentCopyableText = lightningInvoice
+                if let lightningInvoice {
+                    self.lowerAddressLabel.font = .monospacedSystemFont(ofSize: 15, weight: .bold)
+                    self.lowerAddressLabel.setGroupedText(lightningInvoice, lines: 3)
+                    qrContent = "lightning:\(lightningInvoice)".uppercased()
+                    self.currentCopyableText = lightningInvoice
+                }
             case .bitcoinqr:
                 self.addressTitle.text = Language.getWord(withID: "bitcoinqr")
-                self.addressLabel.text = ""
-                self.lowerAddressLabel.text = bitcoinQR.replacingOccurrences(of: "?", with: "?\u{2060}")
-                qrCode = bitcoinQR.toBigQRCode()!
-                self.showLowerAddress()
-                self.currentCopyableText = bitcoinQR
+                if let bitcoinQR {
+                    // Decoded only on screen.
+                    self.lowerAddressLabel.text = (bitcoinQR.removingPercentEncoding ?? bitcoinQR).replacingOccurrences(of: "?", with: "?\u{2060}")
+                    self.lowerAddressLabel.font = UIFont(name: "Gilroy-Bold", size: 16)
+                    qrContent = bitcoinQR
+                    self.currentCopyableText = bitcoinQR
+                }
             case .lnurl:
                 self.addressTitle.text = Language.getWord(withID: "url")
-                self.addressLabel.text = lnurl
-                self.lowerAddressLabel.text = ""
-                // Don't build a QR for an unavailable address — it would encode
-                // the literal word "Unavailable". Leave it empty in that case.
-                qrCode = userLightningURL != nil ? lnurl.toBigQRCode() : nil
-                self.hideLowerAddress()
-                self.currentCopyableText = lnurl
+                if let lnurl {
+                    self.lowerAddressLabel.text = lnurl
+                    self.lowerAddressLabel.font = UIFont(name: "Gilroy-Bold", size: 16)
+                    qrContent = lnurl
+                    self.currentCopyableText = lnurl
+                }
             }
-
+            
+            if amountIsInvalid {
+                qrContent = nil
+            }
+            if qrContent == nil {
+                self.lowerAddressLabel.text = Language.getWord(withID: rateIsMissing ? "receivenorate" : amountIsInvalid ? "receiveinvalidamount" : "unavailable")
+                self.lowerAddressLabel.font = UIFont(name: "Gilroy-Bold", size: 16)
+                self.currentCopyableText = ""
+            }
+            let qrCode = qrContent?.toBigQRCode()
+            
+            // Read without the groups' spaces, by VoiceOver and the flows alike.
+            self.lowerAddressLabel.accessibilityLabel = self.currentCopyableText.isEmpty ? nil : self.currentCopyableText
             self.qrImageView.image = qrCode
 
             // Hide the QR view entirely when there's nothing to encode.
             self.qrImageView.alpha = qrCode != nil ? 1 : 0
-            self.addressLabel.alpha = 1
             self.lowerAddressLabel.alpha = 1
             self.addressTitle.alpha = 1
             self.iconQuestion.alpha = 1
             self.qrSpinner.stopAnimating()
+            
+            if self.copyWhenCodeIsReady {
+                self.copyWhenCodeIsReady = false
+                self.copyCode()
+            }
         }
     }
     
@@ -419,6 +455,17 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
     }
     
     @IBAction func copyTapped(_ sender: UIButton) {
+        // An edit that isn't in the code yet makes the code again, and the new code is copied once it's ready.
+        self.view.endEditing(true)
+        guard self.currentInputs() == self.codeInputs, !self.currentCopyableText.isEmpty else {
+            self.copyWhenCodeIsReady = true
+            return
+        }
+        self.copyCode()
+    }
+    
+    func copyCode() {
+        guard !self.currentCopyableText.isEmpty else { return }
         let copyingText = self.currentCopyableText
         UIPasteboard.general.string = copyingText
         self.showAlert(id: TestID.Alert.copied, title: Language.getWord(withID: "copied"), message: copyingText, buttons: [.dismiss(Language.getWord(withID: "okay"))])
@@ -438,6 +485,7 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         self.view.endEditing(true)
         if self.amountStack.alpha == 1 {
             self.hideAmountStack()
+            self.makeCodeAgainIfInputsChanged()
         } else {
             self.showAmountStack()
         }
@@ -453,9 +501,16 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         
         if type != self.currentType {
             self.hideAmountStack()
+            self.copyWhenCodeIsReady = false
         }
+        self.currentType = type
+        // Read once, here, so the code is made from exactly the inputs Copy compares with later.
+        let inputs = self.currentInputs()
+        self.codeInputs = inputs
+        self.codeRequest += 1
+        let request = self.codeRequest
+        self.currentCopyableText = ""
         self.qrImageView.alpha = 0
-        self.addressLabel.alpha = 0
         self.addressTitle.alpha = 0
         self.lowerAddressLabel.alpha = 0
         self.boltStack.alpha = 0
@@ -466,7 +521,6 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         // address — manageOnchainAddresses() calls onchainAddressesReady() when it
         // sets onchainAddressesVerified, which re-enters this method.
         if (type == .onchain || type == .bitcoinqr) && !newAddress && BitcoinManager.shared.bittrWallet.onchainAddressesVerified == false {
-            self.currentType = type
             self.updateCards(for: type)
             
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -482,7 +536,8 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
 
         let delay:Double = withoutAnimation ? 0 : 0.7
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            Task { await self.setLabels(for: type, newAddress: newAddress) }
+            guard request == self.codeRequest else { return }
+            Task { await self.setLabels(for: type, newAddress: newAddress, request: request, inputs: inputs) }
         }
     }
     
@@ -546,10 +601,16 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         let bitcoinValue = BitcoinManager.shared.bittrWallet.getCorrectBitcoinValue()
         self.showAlert(title: Language.getWord(withID: "selectcurrency"), message: Language.getWord(withID: "selectcurrencymessage"), buttons: [
             .dismiss(Language.getWord(withID: "cancel")),
-            .action(bitcoinValue.chosenCurrency) { self.selectCurrency(.currency) },
-            .action("Satoshis") { self.selectCurrency(.satoshis) },
-            .action("Bitcoin") { self.selectCurrency(.bitcoin) }
+            .action(bitcoinValue.chosenCurrency) { self.chooseCurrency(.currency) },
+            .action("Satoshis") { self.chooseCurrency(.satoshis) },
+            .action("Bitcoin") { self.chooseCurrency(.bitcoin) }
         ])
+    }
+    
+    func chooseCurrency(_ type:SelectedCurrency) {
+        // The entered number keeps its digits and now counts in the new unit, as on Send.
+        self.selectCurrency(type)
+        self.makeCodeAgainIfInputsChanged()
     }
     
     func selectCurrency(_ type:SelectedCurrency) {
@@ -572,7 +633,55 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         self.view.endEditing(true)
         self.bothAmountButton.alpha = 1
         self.bothDescriptionButton.alpha = 1
-        self.alertTapped(for: self.currentType)
+    }
+    
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        if textField == self.bothDescriptionTextField, let text = textField.text, text.utf8.count > 100 {
+            textField.text = text.prefix(utf8Bytes: 100)
+        }
+        // Checked on the next turn, so a button that ends editing and then clears the fields makes one code, not two.
+        DispatchQueue.main.async {
+            // A screen that is going away needs no new code, unless the user cancels the swipe down.
+            if self.isBeingDismissed, let coordinator = self.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { context in
+                    if context.isCancelled {
+                        self.makeCodeAgainIfInputsChanged()
+                    }
+                }
+            } else if self.view.window != nil {
+                self.makeCodeAgainIfInputsChanged()
+            }
+        }
+    }
+    
+    func currentInputs() -> ReceiveInputs {
+        let amount = (self.bothAmountTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = (self.bothDescriptionTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return ReceiveInputs(amount: amount, description: description, currency: amount.isEmpty ? nil : self.selectedCurrency)
+    }
+    
+    func makeCodeAgainIfInputsChanged() {
+        if self.currentInputs() != self.codeInputs {
+            self.alertTapped(for: self.currentType)
+        }
+    }
+    
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        
+        guard textField == self.bothDescriptionTextField, textField.markedTextRange == nil else { return true }
+        guard let text = textField.text, let textRange = Range(range, in: text) else { return false }
+        
+        // Counted in bytes, which is what the description costs in the Bitcoin QR, so that code always fits.
+        let remainingBytes = 100 - text.replacingCharacters(in: textRange, with: "").utf8.count
+        guard string.utf8.count > remainingBytes else { return true }
+        
+        // A paste that doesn't fit is cut to what does, rather than ignored.
+        let fitting = string.prefix(utf8Bytes: remainingBytes)
+        textField.text = text.replacingCharacters(in: textRange, with: fitting)
+        if let cursor = textField.position(from: textField.beginningOfDocument, offset: range.location + (fitting as NSString).length) {
+            textField.selectedTextRange = textField.textRange(from: cursor, to: cursor)
+        }
+        return false
     }
     
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -651,22 +760,6 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
         return nil
     }
     
-    func showLowerAddress() {
-        NSLayoutConstraint.deactivate([self.lowerAddressStackHeight])
-        self.lowerAddressStackHeight = NSLayoutConstraint(item: self.lowerAddressStack, attribute: .height, relatedBy: .greaterThanOrEqual, toItem: nil, attribute: .notAnAttribute, multiplier: 1, constant: 0)
-        NSLayoutConstraint.activate([self.lowerAddressStackHeight])
-        self.lowerAddressStack.alpha = 1
-        self.view.layoutIfNeeded()
-    }
-    
-    func hideLowerAddress() {
-        NSLayoutConstraint.deactivate([self.lowerAddressStackHeight])
-        self.lowerAddressStackHeight = NSLayoutConstraint(item: self.lowerAddressStack, attribute: .height, relatedBy: .equal, toItem: nil, attribute: .notAnAttribute, multiplier: 1, constant: 0)
-        NSLayoutConstraint.activate([self.lowerAddressStackHeight])
-        self.lowerAddressStack.alpha = 0
-        self.view.layoutIfNeeded()
-    }
-    
     func showAmountStack() {
         UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseInOut) {
             if self.currentType == .onchain {
@@ -709,6 +802,8 @@ class ReceiveViewController: UIViewController, UITextFieldDelegate, UIContextMen
             }
             
             let shareAction = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                self.view.endEditing(true)
+                guard self.currentInputs() == self.codeInputs, !self.currentCopyableText.isEmpty else { return }
                 let items: [Any] = [self.currentCopyableText, (self.qrImageView.image as Any)].compactMap { $0 }
                 let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
                 self.present(vc, animated: true)
@@ -724,4 +819,22 @@ enum TransactionType {
     case lightning
     case bitcoinqr
     case lnurl
+}
+
+struct ReceiveInputs: Equatable {
+    let amount:String
+    let description:String
+    let currency:SelectedCurrency?
+}
+
+private extension String {
+    
+    func prefix(utf8Bytes limit:Int) -> String {
+        var prefix = ""
+        for character in self {
+            guard prefix.utf8.count + String(character).utf8.count <= limit else { break }
+            prefix.append(character)
+        }
+        return prefix
+    }
 }

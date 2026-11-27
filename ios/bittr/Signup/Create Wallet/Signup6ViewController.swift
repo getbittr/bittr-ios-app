@@ -11,7 +11,7 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
 
     // View for user to confirm their new pin.
     var coreVC:CoreViewController?
-    var signupVC:SignupViewController?
+    weak var signupVC:SignupViewController?
     
     var previousPIN:String?
     
@@ -40,20 +40,23 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
         if let actualPreviousPin = self.previousPIN {
             if actualPreviousPin == enteredPin {
                 // Pin is correct.
-                self.signupVC?.coreVC?.userHasSignedIn = true
+                
+                // Store pin in cache.
+                do {
+                    try CacheManager.storePin(pin: actualPreviousPin)
+                } catch {
+                    self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "pinsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    return
+                }
+                
+                self.signupVC?.coreVC?.didSignIn()
                 self.signupVC?.enteredPin = ""
                 
                 // Move to next page.
                 self.signupVC?.moveToPage(9)
                 
-                // Store pin in cache.
-                CacheManager.storePin(pin: actualPreviousPin)
-                
                 // Count successful wallet creation.
                 SentryManager.countMetric("app.launch.newwallet.success")
-                
-                // Start wallet.
-                self.signupVC?.coreVC?.startWallet()
             } else {
                 // Pin is incorrect.
                 self.showAlert(id: TestID.Alert.incorrectPin, title: Language.getWord(withID: "incorrectpin"), message: Language.getWord(withID: "repeatnumber"), buttons: [.dismiss(Language.getWord(withID: "okay"))])

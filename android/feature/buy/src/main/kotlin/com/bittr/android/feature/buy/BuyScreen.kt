@@ -303,8 +303,8 @@ private fun BuyCards(state: BuyUiState, controller: BuyController, onDown: () ->
                 icon = painterResource(R.drawable.buy_header_piggy),
                 title = BuyStrings.BUY_BITCOIN,
                 onDown = onDown,
-                titleTestTag = TestID.Buy.headerLabel,
-                downTestTag = TestID.Buy.downButton,
+                titleTestTag = TestID.Header.titleLabel,
+                downTestTag = TestID.Header.downButton,
             )
             if (state.refreshing) {
                 BittrSpinner(

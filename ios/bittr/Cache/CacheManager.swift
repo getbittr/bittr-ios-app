@@ -7,6 +7,7 @@
 
 import UIKit
 import CryptoKit
+import WidgetKit
 
 class CacheManager: NSObject {
     
@@ -17,6 +18,8 @@ class CacheManager: NSObject {
         CacheStore.remove(CacheKeys.lastAddress)
         CacheStore.remove(CacheKeys.lightningTransactions)
         CacheStore.remove(CacheKeys.onchainAddresses)
+        CacheStore.remove(CacheKeys.lastBdkFullScan)
+        CacheStore.remove(CacheKeys.bdkRebuildRequested)
         CacheStore.remove(CacheKeys.channelFundingOutpoint)
         CacheStore.remove(CacheKeys.channelClosureTxIDs)
         
@@ -28,12 +31,19 @@ class CacheManager: NSObject {
         // Remove the secrets from the Keychain.
         SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
         SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "pin"))
+        SecureStore.remove(account: pendingCreationAccount)
         
         // Clear the ongoing-swap record and sweep the per-swap refund keys out of the Keychain.
         CacheStore.remove(CacheKeys.ongoingSwap)
         SecureStore.removeAll(accountPrefix: "swapkey_")
         
+        // Only once the secrets are gone, so an interrupted removal resumes at the next launch.
+        CacheStore.remove(CacheKeys.walletRemovalInProgress)
+        
         self.resetFailedPinAttempts()
+        
+        // Take the old wallet's lightning address off the widget.
+        self.publishToWidget()
     }
     
     
@@ -82,7 +92,22 @@ class CacheManager: NSObject {
         // Create Bittr wallet.
         let bittrWallet = BittrWallet()
         bittrWallet.ibanEntities = storedIbans()
+        publishToWidget()
         return bittrWallet
+    }
+    
+    // Hand the widget the values it can't reach on its own. Its own
+    // UserDefaults.standard is the extension's container, so these go through
+    // the app group instead. Cheap, so it just runs whenever either could have
+    // changed rather than trying to detect that.
+    static func publishToWidget() {
+        
+        let lightningAddress = storedIbans().first(where: { !$0.lightningAddressUsername.isEmpty })?.lightningAddressUsername
+        
+        // Only when something moved: a reload makes the widget fetch both price
+        // endpoints, and parseDevice publishes on every launch.
+        guard WidgetShare.write(currency: CacheStore.value(for: CacheKeys.currency), lightningAddress: lightningAddress) else { return }
+        WidgetCenter.shared.reloadAllTimelines()
     }
     
     static func addIban(iban:IbanEntity) {
@@ -90,9 +115,12 @@ class CacheManager: NSObject {
         var ibans = storedIbans()
         
         if let existing = ibans.first(where: { $0.id == iban.id }) {
-            // Known IBAN: the caller only supplies these two.
+            // Known IBAN: the caller only supplies these, and the initiative confirmation once there is one.
             existing.yourIbanNumber = iban.yourIbanNumber
             existing.yourEmail = iban.yourEmail
+            if let initiativeConfirmedAt = iban.initiativeConfirmedAt {
+                existing.initiativeConfirmedAt = initiativeConfirmedAt
+            }
         } else {
             ibans += [iban]
         }
@@ -107,6 +135,7 @@ class CacheManager: NSObject {
 
     private static func storeIbans(_ ibans:[IbanEntity]) {
         CacheStore.encode(ibans.sorted { $0.order < $1.order }, for: CacheKeys.device)
+        publishToWidget()
     }
     
     private static func updateIban(id:String, _ change:(IbanEntity) -> Void) {
@@ -122,12 +151,6 @@ class CacheManager: NSObject {
     
     static func setPaymentMode(ibanID:String, paymentMode:String) {
         updateIban(id: ibanID) { $0.paymentMode = paymentMode }
-    }
-
-    // Note for callers: addIban only carries the IBAN and the email onto a known
-    // entity, so the confirmation has to be persisted through here.
-    static func setInitiativeConfirmedAt(ibanID:String, timestamp:String) {
-        updateIban(id: ibanID) { $0.initiativeConfirmedAt = timestamp }
     }
     
     static func addBittrIban(ibanID:String, ourIban:String, ourSwift:String, yourCode:String, lightningAddressUsername:String?) {
@@ -354,7 +377,7 @@ class CacheManager: NSObject {
     
     // MARK: - Mnemonic
     
-    static func storeMnemonic(_ mnemonic:String) throws {
+    private static func storeMnemonic(_ mnemonic:String) throws {
         
         // Make sure no foreign LDK Node data remains available when creating or restoring a wallet.
         // Foreign LDK Node data can never restore a channel, and may lead to loss of funds.
@@ -388,6 +411,83 @@ class CacheManager: NSObject {
         readSecret(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
     }
     
+    static func readMnemonic() throws -> String? {
+        try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
+    }
+    
+    // MARK: - Pending wallet creation
+    
+    // Holds a fingerprint of a new or restored mnemonic until its PIN is stored.
+    private static var pendingCreationAccount: String {
+        EnvironmentConfig.cacheKey(for: "pendingcreation")
+    }
+    
+    enum WalletCreationError: Error {
+        case walletExists
+    }
+    
+    static func storeMnemonicAwaitingPin(_ mnemonic:String) throws {
+        
+        try ensureNoWalletExists()
+        
+        do {
+            try persistSecret(fingerprint(of: mnemonic), account: pendingCreationAccount, label: "pending creation", accessibility: .afterFirstUnlockThisDeviceOnly)
+            try storeMnemonic(mnemonic)
+        } catch {
+            // Remove both halves of the failed creation, so the next launch finds no wallet.
+            SecureStore.remove(account: pendingCreationAccount)
+            SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
+            throw error
+        }
+    }
+    
+    // Removes a restored mnemonic that never got its PIN, when the user leaves the restore flow.
+    static func discardUnfinishedRestore() {
+        do {
+            guard try storedWallet() == .unfinishedCreation else { return }
+            SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
+            SecureStore.remove(account: pendingCreationAccount)
+        } catch {
+            // Nothing is removed while the Keychain can't be read.
+            SentryManager.capture(error, context: "CacheManager:459")
+        }
+    }
+    
+    private static func ensureNoWalletExists() throws {
+        
+        // Only an unfinished creation may be replaced.
+        switch try storedWallet() {
+        case .none, .unfinishedCreation:
+            break
+        case .complete, .pinMissing:
+            throw WalletCreationError.walletExists
+        }
+    }
+    
+    private enum StoredWallet {
+        case none
+        case complete
+        case unfinishedCreation
+        case pinMissing
+    }
+    
+    // What the Keychain holds, from one read of each secret.
+    private static func storedWallet() throws -> StoredWallet {
+        guard let mnemonic = try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "mnemonic")) else { return .none }
+        guard try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "pin")) == nil else { return .complete }
+        // A mnemonic still awaiting its PIN may be replaced, unless Lightning state says otherwise.
+        if try isPendingCreation(mnemonic), !LightningStorage.hasLightningState() { return .unfinishedCreation }
+        return .pinMissing
+    }
+    
+    private static func isPendingCreation(_ mnemonic:String) throws -> Bool {
+        try SecureStore.getString(account: pendingCreationAccount) == fingerprint(of: mnemonic)
+    }
+    
+    private static func fingerprint(of mnemonic:String) -> String {
+        SHA256.hash(data: Data(mnemonic.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    
     // MARK: - Pin
 
     // The PIN is stored as a salted SHA-256 record ("v1$<salt>$<digest>",
@@ -399,26 +499,33 @@ class CacheManager: NSObject {
     // Legacy raw values (UserDefaults, or early Keychain builds) are
     // re-hashed by the launch migration; verifyPin also upgrades any
     // straggler on its next successful entry.
-    static func storePin(pin:String) {
-        writeSecret(hashedPinRecord(for: pin), account: EnvironmentConfig.cacheKey(for: "pin"), label: "pin", accessibility: .whenUnlockedThisDeviceOnly)
+    static func storePin(pin:String) throws {
+        try persistSecret(hashedPinRecord(for: pin), account: EnvironmentConfig.cacheKey(for: "pin"), label: "pin", accessibility: .whenUnlockedThisDeviceOnly)
+        // A leftover fingerprint would let launch take this wallet for an abandoned creation.
+        guard SecureStore.remove(account: pendingCreationAccount) else {
+            let error = SecureStore.SecureStoreError.writeVerificationFailed
+            SentryManager.capture(error, context: "removing pending creation from keychain")
+            throw error
+        }
     }
 
-    /// Whether a PIN is stored (hashed or legacy raw).
-    static func hasPin() -> Bool {
-        readSecret(account: EnvironmentConfig.cacheKey(for: "pin")) != nil
+    enum PinCheck {
+        case correct
+        case incorrect
+        case missing
     }
 
-    /// Check an entered PIN against the stored record.
-    static func verifyPin(_ entered: String) -> Bool {
-        guard let stored = readSecret(account: EnvironmentConfig.cacheKey(for: "pin")) else { return false }
+    /// Check an entered PIN against the stored record, in a single Keychain read.
+    static func verifyPin(_ entered: String) throws -> PinCheck {
+        guard let stored = try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "pin")) else { return .missing }
         if let record = parseHashedPinRecord(stored) {
-            return pinDigest(entered, salt: record.salt) == record.digest
+            return pinDigest(entered, salt: record.salt) == record.digest ? .correct : .incorrect
         }
         // Legacy raw value — compare directly, and upgrade to the hashed form
         // now that the correct PIN is known.
-        guard stored == entered else { return false }
-        storePin(pin: entered)
-        return true
+        guard stored == entered else { return .incorrect }
+        try? storePin(pin: entered)
+        return .correct
     }
 
     private static func hashedPinRecord(for pin: String) -> String {
@@ -446,22 +553,33 @@ class CacheManager: NSObject {
     // Check whether PIN and mnemonic are available.
     enum WalletSecretsPresence {
         case present
+        case pinMissing
         case absent
         case unavailable
     }
     
     static func walletSecretsPresence() -> WalletSecretsPresence {
-        // While the device is locked the WhenUnlockedThisDeviceOnly items are
-        // unreadable, so we can't decide anything.
-        guard UIApplication.shared.isProtectedDataAvailable else { return .unavailable }
+        // Check whether Keychain can be read, and contains a mnemonic and PIN.
+        
+        guard UIApplication.shared.isProtectedDataAvailable else {
+            // Keychain cannot be read at this time.
+            return .unavailable
+        }
+        
         do {
-            let mnemonic = try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
-            let pin = try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "pin"))
-            return (mnemonic != nil && pin != nil) ? .present : .absent
+            switch try storedWallet() {
+            case .none, .unfinishedCreation:
+                return .absent
+            case .complete:
+                // Any fingerprint still left from creation goes.
+                SecureStore.remove(account: pendingCreationAccount)
+                return .present
+            case .pinMissing:
+                return .pinMissing
+            }
         } catch {
-            // A Keychain read failed (not a genuine absence). Report it and treat
-            // as unavailable so nothing destructive happens.
-            SentryManager.capture(error, context: "reading wallet secrets for presence check")
+            // Keychain could not be read.
+            SentryManager.capture(error, context: "CacheManager:509")
             return .unavailable
         }
     }
@@ -483,7 +601,7 @@ class CacheManager: NSObject {
         // Re-hash a legacy raw PIN (from UserDefaults, or an early Keychain
         // build that stored the raw value).
         if let storedPin = (try? SecureStore.getString(account: EnvironmentConfig.cacheKey(for: "pin"))) ?? nil, parseHashedPinRecord(storedPin) == nil {
-            storePin(pin: storedPin)
+            try? storePin(pin: storedPin)
         }
     }
 
@@ -544,23 +662,12 @@ class CacheManager: NSObject {
         }
     }
 
-    /// Non-throwing convenience for secrets where a failed write is recoverable
-    /// (e.g. the PIN, which can be reset via the mnemonic). Failures are logged.
-    private static func writeSecret(_ value: String, account: String, label: String, accessibility: SecureStore.Accessibility) {
-        try? persistSecret(value, account: account, label: label, accessibility: accessibility)
-    }
-
-    /// Non-throwing read used by getMnemonic()/getPin(). A Keychain read failure
-    /// yields nil here (existing callers guard on nil and handle it gracefully);
-    /// it never drives a destructive decision — the launch presence check uses
-    /// walletSecretsPresence() instead, which separates failure from absence.
-    /// The intended accessibility class for a secret, by account. The
-    /// mnemonic (and swap keys) must be readable in background wakes; the PIN
-    /// is foreground-only. See SecureStore's header.
+    /// The mnemonic and swap keys are read in background wakes, the PIN only in the foreground.
     private static func accessibilityForAccount(_ account: String) -> SecureStore.Accessibility {
         return account == EnvironmentConfig.cacheKey(for: "pin") ? .whenUnlockedThisDeviceOnly : .afterFirstUnlockThisDeviceOnly
     }
 
+    /// Also nil on a read failure, so it never decides whether a wallet exists.
     private static func readSecret(account: String) -> String? {
         do {
             return try readSecretOrThrow(account: account)

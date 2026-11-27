@@ -19,7 +19,6 @@ enum TestID {
         static func buttonAt(_ position: Int) -> String { "alert.button.\(position)" }
         static let confirmStatements = "alert.confirmStatements"
         static let copied = "alert.copied"
-        static let exclusiveInitiative = "alert.exclusiveInitiative"
         static let incomingPayment = "alert.incomingPayment"
         static let incorrectPhrase = "alert.incorrectPhrase"
         static let incorrectPin = "alert.incorrectPin"
@@ -50,8 +49,6 @@ enum TestID {
     }
     enum Buy {
         static let continueButton = "buy.continueButton"
-        static let downButton = "buy.downButton"
-        static let headerLabel = "buy.headerLabel"
         static let paymentModeButton = "buy.paymentModeButton"
         static let paymentModeSwitch = "buy.paymentModeSwitch"
         static let yourCode = "buy.yourCode"
@@ -103,6 +100,7 @@ enum TestID {
         static let buyButton = "home.buyButton"
         static let currencyButton = "home.currencyButton"
         static let headerLabel = "home.headerLabel"
+        static let headerProblemImage = "home.headerProblemImage"
         static let headerSpinner = "home.headerSpinner"
         static let mapButton = "home.mapButton"
         static let profitButton = "home.profitButton"
@@ -179,7 +177,6 @@ enum TestID {
         static let currencyButton = "receive.currencyButton"
         static let currencyLabel = "receive.currencyLabel"
         static let editButton = "receive.editButton"
-        static let invoiceLabel = "receive.invoiceLabel"
         static let moreButton = "receive.moreButton"
         static let qrImageView = "receive.qrImageView"
         static let qrSpinner = "receive.qrSpinner"
@@ -228,10 +225,6 @@ enum TestID {
     }
     enum Signup {
         enum Bittr {
-            enum Initiative {
-                static let cancelButton = "signup.bittr.initiative.cancelButton"
-                static let confirmButton = "signup.bittr.initiative.confirmButton"
-            }
             enum Otp {
                 static let codeButton = "signup.bittr.otp.codeButton"
                 static let codeTextField = "signup.bittr.otp.codeTextField"

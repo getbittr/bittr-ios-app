@@ -52,7 +52,7 @@ class SignupViewController: UIViewController {
         self.changeColors()
     }
     
-    func moveToPage(_ thisPage:Int) {
+    func moveToPage(_ thisPage:Int, checkConnection:Bool = true) {
         
         // SECURITY: Prevent access to sensitive pages during PIN reset
         if self.coreVC?.resettingPin == true {
@@ -68,8 +68,8 @@ class SignupViewController: UIViewController {
             }
         }
         
-        // Check internet connection.
-        guard (self.coreVC ?? self).checkInternetConnection() else { return }
+        // Check internet connection, unless the caller must land on this page regardless.
+        guard !checkConnection || (self.coreVC ?? self).checkInternetConnection() else { return }
         
         // Identify new view controller.
         let storyboard = UIStoryboard(name: "Main", bundle: Bundle.main)
@@ -118,6 +118,13 @@ class SignupViewController: UIViewController {
         (newChild as? Transfer4ViewController)?.signupVC = self
         (newChild as? Transfer4ViewController)?.coreVC = self.coreVC
         
+        // A page entered again replaces its earlier copy.
+        for eachChild in self.children where eachChild.viewIfLoaded?.superview == self.allContainerViews[thisPage] {
+            eachChild.willMove(toParent: nil)
+            eachChild.view.removeFromSuperview()
+            eachChild.removeFromParent()
+        }
+        
         // Add new view controller to correct container view.
         self.addChild(newChild)
         newChild.view.frame.size = self.allContainerViews[thisPage].frame.size
@@ -139,26 +146,41 @@ class SignupViewController: UIViewController {
         }
         
         // Animate slide to next page
-        var duration = 0.3
+        var duration = 0.7
         if !self.animateTransition {
             duration = 0
         }
-        UIView.animate(withDuration: duration, delay: 0, options: .curveEaseInOut) {
+        
+        self.view.layoutIfNeeded()
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.65, initialSpringVelocity: 0, options: .curveEaseInOut) {
             self.containerViewsLeading.constant = UIScreen.main.bounds.width * CGFloat(-thisPage)
             self.view.layoutIfNeeded()
         } completion: { _ in
             
-            // Remove previous view from its container.
-            for (index, eachContainer) in self.allContainerViews.enumerated() {
-                if index != thisPage, eachContainer.subviews.count > 0 {
-                    for eachSubview in eachContainer.subviews {
-                        eachSubview.removeFromSuperview()
-                    }
-                }
+            // Remove previous pages.
+            let currentContainer = self.allContainerViews[self.currentPage]
+            for eachChild in self.children where eachChild.viewIfLoaded?.superview != currentContainer {
+                eachChild.willMove(toParent: nil)
+                eachChild.view.removeFromSuperview()
+                eachChild.removeFromParent()
             }
             self.animateTransition = true
         }
         
+    }
+    
+    // The new wallet's mnemonic words, or nil after telling the user why they can't be shown.
+    func newMnemonicWords(retry: @escaping () -> Void) -> [String]? {
+        do {
+            if let words = try CacheManager.readMnemonic()?.components(separatedBy: " "), words.count == 12 {
+                return words
+            }
+            // Without a mnemonic, wallet creation has to start over.
+            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.action(Language.getWord(withID: "okay")) { self.moveToPage(3, checkConnection: false) }])
+        } catch {
+            self.coreVC?.showKeychainUnavailableAlert(retry: retry)
+        }
+        return nil
     }
     
     @objc func screenshotTaken() {

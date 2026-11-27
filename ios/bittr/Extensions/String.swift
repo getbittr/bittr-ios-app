@@ -60,6 +60,83 @@ extension String {
         }
     }
     
+    func inGroupsOfFour() -> String {
+        
+        // A plain space, so a wrapping label breaks between groups.
+        return self.chunked(by: 4).joined(separator: " ")
+    }
+    
+    func chunked(by size:Int) -> [String] {
+        var chunks = [String]()
+        var chunk = ""
+        for character in self {
+            chunk.append(character)
+            if chunk.count == size {
+                chunks.append(chunk)
+                chunk = ""
+            }
+        }
+        if !chunk.isEmpty {
+            chunks.append(chunk)
+        }
+        return chunks
+    }
+    
+    func inGroupsOfFour(width:CGFloat, lines:Int = .max, font:UIFont, color:UIColor, trailing:Bool = false) -> NSAttributedString {
+        
+        let lines = max(1, lines)
+        // Every character in a monospaced font is as wide as a zero.
+        let characterWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let groupsPerLine = max(2, Int((width + characterWidth) / (5 * characterWidth)))
+        
+        var groups = self.chunked(by: 4)
+        var ellipsisIndex:Int?
+        if (groups.count - 1) / groupsPerLine >= lines {
+            // The last line keeps groups from both ends, with an ellipsis in the slot of the groups in between.
+            let tailCount = max(1, (groupsPerLine - 1) / 2)
+            let headCount = groupsPerLine * lines - 1 - tailCount
+            ellipsisIndex = headCount
+            // The tail is grouped from the end, so its last group is never cut short.
+            let tail = String(self.suffix(tailCount * 4)).chunked(by: 4)
+            groups = Array(groups.prefix(headCount)) + ["\u{2026}"] + tail
+        }
+        
+        // Left-aligned, so every line's groups stay in the same columns.
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .left
+        if trailing {
+            // Indented by what the longest line leaves free, less a point so rounding never wraps it.
+            // The ellipsis fills a four-character slot.
+            let longestLine = groups.prefix(groupsPerLine)
+            let longestLineCharacters = longestLine.reduce(longestLine.count - 1) { $0 + ($1 == "\u{2026}" ? 4 : $1.count) }
+            let indent = max(0, width - CGFloat(longestLineCharacters) * characterWidth - 1)
+            paragraphStyle.firstLineHeadIndent = indent
+            paragraphStyle.headIndent = indent
+        }
+        let attributes:[NSAttributedString.Key:Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraphStyle]
+        let shortened = NSMutableAttributedString()
+        for (index, group) in groups.enumerated() {
+            if index > 0 {
+                shortened.append(NSAttributedString(string: index % groupsPerLine == 0 ? "\n" : " ", attributes: attributes))
+            }
+            shortened.append(NSAttributedString(string: group, attributes: attributes))
+        }
+        
+        if let ellipsisIndex {
+            // Centre the ellipsis in a four-character slot, so the groups after it stay in their columns.
+            let ellipsisWidth = ("\u{2026}" as NSString).size(withAttributes: [.font: font]).width
+            let padding = (4 * characterWidth - ellipsisWidth) / 2
+            let ellipsisLocation = ellipsisIndex * 5
+            // An ellipsis that starts the text has no space before it, so all its padding goes after it.
+            if ellipsisLocation > 0 {
+                shortened.addAttribute(.kern, value: padding, range: NSRange(location: ellipsisLocation - 1, length: 1))
+            }
+            shortened.addAttribute(.kern, value: ellipsisLocation > 0 ? padding : 2 * padding, range: NSRange(location: ellipsisLocation, length: 1))
+        }
+        
+        return shortened
+    }
+    
     func fixDecimals() -> String {
         return self.replacingOccurrences(of: ".", with: Locale.current.decimalSeparator!).replacingOccurrences(of: ",", with: Locale.current.decimalSeparator!)
     }
@@ -201,13 +278,15 @@ extension String {
         return attributedText
     }
     
+    // Setting up a CIContext is expensive, so the QR codes share one.
+    private static let qrContext = CIContext()
+    
     func toQRCode() -> (image:UIImage, width:Int)? {
-        let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
         let data = Data(self.utf8)
         filter.setValue(data, forKey: "inputMessage")
         
-        guard let outputImage = filter.outputImage, let cgimg = context.createCGImage(outputImage, from: outputImage.extent) else {
+        guard let outputImage = filter.outputImage, let cgimg = String.qrContext.createCGImage(outputImage, from: outputImage.extent) else {
             return nil
         }
         
@@ -228,66 +307,39 @@ extension String {
         guard let outputImage = filter.outputImage else { return nil }
         
         let extent = outputImage.extent.integral
-        let scale = min(targetSize / extent.width, targetSize / extent.height)
+        guard let cgImage = String.qrContext.createCGImage(outputImage, from: extent) else { return nil }
         
-        let width = extent.width * scale
-        let height = extent.height * scale
+        // Every module gets the same whole number of pixels, so the box below can sit exactly on module edges.
+        let moduleCount = Int(extent.width)
+        let modulePixels = max(1, Int(targetSize) / moduleCount)
+        let size = CGFloat(moduleCount * modulePixels)
         
-        let cs = CGColorSpaceCreateDeviceGray()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
         
-        guard let bitmap = CGContext(
-            data: nil,
-            width: Int(width),
-            height: Int(height),
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: cs,
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ) else { return nil }
-        
-        let context = CIContext()
-        
-        guard let cgImage = context.createCGImage(outputImage, from: extent) else { return nil }
-        
-        bitmap.interpolationQuality = .none
-        bitmap.scaleBy(x: scale, y: scale)
-        bitmap.draw(cgImage, in: extent)
-        
-        guard let scaledImage = bitmap.makeImage() else { return nil }
-        
-        let qrImage = UIImage(cgImage: scaledImage)
-        
-        guard let logo = UIImage(named: "logoorange32") else { return qrImage }
-        
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: targetSize, height: targetSize))
-        
-        let finalImage = renderer.image { _ in
+        return renderer.image { context in
             
-            qrImage.draw(in: CGRect(x: 0, y: 0, width: targetSize, height: targetSize))
+            context.cgContext.interpolationQuality = .none
+            UIImage(cgImage: cgImage).draw(in: CGRect(x: 0, y: 0, width: size, height: size))
             
-            let moduleSize = targetSize / extent.width
-            let minimumTargetWidth = targetSize * 0.13
-            let logoModuleCount = Int(ceil(minimumTargetWidth / moduleSize))
-            let boxSize = CGFloat(logoModuleCount) * moduleSize
+            guard let logo = UIImage(named: "logoorange32") else { return }
+            
+            // The box covers whole modules, odd or even like the code itself, so it centres on the grid.
+            var logoModuleCount = Int(ceil(size * 0.13 / CGFloat(modulePixels)))
+            if logoModuleCount % 2 != moduleCount % 2 {
+                logoModuleCount += 1
+            }
+            let boxSize = CGFloat(logoModuleCount * modulePixels)
+            let boxOrigin = CGFloat((moduleCount - logoModuleCount) / 2 * modulePixels)
+            
+            UIColor.white.setFill()
+            UIRectFill(CGRect(x: boxOrigin, y: boxOrigin, width: boxSize, height: boxSize))
             
             let padding:CGFloat = 30
-            let logoSize:CGFloat = boxSize - (2*padding)
-            
-            let boxX = (targetSize - boxSize) / 2
-            let boxY = (targetSize - boxSize) / 2
-            
-            let boxRect = CGRect(x: boxX, y: boxY, width: boxSize, height: boxSize)
-            
-            let boxPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 0)
-            UIColor.white.setFill()
-            boxPath.fill()
-            
-            let logoRect = CGRect(x: boxX + padding, y: boxY + padding, width: logoSize, height: logoSize)
-            
-            logo.draw(in: logoRect)
+            context.cgContext.interpolationQuality = .high
+            logo.draw(in: CGRect(x: boxOrigin + padding, y: boxOrigin + padding, width: boxSize - 2 * padding, height: boxSize - 2 * padding))
         }
-        
-        return finalImage
     }
     
     func bolt12Offer() -> LDKNode.Offer? {

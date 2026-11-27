@@ -48,7 +48,8 @@ appId: ${APP_ID}
 - tapOn:
     id: "home.buyButton"
 - assertVisible:
-    id: "buy.headerLabel"
+    id: "header.titleLabel"
+    text: "buy bitcoin"
 - takeScreenshot: shared/docs/screenshots/buy_signup/02_buy_empty
 
 # Tap "Check options" — BuyVC.continueButtonTapped segues to
@@ -84,6 +85,22 @@ appId: ${APP_ID}
     id: "signup.bittr.start.topLabelOne"
 - tapOn:
     id: "signup.bittr.start.nextButton"
+
+# The exclusive-initiative alert. Confirm is alert.button.1, stacked above Cancel.
+- extendedWaitUntil:
+    visible:
+      id: "alert.button.1"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: shared/docs/screenshots/buy_signup/05a_exclusive_initiative
+- tapOn:
+    id: "alert.button.1"
+# Let it slide out, so a following alert.button.0 is the next alert's, not its Cancel.
+- extendedWaitUntil:
+    notVisible:
+      id: "alert.button.1"
+    timeout: 5000
 
 # The exclusive-initiative alert. Confirm is alert.button.1, stacked above Cancel.
 - extendedWaitUntil:
@@ -166,7 +183,7 @@ appId: ${APP_ID}
 
 # Close Buy → Home.
 - tapOn:
-    id: "buy.downButton"
+    id: "header.downButton"
 - assertVisible:
     id: "home.headerLabel"
 - takeScreenshot: shared/docs/screenshots/buy_signup/12_home

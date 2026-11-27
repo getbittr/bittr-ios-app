@@ -43,7 +43,7 @@ class Transfer2ViewController: UIViewController, UITextFieldDelegate, UNUserNoti
     var hasAutoTriggered = false
     var notificationsDenied = false
     var coreVC:CoreViewController?
-    var signupVC:SignupViewController?
+    weak var signupVC:SignupViewController?
     var ibanVC:RegisterIbanViewController?
     
     override func viewDidLoad() {
@@ -368,15 +368,12 @@ class Transfer2ViewController: UIViewController, UITextFieldDelegate, UNUserNoti
                 parameters["payment_mode"] = "onchain"
             }
 
-            // The exclusive-initiative confirmation the customer gave on the IBAN screen
-            // (published T&C §2.5), so it is held against the customer record and not
-            // only in this device's cache. ISO-8601, UTC. Sent only when there is one:
-            // an entity registered before the app collected it has nothing to send, and
-            // an empty or invented value would be worse than an absent one.
-            if let confirmedInitiativeAt = ibanEntity.initiativeConfirmedAt, confirmedInitiativeAt != "" {
-                parameters["exclusive_initiative_confirmed_at"] = confirmedInitiativeAt
+            // When the user confirmed they're requesting the service on their own exclusive initiative.
+            // A registration from before the app asked has none, so the field is left out rather than invented.
+            if let initiativeConfirmedAt = ibanEntity.initiativeConfirmedAt {
+                parameters["exclusive_initiative_confirmed_at"] = initiativeConfirmedAt
             }
-
+            
             // Recovery: reuse the existing deposit code so the backend updates the
             // existing customer instead of creating a new order. lightning_pubkey
             // (above) must match the one sent in check2fa and stored on the customer.

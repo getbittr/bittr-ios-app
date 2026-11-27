@@ -15,6 +15,7 @@ class BitcoinManager {
     // LDK Node
     public var ldkNode: LDKNode.Node?
     private var network: LDKNode.Network
+    private(set) var lastWalletSyncFailed = false
     
     // LDK Node single-flight startup guard.
     private let nodeStartLock = NSLock()
@@ -163,9 +164,7 @@ class BitcoinManager {
         let nodeBuilder = Builder.fromConfig(config: config)
         nodeBuilder.setEntropyBip39Mnemonic(mnemonic: mnemonicString, passphrase: "")
         
-        // Configure LSP2 liquidity source to allow channels to be used up to 100% capacity
-        // rather than the default 10% limit imposed by LDK. This enables better channel utilization
-        // for receiving payments, though we're not yet using the full LSP2 specification.
+        // Configure LSP2 liquidity source to allow channels to be used up to 100% capacity.
         nodeBuilder.setLiquiditySourceLsps2(
             nodeId: PublicKey(EnvironmentConfig.lightningNodeId),
             address: EnvironmentConfig.lightningNodeAddress,
@@ -185,16 +184,6 @@ class BitcoinManager {
             nodeBuilder.setGossipSourceRgs(rgsServerUrl: EnvironmentConfig.RGSServerURLs.testnet)
             nodeBuilder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.testnet, config: esploraSyncConfig)
         }
-        
-//        let logDirectory = storageManager.getDocumentsDirectory() + "/logs"
-//        try? FileManager.default.createDirectory(
-//                   atPath: logDirectory,
-//                   withIntermediateDirectories: true
-//               )
-//        
-//        let logPath = logDirectory + "/ruben.log"
-//        
-//        nodeBuilder.setFilesystemLogger(logFilePath: logPath, maxLogLevel: LDKNode.LogLevel.trace)
         
         // Build new node.
         let newLdkNode: Node
@@ -268,7 +257,7 @@ class BitcoinManager {
         // New mnemonic.
         Log.info("Creating a new mnemonic.")
         let newMnemonic:String = LDKNode.generateEntropyMnemonic(wordCount: .words12).description
-        try CacheManager.storeMnemonic(newMnemonic)
+        try CacheManager.storeMnemonicAwaitingPin(newMnemonic)
         return newMnemonic
     }
     
@@ -566,7 +555,13 @@ class BitcoinManager {
     
     func syncWallets() throws {
         guard let node = self.ldkNode else { throw WalletError.walletNotInitiated }
-        try node.syncWallets()
+        do {
+            try node.syncWallets()
+            self.lastWalletSyncFailed = false
+        } catch {
+            self.lastWalletSyncFailed = true
+            throw error
+        }
     }
     
     func getInvoice(amountMsat: UInt64, description:String, expirySecs:UInt32) async -> Bolt11Invoice? {
@@ -810,6 +805,8 @@ enum WalletError: Error {
     case clientNotInitiated
     /// A drain PSBT finished but carried no output, so there is no maximum to read.
     case drainProducedNoOutput
+    /// The stored wallet database was written on a different network to this build's.
+    case storedWalletOnAnotherNetwork
 }
 
 extension FileManager {
@@ -831,20 +828,39 @@ extension FileManager {
 
 extension Connection {
     
-    static func createConnection() throws -> Connection {
+    static var walletDataDirectoryURL: URL {
+        return URL.documentsDirectory.appendingPathComponent("wallet_data")
+    }
+    
+    // When the stored database was created.
+    static var walletDatabaseCreationDate: Date? {
+        let path = Connection.walletDataDirectoryURL.appendingPathComponent("wallet.sqlite").path
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return attributes?[.creationDate] as? Date
+    }
+    
+    // Open the stored wallet database.
+    static func open() throws -> Connection {
         let documentsDirectoryURL = URL.documentsDirectory
-        let walletDataDirectoryURL = documentsDirectoryURL.appendingPathComponent("wallet_data")
-
-        if FileManager.default.fileExists(atPath: walletDataDirectoryURL.path) {
-            try FileManager.default.removeItem(at: walletDataDirectoryURL)
-        }
-
+        let walletDataDirectoryURL = Connection.walletDataDirectoryURL
+        
         try FileManager.default.ensureDirectoryExists(at: walletDataDirectoryURL)
         try FileManager.default.removeOldFlatFileIfNeeded(at: documentsDirectoryURL)
         let persistenceBackendPath = walletDataDirectoryURL.appendingPathComponent("wallet.sqlite")
             .path
         let connection = try Connection(path: persistenceBackendPath)
         return connection
+    }
+    
+    // Throw the stored wallet away and open an empty database in its place.
+    static func recreate() throws -> Connection {
+        let walletDataDirectoryURL = Connection.walletDataDirectoryURL
+        
+        if FileManager.default.fileExists(atPath: walletDataDirectoryURL.path) {
+            try FileManager.default.removeItem(at: walletDataDirectoryURL)
+        }
+        
+        return try Connection.open()
     }
 }
 

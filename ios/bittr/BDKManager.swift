@@ -14,12 +14,30 @@ struct OnchainDrainPreview {
     let vsize:UInt64
 }
 
+enum LightSyncOutcome {
+    case synced
+    case skippedForFullScan
+    case skippedForLightSync
+    case failed
+}
+
+struct LightSyncClaim {
+    let id = UUID()
+    let startedAt = Date()
+    
+    // The previous light sync held the claim for too long, so its Electrum connection may be stuck.
+    let replacesHungSync:Bool
+}
+
 final class BdkScanState {
     
     private let lock = NSLock()
     private var _isScanning = false
     private var _hasBeenScanned = false
     private var _timedOut = false
+    private var _wasInterrupted = false
+    private var generation = 0
+    private var _lightSync:LightSyncClaim?
     private var waiters = [(Bool) -> Void]()
     
     var isScanning: Bool {
@@ -37,53 +55,133 @@ final class BdkScanState {
     }
     
     var timedOut: Bool {
-        // The running scan passed its watchdog.
+        // The last scan was given up on by its watchdog.
         lock.lock()
         defer { lock.unlock() }
         return _timedOut
     }
     
-    func claim(orWaitWith waiter: @escaping (Bool) -> Void) -> Bool {
-        // Claims the right to run a full scan.
+    func claim(withWaiter waiter: @escaping (Bool) -> Void) -> Int? {
+        // Queues the waiter, and returns a scan number when no scan is running yet.
         lock.lock()
         defer { lock.unlock() }
-
-        if _isScanning {
-            waiters += [waiter]
-            return false
-        }
+        
+        waiters += [waiter]
+        guard !_isScanning else { return nil }
         _isScanning = true
         _timedOut = false
-        return true
+        _wasInterrupted = false
+        generation += 1
+        return generation
     }
     
-    func end(scanned: Bool) {
+    func isCurrent(_ scan: Int) -> Bool {
+        // The scan still holds the claim.
+        lock.lock()
+        defer { lock.unlock() }
+        return _isScanning && generation == scan
+    }
+    
+    func end(_ scan: Int, scanned: Bool) {
         // Releases the claim and hands the outcome to whoever was waiting on it.
         lock.lock()
+        guard _isScanning, generation == scan else {
+            // A scan that was given up on doesn't speak for the current one.
+            lock.unlock()
+            return
+        }
         _isScanning = false
+        _wasInterrupted = false
         if scanned { _hasBeenScanned = true }
         let waiting = waiters
         waiters.removeAll()
         lock.unlock()
-
+        
         guard !waiting.isEmpty else { return }
         DispatchQueue.main.async { waiting.forEach { $0(scanned) } }
     }
 
-    func markTimedOut() {
-        // The watchdog fired.
+    // How long a light sync may hold its claim before it counts as hung.
+    static let lightSyncClaimLimit:TimeInterval = 120
+    
+    func claimLightSync() -> LightSyncClaim? {
+        // Claims the right to run a light sync, taking over from one that has hung.
+        lock.lock()
+        defer { lock.unlock() }
+        
+        if let current = _lightSync, Date().timeIntervalSince(current.startedAt) < BdkScanState.lightSyncClaimLimit {
+            return nil
+        }
+        let claim = LightSyncClaim(replacesHungSync: _lightSync != nil)
+        _lightSync = claim
+        return claim
+    }
+    
+    func endLightSync(_ claim:LightSyncClaim) {
+        // Releases the claim, unless a newer light sync has taken it over.
+        lock.lock()
+        defer { lock.unlock() }
+        guard _lightSync?.id == claim.id else { return }
+        _lightSync = nil
+    }
+    
+    func markPreviouslyScanned() {
+        lock.lock()
+        defer { lock.unlock() }
+        _hasBeenScanned = true
+    }
+    
+    func markNeedsFullScan() {
+        lock.lock()
+        defer { lock.unlock() }
+        _hasBeenScanned = false
+    }
+    
+    func abandonTimedOut(_ scan: Int) -> Bool {
+        // The watchdog gives up on the scan and fails everyone waiting on it.
+        lock.lock()
+        guard _isScanning, generation == scan else {
+            lock.unlock()
+            return false
+        }
+        _isScanning = false
+        _timedOut = !_wasInterrupted
+        _wasInterrupted = false
+        let waiting = waiters
+        waiters.removeAll()
+        lock.unlock()
+        
+        if !waiting.isEmpty {
+            DispatchQueue.main.async { waiting.forEach { $0(false) } }
+        }
+        return true
+    }
+    
+    func abandonInterrupted() -> Bool {
+        // Gives up on a scan that ran into the background, keeping its waiters for the next one.
+        lock.lock()
+        defer { lock.unlock() }
+        guard _isScanning, _wasInterrupted else { return false }
+        _isScanning = false
+        _wasInterrupted = false
+        return true
+    }
+    
+    func markInterrupted() {
+        // The app went to the background mid-scan.
         lock.lock()
         defer { lock.unlock() }
         guard _isScanning else { return }
-        _timedOut = true
+        _wasInterrupted = true
     }
-
+    
     func clear() {
         // Forgets all of it.
         lock.lock()
         _isScanning = false
         _hasBeenScanned = false
         _timedOut = false
+        _wasInterrupted = false
         let waiting = waiters
         waiters.removeAll()
         lock.unlock()
@@ -108,7 +206,7 @@ extension BitcoinManager {
         
         // Check mnemonic.
         guard let cachedMnemonic = CacheManager.getMnemonic() else {
-            Log.info("No mnemonic in cache; wallet is being torn down. Aborting BDK start.")
+            Log.info("Mnemonic is unavailable. Aborting BDK start.")
             return false
         }
 
@@ -144,21 +242,94 @@ extension BitcoinManager {
         // Create a BIP84 internal descriptor using the same BIP32 extended root key, specifying the keychain as internal and the network as testnet
         let bip84InternalDescriptor = Descriptor.newBip84(secretKey: bip32ExtendedRootKey, keychain: .internal, network: EnvironmentConfig.bitcoinDevKitNetwork)
         
-        // Initialize a wallet instance using the BIP84 external and internal descriptors, testnet network, and SQLite database configuration
+        // Open the stored wallet database, or an empty one when the user asked for a rebuild.
         do {
-            self.connection = try Connection.createConnection()
-        } catch {
+            if self.bdkRebuildIsRequested {
+                Log.info("A BDK rebuild was requested. Will start from an empty database.")
+                self.connection = try Connection.recreate()
+            } else {
+                self.connection = try Connection.open()
+            }
+        } catch where error.isCorruptDatabase {
             self.handleError(error: error, row: 211)
+            
+            // A corrupt database holds nothing worth keeping, so start an empty one.
+            self.clearFullScanCompletion()
+            do {
+                self.connection = try Connection.recreate()
+            } catch {
+                self.handleError(error: error, row: 214)
+                self.clearBdkWalletReferences()
+                return false
+            }
+        } catch {
+            // Anything else may pass, so leave the file for the next launch to try again.
+            self.handleError(error: error, row: 213)
             self.clearBdkWalletReferences()
             return false
         }
         
         do {
-            self.bdkWallet = try Wallet(descriptor: bip84ExternalDescriptor, changeDescriptor: bip84InternalDescriptor, network: EnvironmentConfig.bitcoinDevKitNetwork, connection: self.connection!)
+            // Check whether a stored BDK wallet is available.
+            let loaded = try Wallet.load(descriptor: bip84ExternalDescriptor, changeDescriptor: bip84InternalDescriptor, connection: self.connection!)
+            
+            // Confirm the stored wallet's network matches this build's network.
+            guard loaded.network() == EnvironmentConfig.bitcoinDevKitNetwork else {
+                throw WalletError.storedWalletOnAnotherNetwork
+            }
+            
+            Log.info("Did load the stored BDK wallet.")
+            SentryManager.countMetric("sync.bdk.loaded")
+            self.bdkWallet = loaded
+            
+            if self.hasStoredFullScan {
+                Log.info("A full scan is stored. Will light sync rather than scan.")
+                SentryManager.countMetric("sync.bdk.scan.skipped")
+            } else {
+                Log.info("No stored full scan is available. Will scan.")
+            }
         } catch {
-            self.handleError(error: error, row: 218)
-            self.clearBdkWalletReferences()
-            return false
+            // Only replace a database that is corrupt, or doesn't hold this wallet.
+            let reason:String? = {
+                switch error {
+                case LoadWithPersistError.CouldNotLoad: return "nothing stored"
+                case LoadWithPersistError.InvalidChangeSet: return "stored data did not match"
+                case WalletError.storedWalletOnAnotherNetwork: return "stored on another network"
+                case _ where error.isCorruptDatabase: return "database is corrupt"
+                default: return nil
+                }
+            }()
+            
+            guard let reason else {
+                // A read failure may pass, so keep the file for the next launch to try again.
+                self.handleError(error: error, row: 216)
+                self.clearBdkWalletReferences()
+                return false
+            }
+            Log.info("No stored BDK wallet to load (\(reason)). Creating one.")
+            SentryManager.countMetric("sync.bdk.recreated")
+            
+            // Release the database before deleting the file underneath it.
+            self.connection = nil
+            self.clearFullScanCompletion()
+            
+            do {
+                self.connection = try Connection.recreate()
+                self.bdkWallet = try Wallet(descriptor: bip84ExternalDescriptor, changeDescriptor: bip84InternalDescriptor, network: EnvironmentConfig.bitcoinDevKitNetwork, connection: self.connection!)
+                
+                // A new wallet has revealed nothing, so reveal the cached address pool again for syncs to watch.
+                if let topIndex = CacheManager.getOnchainAddresses().map(\.addressIndex).max() {
+                    // Reveal a little beyond the pool too, like manageOnchainAddresses does for channel closures.
+                    self.revealAddresses(toIndex: topIndex + 5)
+                }
+                
+                // The wallet has been built from scratch, so a requested rebuild is done.
+                self.clearBdkRebuildRequest()
+            } catch {
+                self.handleError(error: error, row: 218)
+                self.clearBdkWalletReferences()
+                return false
+            }
         }
         
         // Configure and create an Electrum blockchain connection to interact with the Bitcoin network
@@ -188,17 +359,96 @@ extension BitcoinManager {
     var bdkWalletHasBeenScanned: Bool { self.bdkScan.hasBeenScanned }
     var bdkFullScanTimedOut: Bool { self.bdkScan.timedOut }
 
-    func claimBdkScan(orWaitWith waiter: @escaping (Bool) -> Void) -> Bool {
-        return self.bdkScan.claim(orWaitWith: waiter)
+    func claimBdkScan(withWaiter waiter: @escaping (Bool) -> Void) -> Int? {
+        return self.bdkScan.claim(withWaiter: waiter)
     }
-    func endBdkScan(scanned: Bool) {
-        self.bdkScan.end(scanned: scanned)
+    func isCurrentBdkScan(_ scan: Int) -> Bool {
+        return self.bdkScan.isCurrent(scan)
     }
-    func markBdkScanTimedOut() {
-        self.bdkScan.markTimedOut()
+    func endBdkScan(_ scan: Int, scanned: Bool) {
+        self.bdkScan.end(scan, scanned: scanned)
+    }
+    func abandonTimedOutBdkScan(_ scan: Int) -> Bool {
+        guard self.bdkScan.abandonTimedOut(scan) else { return false }
+        // The hung scan may still hold the client, so the next scan gets a fresh one.
+        self.electrumClient = nil
+        return true
+    }
+    func abandonInterruptedBdkScan() {
+        guard self.bdkScan.abandonInterrupted() else { return }
+        Log.info("Gave up on a BDK full scan that ran into the background.")
+        // The old scan may still hold the client, so the next scan gets a fresh one.
+        self.electrumClient = nil
+    }
+    func markBdkScanInterrupted() {
+        self.bdkScan.markInterrupted()
     }
     func clearBdkScanState() {
         self.bdkScan.clear()
+    }
+    func markBdkNeedsRebuild() {
+        self.bdkScan.markNeedsFullScan()
+        
+        // Remember the request, so the next launch still rebuilds the wallet if this session doesn't.
+        CacheStore.set(true, for: CacheKeys.bdkRebuildRequested)
+        
+        // Forget the last full scan, so the next launch still scans if this one doesn't finish.
+        self.clearFullScanCompletion()
+    }
+    var bdkRebuildIsRequested: Bool {
+        return CacheStore.value(for: CacheKeys.bdkRebuildRequested) == true
+    }
+    func clearBdkRebuildRequest() {
+        CacheStore.set(nil, for: CacheKeys.bdkRebuildRequested)
+    }
+    
+    // Throw the loaded BDK wallet away and build it again from an empty database.
+    private func didRebuildBdkWallet() -> Bool {
+        Log.info("Will rebuild the BDK wallet.")
+        
+        // Wait for a running light sync to finish, as it still writes to the stored database.
+        let deadline = Date().addingTimeInterval(30)
+        var lightSyncClaim = self.bdkScan.claimLightSync()
+        while lightSyncClaim == nil, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.25)
+            lightSyncClaim = self.bdkScan.claimLightSync()
+        }
+        guard let lightSyncClaim else {
+            Log.info("A light sync is still running. Will rebuild the BDK wallet later.")
+            return false
+        }
+        defer { self.bdkScan.endLightSync(lightSyncClaim) }
+        
+        // Release the loaded wallet, so didStartBDK builds a new one.
+        self.bdkStartLock.lock()
+        self.bdkWallet = nil
+        self.connection = nil
+        self.bdkStartLock.unlock()
+        
+        return self.didStartBDK()
+    }
+    func markBdkPreviouslyScanned() {
+        self.bdkScan.markPreviouslyScanned()
+    }
+    
+    // A full scan stands until the user asks for another one by pulling to refresh.
+    var hasStoredFullScan: Bool {
+        // Check when the BDK wallet was last scanned.
+        guard let scannedAt = CacheStore.value(for: CacheKeys.lastBdkFullScan) else { return false }
+        
+        // Make sure the cached most recent scan date is after this database's creation date.
+        guard let databaseCreated = Connection.walletDatabaseCreationDate else { return false }
+        
+        // The scan date is stored in whole seconds, so compare the creation date in whole seconds too.
+        return Int(databaseCreated.timeIntervalSince1970) <= scannedAt
+    }
+    
+    // Keep track of latest full BDK scan.
+    func storeFullScanCompletion() {
+        CacheStore.set(Int(Date().timeIntervalSince1970), for: CacheKeys.lastBdkFullScan)
+    }
+    func clearFullScanCompletion() {
+        CacheStore.set(nil, for: CacheKeys.lastBdkFullScan)
     }
     
     func didSyncBdkWallet(completion originalCompletion: @escaping (Bool) -> Void) {
@@ -213,8 +463,8 @@ extension BitcoinManager {
             }
         }
         
-        // Take the scan, or wait on the one already running.
-        guard self.claimBdkScan(orWaitWith: completion) else {
+        // Wait on the scan, and run it if none is running yet.
+        guard let scan = self.claimBdkScan(withWaiter: completion) else {
             Log.info("A BDK full scan is already running. Waiting on it.")
             return
         }
@@ -222,20 +472,26 @@ extension BitcoinManager {
         
         // TODO: Consider a higher timeout limit for mainnet wallets.
         DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 180) {
+            guard self.abandonTimedOutBdkScan(scan) else { return }
             Log.info("BDK full scan timed out after 180s; failing so callers don't hang.")
-            self.markBdkScanTimedOut()
-            completion(false)
         }
         
         DispatchQueue.global(qos: .background).async {
+            // Rebuild the wallet first when the user asked for it.
+            if self.bdkRebuildIsRequested {
+                guard self.didRebuildBdkWallet() else {
+                    self.endBdkScan(scan, scanned: false)
+                    return
+                }
+            }
+            
             // Get Electrum Client.
             if self.electrumClient == nil {
                 do {
                     self.electrumClient = try ElectrumClient(url: EnvironmentConfig.electrumURL)
                 } catch {
                     self.handleError(error: error, row: 222)
-                    self.endBdkScan(scanned: false)
-                    completion(false)
+                    self.endBdkScan(scan, scanned: false)
                     return
                 }
             }
@@ -244,8 +500,7 @@ extension BitcoinManager {
             guard let bdkWallet = self.bdkWallet,
                   let electrumClient = self.electrumClient,
                   let connection = self.connection else {
-                self.endBdkScan(scanned: false)
-                completion(false)
+                self.endBdkScan(scan, scanned: false)
                 return
             }
             Log.info("Will perform a full scan.")
@@ -256,8 +511,7 @@ extension BitcoinManager {
                 syncRequest = try bdkWallet.startFullScan().build()
             } catch {
                 self.handleError(error: error, row: 212)
-                self.endBdkScan(scanned: false)
-                completion(false)
+                self.endBdkScan(scan, scanned: false)
                 return
             }
             
@@ -272,15 +526,13 @@ extension BitcoinManager {
                 )
             } catch {
                 self.handleError(error: error, row: 236)
-                self.endBdkScan(scanned: false)
-                completion(false)
+                self.endBdkScan(scan, scanned: false)
                 return
             }
             
-            // Ensure bdkWallet still exists.
-            guard self.bdkWallet === bdkWallet else {
-                self.endBdkScan(scanned: false)
-                completion(false)
+            // Ensure bdkWallet still exists, and this scan wasn't given up on.
+            guard self.bdkWallet === bdkWallet, self.isCurrentBdkScan(scan) else {
+                self.endBdkScan(scan, scanned: false)
                 return
             }
             
@@ -289,37 +541,58 @@ extension BitcoinManager {
                 try bdkWallet.applyUpdate(update: update)
             } catch {
                 self.handleError(error: error, row: 243)
-                self.endBdkScan(scanned: false)
-                completion(false)
+                self.endBdkScan(scan, scanned: false)
                 return
             }
             
-            // Persist wallet changes.
+            // Persist wallet changes, and only then count the full scan as done.
             do {
                 let _ = try bdkWallet.persist(connection: connection)
+                self.storeFullScanCompletion()
             } catch {
                 self.handleError(error: error, row: 250)
+                
+                // The stored data lacks this scan, so the next launch must scan again.
+                self.clearFullScanCompletion()
             }
             
             // Update syncing status.
             Log.info("Did sync BDK wallet.")
-            self.endBdkScan(scanned: true)
+            self.endBdkScan(scan, scanned: true)
             self.storeChannelClosureTxIDIfFound()
-            completion(true)
         }
     }
     
-    func lightSyncBdkWallet() -> Bool {
+    func lightSyncBdkWallet() -> LightSyncOutcome {
         // Stand down while a full scan is running.
         guard !self.bdkWalletIsScanning else {
             Log.info("Skipping light sync — a BDK full scan is in progress.")
-            return false
+            return .skippedForFullScan
+        }
+        
+        // One light sync at a time.
+        guard let lightSyncClaim = self.bdkScan.claimLightSync() else {
+            Log.info("Skipping light sync — another one is in progress.")
+            return .skippedForLightSync
+        }
+        defer { self.bdkScan.endLightSync(lightSyncClaim) }
+        
+        // A hung light sync may have left the Electrum connection stuck, so open a new one.
+        if lightSyncClaim.replacesHungSync {
+            Log.info("A light sync has hung. Will reconnect to Electrum.")
+            SentryManager.countMetric("sync.bdk.lightsync.hung")
+            do {
+                self.electrumClient = try ElectrumClient(url: EnvironmentConfig.electrumURL)
+            } catch {
+                self.handleError(error: error, row: 565)
+                return .failed
+            }
         }
 
         guard let bdkWallet = self.bdkWallet,
               let electrumClient = self.electrumClient,
               let connection = self.connection else {
-            return false
+            return .failed
         }
         
         // Create sync request.
@@ -328,7 +601,7 @@ extension BitcoinManager {
             syncRequest = try bdkWallet.startSyncWithRevealedSpks().build()
         } catch {
             self.handleError(error: error, row: 570)
-            return false
+            return .failed
         }
         
         // Create update.
@@ -341,12 +614,12 @@ extension BitcoinManager {
             )
         } catch {
             self.handleError(error: error, row: 582)
-            return false
+            return .failed
         }
         
         // Ensure bdkWallet hasn't been cleared in the meantime.
         guard self.bdkWallet === bdkWallet else {
-            return false
+            return .failed
         }
         
         // Apply update to wallet.
@@ -354,7 +627,7 @@ extension BitcoinManager {
             try bdkWallet.applyUpdate(update: update)
         } catch {
             self.handleError(error: error, row: 594)
-            return false
+            return .failed
         }
         
         // Persist update to wallet.
@@ -366,7 +639,7 @@ extension BitcoinManager {
         
         self.storeChannelClosureTxIDIfFound()
         
-        return true
+        return .synced
     }
     
     func getSize(address:String, amountSats:Int, selectedVbyte:Double?) throws -> UInt64 {
@@ -477,16 +750,6 @@ extension BitcoinManager {
         return details
     }
     
-    func isValidMnemonic(_ thisMnemonic:String) -> Bool {
-        do {
-            _ = try BitcoinDevKit.Mnemonic.fromString(mnemonic: thisMnemonic)
-            return true
-        } catch {
-            // Could not generate mnemonic.
-            return false
-        }
-    }
-    
     // Look for the transaction that closed a channel and remember it.
     func storeChannelClosureTxIDIfFound() {
         
@@ -547,5 +810,32 @@ extension BitcoinManager {
         }
         let thisAddress = bdkWallet.peekAddress(keychain: .external, index: UInt32(atIndex)).address.description
         return thisAddress
+    }
+}
+
+extension Error {
+    
+    var isCorruptDatabase:Bool {
+        // SQLite's own wording for a damaged file, or one that isn't a database at all.
+        let message:String
+        switch self as Error {
+        case SqliteError.Sqlite(let rusqliteError): message = rusqliteError
+        case LoadWithPersistError.Persist(let errorMessage): message = errorMessage
+        default: return false
+        }
+        return message.contains("database disk image is malformed") || message.contains("file is not a database")
+    }
+}
+
+extension String {
+    
+    func isValidMnemonic() -> Bool {
+        do {
+            _ = try BitcoinDevKit.Mnemonic.fromString(mnemonic: self)
+            return true
+        } catch {
+            // Could not generate mnemonic.
+            return false
+        }
     }
 }

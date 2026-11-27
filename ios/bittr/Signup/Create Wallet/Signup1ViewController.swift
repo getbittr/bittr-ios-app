@@ -40,7 +40,7 @@ class Signup1ViewController: UIViewController {
     
     // Variables
     var coreVC:CoreViewController?
-    var signupVC:SignupViewController?
+    weak var signupVC:SignupViewController?
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -86,6 +86,10 @@ class Signup1ViewController: UIViewController {
         // Check internet connection.
         guard (self.signupVC?.coreVC ?? self.signupVC ?? self).checkInternetConnection() else { return }
         
+        // A second tap would create a second mnemonic.
+        self.createWalletButton.isEnabled = false
+        self.restoreButton.isEnabled = false
+        
         // Start spinner.
         self.createWalletLabel.alpha = 0
         self.createWalletArrow.alpha = 0
@@ -105,11 +109,14 @@ class Signup1ViewController: UIViewController {
             do {
                 _ = try BitcoinManager.shared.getNewMnemonic()
             } catch {
-                self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                self.createWalletButton.isEnabled = true
+                self.restoreButton.isEnabled = true
+                let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "mnemonicsavefail"
+                self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                 return
             }
 
-            self.signupVC?.moveToPage(4)
+            self.signupVC?.moveToPage(4, checkConnection: false)
         }
     }
     
@@ -137,7 +144,7 @@ class Signup1ViewController: UIViewController {
     func setWords() {
         
         self.headerLabel.text = Language.getWord(withID: "welcome")
-        self.topLabel.text = Language.getWord(withID: "createyourownwallet")
+        self.topLabel.setText(Language.getWord(withID: "createyourownwallet"))
         self.createWalletLabel.text = Language.getWord(withID: "createwallet")
         self.restoreLabel.text = Language.getWord(withID: "restorewallet")
     }

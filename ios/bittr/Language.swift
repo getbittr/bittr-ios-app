@@ -193,6 +193,7 @@ class Language: NSObject {
             "createwallet": "Create wallet",
             "becareful": "Be careful!",
             "noscreenshot": "We'd highly recommend against screenshotting your recovery phrase.\n\nScreenshots can easily be accessed by others, who will have full access to your wallet.",
+            "mnemonichidden": "Your recovery phrase is hidden while your screen is being recorded or shared.\n\nStop the recording or sharing to see it.",
             "enterrecoveryphrase": "Enter your 12-word recovery phrase.",
             "accessdetails": "Access your device details in case you need our support.",
             "darkmode": "Dark mode",
@@ -244,6 +245,9 @@ class Language: NSObject {
             "keychainunavailabletitle": "Couldn't access your wallet",
             "keychainunavailable": "We couldn't securely read your wallet just now. This can happen right after unlocking your device or when the phone is busy — your wallet and funds are safe.\n\nPlease tap Try again. Do not delete the app from your phone.",
             "mnemonicsavefail": "Something went wrong securely saving your wallet. Please try again.",
+            "pinsavefail": "Something went wrong securely saving your PIN. Please try again.",
+            "pinmissing": "PIN missing",
+            "pinmissing2": "Your wallet is on this device, but its PIN is missing. Please enter your recovery phrase to set a new PIN.",
             "incorrectpin2": "Please enter your correct PIN. If you've forgotten it, please restore your wallet.",
             "pinattemptsleft": "You have <attempts> attempts left.",
             "pinattemptleft": "You have 1 attempt left.",
@@ -277,6 +281,7 @@ class Language: NSObject {
             "syncingwallet2": "Please wait a moment while we're syncing your wallet.",
             "resendcode2": "Please wait 30 seconds before requesting another verification code.",
             "changeemail": "Change email",
+            "syncfail": "We couldn't sync your wallet, so the balance and transactions shown may be outdated.\n\nPull down on the home screen to try again.",
             "conversionfail": "We're experiencing an issue fetching the latest conversion rates. Temporarily, our calculations - if available - won't reflect bitcoin's current value.",
             "unconfirmed": "Unconfirmed",
             "save": "Save",
@@ -383,6 +388,8 @@ class Language: NSObject {
             "forgotpin": "Forgot PIN",
             "forgotpin2": "Please enter your 12-word recovery phrase to reset your PIN.",
             "forgotpin3": "The recovery phrase is incorrect.",
+            "nowalletondevice": "There's no wallet on this device anymore. Please close and reopen the app to restore it with your recovery phrase.",
+            "walletexists": "There's already a wallet on this device. Please close and reopen the app to open it.",
             "reset": "Reset",
             "resetpin": "Reset PIN",
             "newaddress": "new address",
@@ -559,6 +566,8 @@ class Language: NSObject {
             "maximumonchain": "Your bittr wallet consists of a bitcoin wallet (for regular payments) and a bitcoin lightning connection (for instant payments).\n\nThe maximum amount you can send for regular payments, is your full regular balance minus the minimum required transaction fees.",
             "bitcoinqr": "Bitcoin QR",
             "unavailable": "Unavailable",
+            "receiveinvalidamount": "Invalid amount",
+            "receivenorate": "Conversion rate unavailable",
             "refresh": "Renew",
             "more": "More",
             "getaddress": "Address",
@@ -601,7 +610,9 @@ class Language: NSObject {
             "channelclosuretransaction": "These are the funds from your closed lightning connection, returning to your regular wallet.",
             "mapvctoplabel": "Find spots in your area that accept bitcoin payments.",
             "mapvcpoweredby": "Powered by BTCMap.org",
-            "mapvcpoweredbyalert": "<b>BTCMap.org</b> uses OpenStreetMap to tag places that accept bitcoin, and display those merchants in their beautiful apps.<br><br>Their apps and the underlying data are free and open-source.<br><br>Your phone downloads the whole list of places and picks out the nearby ones itself, so your location is never sent to bittr or to BTCMap.org.<br><br>Drawing the map is the part that leaves your phone: it fetches map images a screen at a time, so whoever serves them sees the area you are looking at — and if you allow location, that starts with the area around you."
+            "mapvcpoweredbyalert": "<b>BTCMap.org</b> uses OpenStreetMap to tag places that accept bitcoin, and display those merchants in their beautiful apps.<br><br>Their apps and the underlying data are free and open-source.<br><br>Your phone downloads the whole list of places and picks out the nearby ones itself, so your location is never sent to bittr or to BTCMap.org.<br><br>Drawing the map is the part that leaves your phone: it fetches map images a screen at a time, so whoever serves them sees the area you are looking at — and if you allow location, that starts with the area around you.",
+            "homevcvalue": "value",
+            "homevcmap": "map"
             
         ]
         

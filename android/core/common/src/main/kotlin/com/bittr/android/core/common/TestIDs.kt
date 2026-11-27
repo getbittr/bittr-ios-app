@@ -52,8 +52,6 @@ object TestID {
     }
     object Buy {
         const val continueButton = "buy.continueButton"
-        const val downButton = "buy.downButton"
-        const val headerLabel = "buy.headerLabel"
         const val paymentModeButton = "buy.paymentModeButton"
         const val paymentModeSwitch = "buy.paymentModeSwitch"
         const val yourCode = "buy.yourCode"
