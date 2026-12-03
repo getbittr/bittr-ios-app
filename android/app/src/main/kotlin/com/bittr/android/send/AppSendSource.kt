@@ -7,6 +7,7 @@ import com.bittr.android.core.network.HttpClient
 import com.bittr.android.core.network.HttpMethod
 import com.bittr.android.core.network.HttpRequest
 import com.bittr.android.core.wallet.TransactionNoteStore
+import com.bittr.android.core.wallet.ldk.adapter.Bolt11Decoder
 import com.bittr.android.core.wallet.ldk.bip.LnurlAuthSigner
 import com.bittr.android.core.wallet.ldk.lightning.Bolt11DescriptionView
 import com.bittr.android.core.preferences.AppPreferences
@@ -19,6 +20,7 @@ import com.bittr.android.core.wallet.ldk.onchain.OnchainSendSupport
 import com.bittr.android.feature.send.DrainQuote
 import com.bittr.android.feature.send.FeeEstimates
 import com.bittr.android.feature.send.FiatCurrency
+import com.bittr.android.feature.send.InvoiceFacts
 import com.bittr.android.feature.send.LnurlHttpException
 import com.bittr.android.feature.send.SendSource
 import com.bittr.android.receive.BitcoinPriceSource
@@ -144,6 +146,10 @@ class AppSendSource(
             if (!response.isSuccessful && runCatching { JSONObject(response.body) }.isFailure) throw LnurlHttpException(response.code)
             response.body
         }
+    }
+
+    override suspend fun decodeInvoice(invoice: String): InvoiceFacts? = io {
+        Bolt11Decoder.decode(invoice)?.let { InvoiceFacts(it.amountMsat, it.descriptionHashHex) }
     }
 
     override suspend fun createInvoice(amountMsat: Long, description: String): Result<String> = io {
