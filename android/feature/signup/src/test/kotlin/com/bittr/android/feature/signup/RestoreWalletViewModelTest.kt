@@ -175,20 +175,23 @@ class RestoreWalletViewModelTest {
     }
 
     @Test
-    fun `Back does nothing while the PIN is being saved`() = runTest(dispatcher) {
-        val (vm, _) = viewModel()
-        var finished = false
+    fun `Back and Next do nothing while the PIN is being saved`() = runTest(dispatcher) {
+        val (vm, _) = viewModel(RestoreFakeStore(failWritesFor = setOf(SeedWalletService.KEY_PIN)))
         vm.submitPhrase(flowPhrase)
         advanceUntilIdle()
         vm.submitFirstPin("1234")
 
-        vm.submitConfirmationPin("1234") { finished = true }
+        vm.submitConfirmationPin("1234") {}
         vm.backToPinSet()
-        vm.submitFirstPin("5678")
-
         assertEquals(RestoreWalletStep.PinConfirm, vm.uiState.value.step)
+        vm.submitFirstPin("5678")
         advanceUntilIdle()
-        assertTrue(finished)
+        vm.dismissAlert()
+
+        // Still the first PIN: 5678 would make this a mismatch.
+        vm.submitConfirmationPin("1234") {}
+        advanceUntilIdle()
+        assertEquals(SignupStrings.PIN_SAVE_FAIL, vm.uiState.value.alert?.message)
     }
 
     @Test

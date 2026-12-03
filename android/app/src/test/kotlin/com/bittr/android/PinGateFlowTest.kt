@@ -577,8 +577,22 @@ class PinGateFlowTest {
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.alert != null }
     }
 
-    private fun resetPhraseError(viewModel: UnlockViewModel): String? {
-        composeRule.runOnUiThread { viewModel.submitResetPhrase(flowWords) }
+    @Test
+    fun `a mistyped word is an incorrect phrase, unless the seed cannot be checked`() {
+        aWalletWithPin1234()
+        val viewModel = gate()
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        val mistyped = flowWords.dropLast(1) + "endorsee"
+
+        assertEquals(UnlockStrings.FORGOT_PIN_3, resetPhraseError(viewModel, mistyped))
+
+        composeRule.runOnUiThread { viewModel.dismissAlert() }
+        store.failReads = true
+        assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel, mistyped))
+    }
+
+    private fun resetPhraseError(viewModel: UnlockViewModel, words: List<String> = flowWords): String? {
+        composeRule.runOnUiThread { viewModel.submitResetPhrase(words) }
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.alert != null }
         assertFalse(viewModel.uiState.value.busy)
         assertEquals(SignupStrings.OOPS, viewModel.uiState.value.alert?.title)

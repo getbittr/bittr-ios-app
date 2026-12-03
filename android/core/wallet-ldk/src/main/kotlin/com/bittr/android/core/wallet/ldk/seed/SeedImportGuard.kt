@@ -146,8 +146,7 @@ class SeedImportGuard(
      * Record the discriminator for the seed being imported.
      *
      * [SeedImporter] calls it after the blob write, the app's restore before it.
-     * A seed write that then fails leaves this seed's discriminator behind, also
-     * when an earlier unfinished restore is still stored.
+     * A seed write that then fails leaves this seed's discriminator behind.
      *
      * A failure here is *not* fatal: an unwritten discriminator reads as `absent`, which quarantines on the next import —
      * a denial of service, not a fund loss, because quarantine never deletes.
