@@ -800,8 +800,8 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 **2026-12-03.**
 
 - **Payment links from other apps** (`bitcoin:` and `lightning:`) aren't accepted yet. They have their own ticket.
-- **An LNURL service on a `.onion` address over http is refused.** iOS accepts it. Android blocks plain http for the
-  whole app, which also stops a redirect from https to http.
+- **An LNURL service on a `.onion` address over http is refused.** iOS accepts it. The manifest blocks plain
+  http for the whole app, and the HTTP client never follows a redirect between https and http.
 - **A private or malformed host is refused** with the general LNURL error, as before.
 - **A login link behind `lightning:` and an LNURL behind `lnurl:` are still read**, because the in-app browser hands
   these over. A login always asks first and never pays.
