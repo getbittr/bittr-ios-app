@@ -778,3 +778,18 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **An abandoned creation or restore is not deleted at launch**, as iOS does. The next one replaces it, and leaving
   Restore removes it. With Lightning state it is kept and shows "PIN missing". So does one abandoned on a build
   without the fingerprint, because it can't be told from a real wallet.
+
+## 59. The wallet's start, where Android differs from iOS PR #135
+
+**2026-12-03.**
+
+- **No reading clears the funding outpoint before a successful on-chain scan.** The first reading follows the node
+  sync, as on iOS, where it can clear the outpoint before the scan has used it. That can lose the label on a
+  channel-closing transaction.
+- **On a pull to refresh, the reading follows the on-chain rebuild**, so Home spins until that ends or times out.
+- **A failed on-chain open or scan is tried again** on each return to the foreground, on a pull to refresh, or when
+  Send or Swap needs it.
+- **A scan isn't given up when the app returns from the background**, only after 180 seconds. A foreground service
+  keeps the process running, so a scan usually carries on, and giving up would restart it on every app switch.
+- **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
+  The alert is still to be ported.

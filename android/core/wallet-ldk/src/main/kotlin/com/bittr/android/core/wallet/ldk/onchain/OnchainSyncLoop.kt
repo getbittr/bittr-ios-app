@@ -9,11 +9,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -63,7 +64,7 @@ fun interface WalletBalanceRead {
 /** What the loop did, for the log and for [OnchainSyncLoopTest]'s assertions. */
 enum class OnchainLoopEvent {
 
-    /** [OnchainWalletPort.open] said no. Nothing else in this list will follow. */
+    /** [OnchainWalletPort.open] said no. Tried again on the next return to the foreground. */
     WalletUnavailable,
 
     /** The start's full scan applied. The light-sync timer follows. */
@@ -104,9 +105,9 @@ enum class OnchainLoopEvent {
  *
  * ## The sequence, and the two guards that are iOS's
  *
- * 1. **Open the wallet.** A failure ends the runner. iOS logs "Could not start
- *    BDK" and returns; there is nothing else to do, because every step below
- *    needs the wallet.
+ * 1. **Sync the node, then open the wallet.** A failed node sync stops nothing. A
+ *    wallet that won't open is tried again on each return to the foreground, as iOS's
+ *    `retryOnchainScanIfNeeded` does (#135).
  * 2. **Bring the wallet up to date** — `startBDK()` since PR #99:
  *    - A scan has already succeeded in this process: light sync at once, then the
  *      timer. [ScanCoordinator] outlives a *node* restart within one process, and a
@@ -125,7 +126,7 @@ enum class OnchainLoopEvent {
  *
  * ## The balance read rides this clock, and that was a decision
  *
- * [balances] runs after the start's scan and after every light-sync tick. It is
+ * [balances] runs after the start's node sync, after its scan and after every light-sync tick. It is
  * the node read `WalletBalanceReader` needs — the port of `loadWalletData()`,
  * which writes the funding outpoint the closure scan watches for.
  *
@@ -144,24 +145,14 @@ enum class OnchainLoopEvent {
  *   cancelled by the host on every stop, relaunched on every start — so the only
  *   difference would be that they drift apart.
  *
- * The read is **after** each sync, not before, and that ordering is load-bearing
- * rather than incidental. `OnchainSync` runs the closure scan at the end of a
- * sync that applied; the balance read's third write clears the funding outpoint
- * once a closure is pending. Reading first would clear the outpoint in the same
- * tick that the scan was about to use it, and the closing transaction would
- * never be recorded. Reading after gives the scan the outpoint on every tick
- * until it finds the closure itself.
+ * Once the wallet has been scanned, the read is **after** each sync, not before.
+ * `OnchainSync` runs the closure scan at the end of a sync that applied; the
+ * balance read's third write clears the funding outpoint once a closure is
+ * pending. Reading first would clear the outpoint in the same tick that the scan
+ * was about to use it, and the closing transaction would never be recorded.
  *
- * **What this costs is stated rather than hidden: a failed full scan takes the
- * balance read down with it**, because the `return` below ends the runner and
- * the read has no clock of its own. The two are not otherwise related — the
- * balance read is a *node* read and does not need BDK at all — so a wallet whose
- * Electrum server is down stops writing the funding outpoint as well as stopping
- * its on-chain sync. That is acceptable while the read's only consumer is the
- * closure scan, which also only runs off an applied sync. It stops being
- * acceptable the day the drain clamp or a balance screen reads the snapshot, and
- * the answer then is to give the read its own runner rather than to soften the
- * `return`.
+ * **The first reading comes before the wallet opens**, as iOS's, so Home never waits
+ * for Electrum. It can't clear the outpoint: `WalletBalanceReader` keeps it until a scan.
  *
  * iOS's third guard — `guard !bdkWalletIsScanning else { return }` at the top of
  * `startBDK()` — is not ported as a branch because the host makes it structural:
@@ -190,9 +181,9 @@ enum class OnchainLoopEvent {
  *
  * ## What a failed full scan costs, and what revives it
  *
- * **A failed full scan at the start gets no timer, and is tried again each time
+ * **A failed open or full scan at the start gets no timer, and is tried again each time
  * the app returns to the foreground**, until one succeeds — iOS's
- * `appWillEnterForeground` → `startBDK()` (#95). The wallet stays open meanwhile,
+ * `appWillEnterForeground` → `startBDK()` (#95). An opened wallet stays open meanwhile,
  * and a pull to refresh that arrives is run then rather than left waiting. Only
  * once a scan succeeds does the timer start. Without [foregroundReturns] the
  * runner ends instead, and `WalletNodeHost.start()` on unlock relaunches it. A
@@ -253,7 +244,7 @@ class OnchainSyncLoop(
      */
     private val record: BdkScanRecord?,
     /**
-     * The node balance read, run after the start's scan and after every tick.
+     * The node balance read, run after the start's node sync and scan and after every tick.
      *
      * **Nullable but not defaulted**, for the reason [OnchainSync.closures]
      * gives: a defaulted collaborator is a wiring step that can be forgotten in
@@ -270,6 +261,8 @@ class OnchainSyncLoop(
      * after a failed scan, as before.
      */
     private val foregroundReturns: Flow<Unit>?,
+    // The node's `syncWallets()` before the first reading. Must not throw.
+    private val syncNode: (() -> Unit)?,
     /**
      * Where the timer's light syncs run, so a hung one never holds up the loop. Must
      * outlive any one run, for the reason [ScanCoordinator]'s scope does.
@@ -285,6 +278,13 @@ class OnchainSyncLoop(
 
     /** Requests to rebuild the wallet, from Home's pull-to-refresh. */
     private val rebuildRequests = Channel<CompletableDeferred<Boolean>>(Channel.UNLIMITED)
+
+    private data class Attempt(val number: Int = 0, val scanned: Boolean? = null)
+
+    private val attempt = MutableStateFlow(Attempt())
+
+    // Returns to the foreground and [awaitScan]. Conflated, so one during an attempt is kept.
+    private val retries = Channel<Unit>(Channel.CONFLATED)
 
     /** Whether the timer's light syncs are paused, between a pull and its rebuild. */
     @Volatile
@@ -318,6 +318,18 @@ class OnchainSyncLoop(
         return answer.await()
     }
 
+    suspend fun awaitScan(): Boolean {
+        val current = attempt.value
+        if (current.scanned == true) return true
+        val awaited = if (current.scanned == false) current.number + 1 else current.number
+        if (current.scanned == false) retries.trySend(Unit)
+        return attempt.first { it.number >= awaited && it.scanned != null }.scanned == true
+    }
+
+    private fun beginAttempt() = attempt.update { Attempt(it.number + 1) }
+
+    private fun endAttempt(scanned: Boolean) = attempt.update { it.copy(scanned = scanned) }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun run() {
         // The timer's light syncs belong to this run, and are cancelled on the way out, so
@@ -326,20 +338,28 @@ class OnchainSyncLoop(
         try {
             answerPendingRebuilds(false)
             lightSyncsPaused = false
-
-            if (!wallet.open()) {
-                report(OnchainLoopEvent.WalletUnavailable)
-                return
+            foregroundReturns?.let { returns ->
+                lightSyncScope.launch(ticks) { returns.collect { retries.trySend(Unit) } }
             }
 
-            if (scans.hasBeenScanned) {
+            // Beside the loop, so a stop never waits for a hung node sync.
+            syncNode?.let { sync -> lightSyncScope.async(ticks) { sync() }.await() }
+            readBalances()
+
+            retries.tryReceive()
+            beginAttempt()
+            val opened = openWallet()
+            if (opened && scans.hasBeenScanned) {
+                endAttempt(true)
                 report(OnchainLoopEvent.AlreadyScanned)
                 // Light sync at once. The tick reads the balances after it, so this
                 // branch takes no separate node-start read.
                 launchTick(ticks)
             } else {
-                val retried = if (bringUpToDate(ticks)) null else retryUntilScanned(ticks) ?: return
-                // The node-start read, which also answers a rebuild the retry ran.
+                val scanned = opened && bringUpToDate(ticks)
+                endAttempt(scanned)
+                val retried = if (scanned) null else retryUntilScanned(ticks) ?: return
+                // After the scan, which also answers a rebuild the retry ran.
                 val read = readBalances()
                 retried?.rebuild?.complete(read)
             }
@@ -361,8 +381,11 @@ class OnchainSyncLoop(
                 // The timer stays paused for the rebuild. A rebuild that fails keeps the loop
                 // and the wallet, and, as iOS's timer stays stopped, scans again only when the
                 // app returns to the foreground or the user pulls again.
+                retries.tryReceive()
+                beginAttempt()
                 val scanned = sync.fullScan()
                 report(if (scanned) OnchainLoopEvent.FullScanApplied else OnchainLoopEvent.FullScanFailed)
+                endAttempt(scanned)
                 if (scanned) {
                     lightSyncsPaused = false
                     rebuild.complete(readBalances())
@@ -379,10 +402,17 @@ class OnchainSyncLoop(
             // cancellation needs `NonCancellable` to run at all, and none of
             // these does.
             ticks.cancel()
+            attempt.update { it.copy(scanned = null) }
             answerPendingRebuilds(false)
             scans.clear()
             wallet.close()
         }
+    }
+
+    private fun openWallet(): Boolean {
+        val opened = wallet.open()
+        if (!opened) report(OnchainLoopEvent.WalletUnavailable)
+        return opened
     }
 
     /**
@@ -426,16 +456,22 @@ class OnchainSyncLoop(
 
     /**
      * After a failed start or refresh, the scan again on each return to the foreground — or
-     * at once for a pull to refresh — until one succeeds.
+     * at once for a pull to refresh or [awaitScan] — until one succeeds.
      *
      * @return once the wallet counts as scanned; null, ending the runner, when there is no
      *   foreground signal to wait for.
      */
     private suspend fun retryUntilScanned(ticks: Job): Retried? {
-        val returns = foregroundReturns ?: return null
+        if (foregroundReturns == null) return null
         while (true) {
-            val rebuild = nextReturnOrRebuild(returns)
-            val scanned = if (rebuild != null) {
+            val rebuild = select<CompletableDeferred<Boolean>?> {
+                rebuildRequests.onReceive { it }
+                retries.onReceive { null }
+            }
+            beginAttempt()
+            val scanned = if (!openWallet()) {
+                false
+            } else if (rebuild != null) {
                 // A requested rebuild runs inside the full scan.
                 sync.fullScan().also { scanned ->
                     report(if (scanned) OnchainLoopEvent.FullScanApplied else OnchainLoopEvent.FullScanFailed)
@@ -445,21 +481,9 @@ class OnchainSyncLoop(
                 bringUpToDate(ticks)
             }
             lightSyncsPaused = false
+            endAttempt(scanned)
             if (scanned) return Retried(rebuild)
             rebuild?.complete(false)
-        }
-    }
-
-    /** Suspends until the app next returns to the foreground (null) or a rebuild is asked for. */
-    private suspend fun nextReturnOrRebuild(returns: Flow<Unit>): CompletableDeferred<Boolean>? = coroutineScope {
-        val returned = async { returns.first() }
-        try {
-            select {
-                rebuildRequests.onReceive { it }
-                returned.onAwait { null }
-            }
-        } finally {
-            returned.cancel()
         }
     }
 

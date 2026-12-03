@@ -16,11 +16,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private const val READY_POLL_MILLIS = 500L
 
 /** The display currency, for the fees alert's fiat figures. `:app` implements it. */
 interface SwapFiat {
@@ -153,6 +156,7 @@ class SwapController(
     fun onNext() {
         val snapshot = _state.value
         if (snapshot.nextLoading) return
+        if (snapshot.direction == SwapDirection.OnchainToLightning && !coordinator.onchainReady()) return refreshLimit(retry = true)
         val amount = snapshot.amountText.toLongOrNull()
         if (amount == null || amount <= 0) return okay(SwapCopy.SWAP_FUNDS, SwapCopy.ENTER_AMOUNT_OF_SATOSHIS)
         _state.update { it.copy(nextLoading = true) }
@@ -185,17 +189,19 @@ class SwapController(
     }
 
     /** `calculateSendableAmount`, waiting out the on-chain scan the way `bdkWalletUnavailable` does. */
-    private fun refreshLimit() {
+    private fun refreshLimit(retry: Boolean = false) {
         limitJob?.cancel()
         val direction = _state.value.direction
         _state.update { it.copy(available = movable(0), availableLoading = true) }
         limitJob = scope.launch {
             var limit = coordinator.limit(direction)
-            if (limit.needsOnchainSync) {
+            if (limit.needsOnchainSync || (retry && !coordinator.onchainReady())) {
                 okay(SwapCopy.SYNCING, SwapCopy.AWAITING_BDK_SYNC)
                 if (!coordinator.awaitOnchainReady()) {
                     _state.update { it.copy(availableLoading = false) }
-                    return@launch
+                    okay(SwapCopy.ONCHAIN_SYNC_FAILED_TITLE, SwapCopy.ONCHAIN_SYNC_FAILED)
+                    // A later retry may still succeed, and the limit has to follow it.
+                    while (!coordinator.onchainReady()) delay(READY_POLL_MILLIS)
                 }
                 limit = coordinator.limit(direction)
             }

@@ -77,6 +77,7 @@ class BdkSyncPort(
     private val connection: (Wallet) -> Connection,
     private val electrum: () -> ElectrumClient,
     private val reconnect: () -> Unit,
+    private val forget: () -> Unit,
 ) : OnchainSyncPort<Wallet, FullScanRequest, SyncRequest, Update> {
 
     override fun currentWallet(): Wallet? = wallet()
@@ -109,6 +110,8 @@ class BdkSyncPort(
     }
 
     override fun reconnectElectrum() = reconnect()
+
+    override fun forgetElectrum() = forget()
 }
 
 /**
@@ -471,12 +474,13 @@ class BdkOnchainWalletHolder(
             val words = mnemonic() ?: return false
 
             current = BdkWalletFactory.open(words, network, databaseFile, record, topPoolIndex, log, onError)
-            _opened.value = true
             // Built here as well as lazily below, because iOS builds it inside
             // `didStartBDK` (`BDKManager.swift:166`) and treats a failure there
             // as a failed start rather than as a failed sync. A wallet that
             // cannot reach its Electrum server is not a wallet that opened.
             replaceElectrum()
+            // Last, as the address pool starts on it.
+            _opened.value = true
             true
         } catch (failure: Exception) {
             onOpenFailure(failure)
@@ -552,6 +556,8 @@ class BdkOnchainWalletHolder(
                     replaceElectrum()
                 }
             },
+            // Without the lock, which a hung connect may hold. The hung call keeps its own handle.
+            forget = { electrum = null },
         ),
         scans = scans,
         closures = closures,

@@ -38,6 +38,7 @@ import com.bittr.android.core.wallet.ldk.lightning.BittrPeerConnection
 import com.bittr.android.core.wallet.ldk.lightning.LightningNodePort
 import com.bittr.android.core.wallet.ldk.lightning.NodeEvents
 import com.bittr.android.core.wallet.ldk.lightning.NodeOnchainPort
+import com.bittr.android.core.wallet.ldk.lightning.SyncReportingNodePort
 import com.bittr.android.core.wallet.ldk.lightning.WalletBalanceReader
 import com.bittr.android.core.wallet.ldk.lightning.WalletOverviewPublisher
 import com.bittr.android.core.wallet.ldk.lightning.WipeSafety
@@ -345,6 +346,26 @@ object WalletModule {
         )
 
         /*
+         * The three `CacheManager` entries the channel closure turns on, as one
+         * store with two callers.
+         *
+         * The balance read writes the funding outpoint and clears it; the
+         * closure scan reads it and clears it; both write the closure txids.
+         * One instance because it is one set of keys over the one `cache`
+         * above — two would be two objects, but the bug they invite is the
+         * reader ending up over a *different* `WalletCache`, which is how the
+         * in-memory mirror stops being one answer to "what is on disk".
+         */
+        val closureCache = CachedChannelClosureStore(cache)
+
+        /*
+         * Home's overview — the UI half of `loadWalletData()`. Published from every
+         * reading below; the first one is `finalizeSync()`, which opens Send and
+         * Receive on Home.
+         */
+        val overview = WalletOverviewPublisher(hasNode = true, closureTxIds = closureCache::closureTxIds)
+
+        /*
          * The Lightning surface, built here rather than in the `return` below
          * because the on-chain sync needs it: `ChannelClosureRecorder` asks
          * `listChannels()` which funding transactions are still backing a live
@@ -352,7 +373,7 @@ object WalletModule {
          * sync — which is `provideLightningNodePort`'s rule applied inside the
          * composition as well as outside it.
          */
-        val lightning = lightningNodePort(lifecycle)
+        val lightning = SyncReportingNodePort(lightningNodePort(lifecycle), beginSync = overview::beginNodeSync)
         val bittrPeer = BittrPeerConnection(
             lightning = lightning,
             nodeId = environment.lightningNodeId,
@@ -413,19 +434,6 @@ object WalletModule {
                 Log.w(TAG, "BDK wallet failed to open; on-chain balance will read zero", failure)
             },
         )
-
-        /*
-         * The three `CacheManager` entries the channel closure turns on, as one
-         * store with two callers.
-         *
-         * The balance read writes the funding outpoint and clears it; the
-         * closure scan reads it and clears it; both write the closure txids.
-         * One instance because it is one set of keys over the one `cache`
-         * above — two would be two objects, but the bug they invite is the
-         * reader ending up over a *different* `WalletCache`, which is how the
-         * in-memory mirror stops being one answer to "what is on disk".
-         */
-        val closureCache = CachedChannelClosureStore(cache)
 
         /*
          * `storeChannelClosureTxIDIfFound()`, which iOS runs at the end of both
@@ -502,13 +510,6 @@ object WalletModule {
          * own; that decision, and the ordering of the read against the closure
          * scan, are argued in that class.
          */
-        /*
-         * Home's overview — the UI half of `loadWalletData()`. Published from every
-         * reading below; the first one is `finalizeSync()`, which opens Send and
-         * Receive on Home.
-         */
-        val overview = WalletOverviewPublisher(hasNode = true, closureTxIds = closureCache::closureTxIds)
-
         // What the event pump tells the UI — the channel-closed card, for now.
         val nodeEvents = NodeEvents()
 
@@ -522,6 +523,7 @@ object WalletModule {
                 Log.w(TAG, "Wallet balance read failed", failure)
             },
             onReading = overview::publish,
+            hasBeenScanned = { scans.hasBeenScanned },
         )
 
         /*
@@ -561,6 +563,12 @@ object WalletModule {
             balances = { balances.read() != null },
             // iOS's `appWillEnterForeground`: a start whose scan failed tries again on each return.
             foregroundReturns = foreground.isActive.drop(1).filter { it }.map { },
+            syncNode = {
+                if (overview.needsWalletSync) {
+                    runCatching { overview.trackWalletSync(lightning::syncWallets) }
+                        .onFailure { Log.w(TAG, "Node sync at start failed", it) }
+                }
+            },
             // Process-lifetime, so a hung light sync never holds up the loop or outlives its scope.
             lightSyncScope = scope,
             report = { event -> Log.i(TAG, "On-chain sync: $event") },
@@ -682,7 +690,7 @@ object WalletModule {
                         Log.e(TAG, "Runner $name failed", failure)
                     }
                 },
-                onNodeUp = overview::nodeUp,
+                onNodeStart = overview::nodeStart,
             ),
             // `performWalletReset`: iOS deletes the node's storage (`deleteDocuments()`) and
             // `deleteClientInfo()` the address, funding and closure caches, so the next wallet —
@@ -779,6 +787,7 @@ object WalletModule {
             // `bdkWalletHasBeenScanned` gate on the regular send.
             onchainSend = object : OnchainSendSupport {
                 override val isReady: Boolean get() = onchainWallet.opened.value && scans.hasBeenScanned
+                override suspend fun awaitScan() = onchainLoop.awaitScan()
                 override fun drainPreview(address: String?, satPerVb: ULong) = onchainWallet.drainPreview(address, satPerVb)
                 override fun transactionVsize(address: String, amountSats: Long, satPerVb: ULong) =
                     onchainWallet.transactionVsize(address, amountSats, satPerVb)
@@ -822,7 +831,7 @@ object WalletModule {
                     onchainLoop.pauseLightSyncs()
                 },
                 endResync = overview::endResync,
-                syncNode = lightning::syncWallets,
+                syncNode = { overview.trackWalletSync(lightning::syncWallets) },
                 syncOnchain = onchainLoop::rebuildNow,
                 readNow = { balances.read() != null },
                 onFailure = { failure -> Log.w(TAG, "Wallet refresh step failed", failure) },
