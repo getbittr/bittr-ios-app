@@ -138,7 +138,7 @@ class RestoreWalletViewModel @Inject constructor(
      * `Restore3.nextButtonTapped` calling `hideSignup`. It runs only after
      * [WalletService.setPin] has actually succeeded — before that the service still
      * reports `Uninitialized`, and landing on Home for a wallet the app does not
-     * consider set up would put the user one relaunch away from signup again.
+     * consider set up would put the user one relaunch away from the recovery phrase again.
      *
      * **The wallet is unlocked with the PIN just confirmed**, and the node is started
      * behind Home rather than before it — what `UnlockViewModel` does on a correct
@@ -174,11 +174,9 @@ class RestoreWalletViewModel @Inject constructor(
                 // `WalletNodeHost`'s own scope and only the waiting stops.
                 launch { wallet.start() }
             } catch (e: WalletStorageException) {
-                firstPin = null
                 _uiState.value = _uiState.value.copy(
                     busy = false,
-                    step = RestoreWalletStep.PinSet,
-                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL),
+                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.PIN_SAVE_FAIL),
                 )
             }
         }

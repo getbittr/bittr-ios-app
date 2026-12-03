@@ -119,7 +119,7 @@ private fun UnlockStepContent(
 
         UnlockStep.ResetPhrase -> RestoreScreen(
             onSubmit = viewModel::submitResetPhrase,
-            onCancel = viewModel::cancelPinReset,
+            onCancel = if (viewModel.pinIsMissing) null else viewModel::cancelPinReset,
             busy = state.busy,
             submitLabel = UnlockStrings.RESET_PIN,
             onRemoveWallet = viewModel::removeWalletTapped,

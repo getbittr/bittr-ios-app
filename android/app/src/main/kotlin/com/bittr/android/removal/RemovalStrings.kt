@@ -83,6 +83,11 @@ internal object RemovalStrings {
     /** `pinlock`. */
     const val PIN_LOCK = "You've entered an incorrect PIN too many times. Please restore your wallet."
 
+    // `pinmissing` / `pinmissing2`.
+    const val PIN_MISSING = "PIN missing"
+    const val PIN_MISSING_2 =
+        "Your wallet is on this device, but its PIN is missing. Please enter your recovery phrase to set a new PIN."
+
     /** `syncingwallet` / `syncingwallet2`. */
     const val SYNCING_WALLET = "Syncing wallet"
     const val SYNCING_WALLET_2 = "Please wait a moment while we're syncing your wallet."

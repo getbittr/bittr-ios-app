@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.seed
 
+import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.ldk.bip.Bip84Account
 import com.bittr.android.core.wallet.ldk.state.DiscriminatorRecord
 import com.bittr.android.core.wallet.ldk.state.DiscriminatorStore
@@ -89,9 +90,9 @@ class SeedImportGuard(
      * Keeps it, quarantines it, or finds nothing, without asking the vault
      * first.
      *
-     * For a caller that has just *replaced* the seed on purpose — the app's
-     * create and restore, where `SeedWalletService` writes the phrase itself
-     * and the vault already answers `Present` for the new one. There
+     * For a caller that *replaces* the seed on purpose — the app's create and
+     * restore, where `SeedWalletService` writes the phrase itself and the vault
+     * can already answer `Present`, for the new seed or an unfinished one. There
      * [prepareForImport]'s early return would keep the previous wallet's state
      * live under the new seed, which is exactly what this class exists to
      * stop. The caller owns the ordering argument that [SeedImporter] makes
@@ -130,13 +131,24 @@ class SeedImportGuard(
         }
     }
 
+    // For a newly generated seed, which never owns the state on disk.
+    fun quarantineForNewSeed(): File? {
+        if (!stateStore.hasLightningState()) return null
+        return try {
+            stateStore.quarantineLightningState()
+        } catch (failure: IOException) {
+            throw WalletStorageException("Could not quarantine the previous wallet's node state", failure)
+        }
+    }
+
     /**
-     * Record the discriminator for the seed that was just imported.
+     * Record the discriminator for the seed being imported.
      *
-     * Called after the blob write, because until the blob is written there is
-     * no seed installed and a discriminator would be describing state that
-     * belongs to nobody. A failure here is *not* fatal: an unwritten
-     * discriminator reads as `absent`, which quarantines on the next import —
+     * [SeedImporter] calls it after the blob write, the app's restore before it.
+     * A seed write that then fails leaves this seed's discriminator behind, also
+     * when an earlier unfinished restore is still stored.
+     *
+     * A failure here is *not* fatal: an unwritten discriminator reads as `absent`, which quarantines on the next import —
      * a denial of service, not a fund loss, because quarantine never deletes.
      * Returning the outcome rather than throwing lets the caller log it without
      * being tempted to fail a wallet creation that has already succeeded.
