@@ -42,7 +42,10 @@ class BdkWalletLoadTest {
         var fullScanStored = false
         override var rebuildRequested = false
         override val hasStoredFullScan: Boolean get() = fullScanStored
-        override fun storeFullScanCompletion() { fullScanStored = true }
+        override var databaseCreatedAt: Long? = 1_000L
+        override fun storeFullScanCompletion(scannedDatabaseCreatedAt: Long?) {
+            fullScanStored = scannedDatabaseCreatedAt == databaseCreatedAt
+        }
         override fun clearFullScanCompletion() { fullScanStored = false }
         override fun requestRebuild() { rebuildRequested = true; fullScanStored = false }
         override fun clearRebuildRequest() { rebuildRequested = false }
@@ -67,6 +70,7 @@ class BdkWalletLoadTest {
             databaseFile = databaseFile,
             record = record,
             topPoolIndex = { null },
+            onNewWallet = {},
             log = { log += it },
             onError = { _, _ -> },
         )
