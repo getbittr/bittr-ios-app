@@ -43,11 +43,19 @@ class NodeBackedWalletServiceTest {
         override val state: StateFlow<WalletState> = MutableStateFlow(initial)
 
         var unlockAnswer = true
+        var walletStored = false
         var removals = 0
             private set
 
         override fun lock() = Unit
 
+        override suspend fun ensureNoWalletExists() {
+            if (walletStored) throw WalletStorageException("A wallet is already on this device")
+        }
+
+        override suspend fun discardUnfinishedRestore() {
+            log += "discardUnfinishedRestore"
+        }
 
         override suspend fun createWallet(): Mnemonic {
             log += "createWallet"
@@ -273,6 +281,19 @@ class NodeBackedWalletServiceTest {
         }
 
     @Test
+    fun `a stored wallet keeps its node state when a creation is refused`() = runTest(UnconfinedTestDispatcher()) {
+        val log = mutableListOf<String>()
+        val wallet = NodeBackedWalletService(
+            seed = RecordingSeed(log, WalletState.Uninitialized).apply { walletStored = true },
+            host = hostOf(this, log),
+            quarantineNodeState = { log += "quarantined" },
+        )
+
+        assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletStorageException)
+        assertEquals(emptyList<String>(), log)
+    }
+
+    @Test
     fun `no seed is written while old node state cannot be moved`() = runTest(UnconfinedTestDispatcher()) {
         val log = mutableListOf<String>()
         val wallet = NodeBackedWalletService(
@@ -331,6 +352,7 @@ class NodeBackedWalletServiceTest {
 
         wallet.createWallet()
         wallet.restoreWallet(mnemonic)
+        wallet.discardUnfinishedRestore()
         wallet.setPin("1234")
         wallet.unlock("1234")
         wallet.failedUnlockAttempts()
@@ -341,6 +363,7 @@ class NodeBackedWalletServiceTest {
             listOf(
                 "createWallet",
                 "restoreWallet",
+                "discardUnfinishedRestore",
                 "setPin",
                 "unlock",
                 "failedUnlockAttempts",
