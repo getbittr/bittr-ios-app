@@ -93,6 +93,19 @@ class CreateWalletViewModelTest {
     }
 
     @Test
+    fun `no wallet is created after the consent step was cancelled`() = runTest {
+        val (vm, _) = viewModel()
+        vm.startCreate()
+        vm.backToStart()
+
+        vm.createWallet()
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
+        assertNull(vm.uiState.value.mnemonic)
+    }
+
+    @Test
     fun `the consent step can't be left while a wallet is being created`() = runTest {
         val (vm, _) = viewModel()
         vm.startCreate()
@@ -111,6 +124,7 @@ class CreateWalletViewModelTest {
         val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         val vm = CreateWalletViewModel(wallet)
 
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
@@ -137,6 +151,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `a wrong word keeps the user on Verify and says so`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -152,6 +167,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `a misspelling is reported as an invalid word, not a wrong one`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -167,6 +183,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `a blank field is reported as missing`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -182,6 +199,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `after a rejection the correct words still pass`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -201,6 +219,7 @@ class CreateWalletViewModelTest {
         val store = FakeStore()
         val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         val vm = CreateWalletViewModel(wallet)
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -219,6 +238,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `a PIN shorter than four digits is refused`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -239,6 +259,7 @@ class CreateWalletViewModelTest {
     fun `a storage failure keeps the user on Start with the save-failed alert`() = runTest {
         val (vm, _) = viewModel(FakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED)))
 
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
 
@@ -253,6 +274,7 @@ class CreateWalletViewModelTest {
         store.write(SeedWalletService.KEY_SEED, ByteArray(1))
         val (vm, _) = viewModel(store)
 
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
 
@@ -270,6 +292,7 @@ class CreateWalletViewModelTest {
             }
         }
         val vm = CreateWalletViewModel(wallet)
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -294,6 +317,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `a PIN that cannot be saved keeps the user on the confirm page`() = runTest {
         val (vm, _) = viewModel(FakeStore(failWritesFor = setOf(SeedWalletService.KEY_PIN)))
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -312,6 +336,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `going back from Verify returns to the phrase`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -326,6 +351,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `returning to Verify asks again`() = runTest {
         val (vm, _) = viewModel()
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
@@ -350,6 +376,7 @@ class CreateWalletViewModelTest {
         val seed = SeedWalletService(FakeStore(), derivation = Dispatchers.Unconfined, hasLightningState = { false })
         val wallet = SlowStartWallet(seed, nodeUp)
         val vm = CreateWalletViewModel(wallet)
+        vm.startCreate()
         vm.createWallet()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
