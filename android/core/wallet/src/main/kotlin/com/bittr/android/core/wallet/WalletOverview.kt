@@ -12,10 +12,12 @@ import kotlinx.coroutines.flow.StateFlow
  * this module and nothing wallet-specific below it.
  *
  * @property hasSynced iOS's `CoreViewController.walletHasSynced`. False until the first
- *   balance reading after the on-chain scan, and false for ever in a build with no node.
+ *   balance reading, which follows the on-chain scan, failed or not, and false for ever in a build with no node.
  *   Home gates Send, Receive and the balance card on it.
- * @property nodeStarted the node is up — iOS's `completeSync(.ldk)`, before the wallets sync and
- *   the first reading lands. True with every reading; false again when the node stops.
+ * @property nodeStart the node's start — iOS's `SyncType.ldk`. Done with every reading.
+ * @property walletSync the node sync at a start or pull to refresh — iOS's `SyncType.wallet`.
+ * @property nodeSyncFailed iOS's `lastWalletSyncFailed`: the last node sync, whoever asked for it,
+ *   failed, so the balance and transactions may be outdated.
  * @property hasNode this build runs a node, so there is a sync to wait for. Home shows
  *   `home.headerSpinner` only while `hasNode && !hasSynced` — a build with no node has
  *   nothing to spin for, and a spinner that never stops would hold every flow that waits
@@ -24,7 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 data class WalletOverview(
     val hasNode: Boolean = false,
     val hasSynced: Boolean = false,
-    val nodeStarted: Boolean = false,
+    val nodeStart: SyncStep = SyncStep.Waiting,
+    val walletSync: SyncStep = SyncStep.Waiting,
+    val nodeSyncFailed: Boolean = false,
     val satoshisOnchain: Long = 0L,
     val satoshisLightning: Long = 0L,
     val pendingClosureSatoshis: Long = 0L,
@@ -56,6 +60,8 @@ data class WalletOverview(
      */
     val totalSatoshis: Long get() = satoshisOnchain + satoshisLightning + pendingClosureSatoshis
 }
+
+enum class SyncStep { Waiting, Running, Done, Failed }
 
 /**
  * One row of Home's history — the fields `HistoryTable.swift` reads off a `Transaction`.
