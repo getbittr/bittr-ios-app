@@ -3,6 +3,7 @@ package com.bittr.android.feature.send
 import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.lnurl.LnurlSource
+import java.security.MessageDigest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
@@ -14,6 +15,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+private fun sha256(text: String) =
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
 class SendControllerTest {
 
@@ -46,6 +50,8 @@ class SendControllerTest {
             if (htmlOnce.remove(url)) return Result.success("<html>busy</html>")
             return responses[url]?.let { Result.success(it) } ?: Result.failure(IllegalStateException("404"))
         }
+        var invoiceFacts: InvoiceFacts? = InvoiceFacts(150_000, sha256("""[["text/plain","Pay to e2ebittr"]]"""))
+        override suspend fun decodeInvoice(invoice: String) = invoiceFacts
         var invoicesCreated = 0
         override suspend fun createInvoice(amountMsat: Long, description: String): Result<String> {
             invoicesCreated++
@@ -71,7 +77,8 @@ class SendControllerTest {
         override suspend fun payInvoice(invoice: String, amountSats: Long?) = Result.success("hash")
         override suspend fun settledTransactionId(id: String) = id
         override fun fiatCurrency() = FiatCurrency("EUR", "€")
-        override suspend fun fiatPricePerBitcoin() = 100_000.0
+        var price: Double? = 100_000.0
+        override suspend fun fiatPricePerBitcoin() = price
     }
 
     private val invoice150Sats =
@@ -562,5 +569,214 @@ class SendControllerTest {
         val controller = SendController(FakeSource(), this)
         controller.onDestination(Destination.Unrecognised)
         assertEquals("No bitcoin address found.", controller.state.value.alert!!.title)
+    }
+
+    // ---- iOS #137: nothing from an earlier code or tap is used for a new one. ----
+
+    private fun rangeSource() = FakeSource(
+        lightningBalance = 10_000,
+        responses = mapOf(
+            wellKnown to payRequest(min = 1_000, max = 1_000_000_000),
+            "$callback?amount=150000" to """{"pr":"$invoice150Sats"}""",
+        ),
+    )
+
+    @Test
+    fun `a pending LNURL is never paid instead of a new recipient`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        for (replace in listOf<() -> Unit>(
+            { controller.onPaste(invoice150Sats) },
+            { controller.onDestination(Destination.OnChain(address)) },
+            { controller.onModeSelected(SendMode.Lightning); controller.onToChange(invoice150Sats) },
+        )) {
+            controller.onPaste(lightningAddress)
+            advanceUntilIdle()
+            replace()
+            controller.onAmountChange("150")
+            controller.onNext()
+            advanceUntilIdle()
+
+            assertEquals(controller.state.value.toText, controller.state.value.confirm!!.displayedAddress)
+            assertTrue(source.fetched.none { it.startsWith(callback) })
+            controller.onBack()
+            controller.onAmountChange("")
+        }
+    }
+
+    @Test
+    fun `return puts the bare LNURL in the field, so next still pays it`() = runTest {
+        val controller = SendController(rangeSource(), this)
+        controller.onToChange("lightning:$lightningAddress")
+        controller.onToReturn()
+        advanceUntilIdle()
+        assertEquals(lightningAddress, controller.state.value.toText)
+
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
+    }
+
+    @Test
+    fun `an answer for an earlier recipient is dropped`() = runTest {
+        val controller = SendController(rangeSource(), this)
+        controller.onToChange(lightningAddress)
+        controller.onToReturn()
+        controller.onToChange("someone else")
+        advanceUntilIdle()
+
+        assertEquals(0, controller.state.value.focusAmountRequests)
+        assertEquals(false, controller.state.value.lnurlLoading)
+    }
+
+    @Test
+    fun `an invoice for other metadata, or one that can't be read, isn't paid`() = runTest {
+        val matching = FakeSource().invoiceFacts!!
+        val refused = listOf(
+            matching.copy(descriptionHashHex = sha256("other")),
+            matching.copy(descriptionHashHex = null),
+            matching.copy(amountMsat = 150_999),
+            matching.copy(amountMsat = null),
+            null,
+        )
+        for (facts in refused) {
+            val source = rangeSource().apply { invoiceFacts = facts }
+            val controller = SendController(source, this)
+            controller.onPaste(lightningAddress)
+            advanceUntilIdle()
+            controller.onAmountChange("150")
+            controller.onNext()
+            advanceUntilIdle()
+
+            assertEquals(SendStrings.LNURL_INVOICE_MISMATCH, controller.state.value.alert?.message)
+            assertEquals(null, controller.state.value.confirm)
+        }
+    }
+
+    @Test
+    fun `a service without https or with invalid amounts is refused`() = runTest {
+        val answers = mapOf(
+            payRequest(min = -1_000, max = -1_000) to SendStrings.LNURL_INVALID_AMOUNTS,
+            payRequest(min = 2_000, max = 1_000) to SendStrings.LNURL_INVALID_AMOUNTS,
+            payRequest(min = 1_000, max = 1_000).replace("https", "http") to SendStrings.LNURL_INSECURE,
+            """{"tag":"withdrawRequest","callback":"$callback","k1":"a","minWithdrawable":-1,"maxWithdrawable":-1}""" to
+                SendStrings.LNURL_INVALID_AMOUNTS,
+            """{"tag":"withdrawRequest","callback":"$callback","k1":"a","minWithdrawable":0,"maxWithdrawable":0}""" to
+                SendStrings.LNURL_INVALID_AMOUNTS,
+        )
+        for ((answer, message) in answers) {
+            val controller = SendController(FakeSource(responses = mapOf(wellKnown to answer)), this)
+            controller.onPaste(lightningAddress)
+            advanceUntilIdle()
+            assertEquals(answer, message, controller.state.value.alert?.message)
+            assertEquals(false, controller.state.value.lnurlLoading)
+        }
+    }
+
+    @Test
+    fun `an earlier tap on Available doesn't empty the wallet to a code with its own amount`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onModeSelected(SendMode.Onchain)
+        advanceUntilIdle()
+        controller.onAvailableTapped()
+        controller.onPaste("bitcoin:$address?amount=0.0001")
+        controller.onNext()
+        advanceUntilIdle()
+
+        val confirm = controller.state.value.confirm!!
+        assertEquals(false, confirm.sendingMaximum)
+        assertEquals(10_000L, confirm.amountSats)
+    }
+
+    @Test
+    fun `an address without an amount keeps the tapped maximum`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onModeSelected(SendMode.Onchain)
+        advanceUntilIdle()
+        controller.onAvailableTapped()
+        controller.onPaste(address)
+        assertEquals("290000", controller.state.value.amountText)
+        controller.onNext()
+        advanceUntilIdle()
+        assertTrue(controller.state.value.confirm!!.sendingMaximum)
+    }
+
+    @Test
+    fun `an amount above the maximum says how much less to send`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onModeSelected(SendMode.Onchain)
+        controller.onToChange(address)
+        controller.onAmountChange("291500")
+        controller.onNext()
+        advanceUntilIdle()
+
+        assertTrue(controller.state.value.alert!!.message.endsWith("Try sending 1 500 fewer satoshis."))
+        assertEquals(null, controller.state.value.confirm)
+        assertEquals(false, controller.state.value.nextLoading)
+    }
+
+    @Test
+    fun `an amount the app filled in goes with its code, a typed one stays`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 10_000), this)
+        controller.onPaste(invoice150Sats)
+        assertEquals("150", controller.state.value.amountText)
+        controller.onPaste(address)
+        assertEquals("", controller.state.value.amountText)
+
+        controller.onAmountChange("777")
+        controller.onPaste(address)
+        assertEquals("777", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a combined QR that falls back to on-chain keeps the link's amount, else the invoice's`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 0), this)
+        controller.onPaste("bitcoin:$address?amount=0.00002&lightning=$invoice150Sats")
+        assertEquals("2000", controller.state.value.amountText)
+        controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
+        assertEquals("150", controller.state.value.amountText)
+        assertEquals(address, controller.state.value.toText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a refused link clears the fields and says why`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        for ((link, message) in mapOf(
+            "bitcoin:$address?req-x=1" to SendStrings.UNSUPPORTED_PAYMENT_LINK,
+            "bitcoin:$address?amount=50,000" to SendStrings.INVALID_PAYMENT_LINK,
+        )) {
+            controller.onToChange(address)
+            controller.onAmountChange("5")
+            controller.onPaste(link)
+            assertEquals(message, controller.state.value.alert?.message)
+            assertEquals("", controller.state.value.toText + controller.state.value.amountText)
+        }
+    }
+
+    @Test
+    fun `without a conversion rate fiat is taken back, and next explains it`() = runTest {
+        val source = FakeSource(lightningBalance = 10_000)
+        val controller = SendController(source, this)
+        source.price = null
+        controller.onCurrencyButton()
+        controller.onAlertButton(3)
+        advanceUntilIdle()
+        assertEquals(AmountCurrency.Satoshis, controller.state.value.currency)
+        assertEquals(SendStrings.CONVERSION_FAIL_SEND, controller.state.value.alert?.message)
+
+        source.price = 100_000.0
+        controller.onCurrencyButton()
+        controller.onAlertButton(3)
+        advanceUntilIdle()
+        source.price = null
+        controller.onToChange(address)
+        controller.onAmountChange("5")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(SendStrings.CONVERSION_FAIL_SEND, controller.state.value.alert?.message)
+        assertEquals(null, controller.state.value.confirm)
     }
 }

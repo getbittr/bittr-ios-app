@@ -17,6 +17,7 @@ class LnurlServiceTest {
                 minSendableMsat = 1000,
                 maxSendableMsat = 100_000_000,
                 description = "Payment to tom",
+                metadata = """[["text/plain", "Payment to tom"], ["text/identifier", "tom@spiritedlizard2.lnbits.com"]]""",
             ),
             LnurlService.parse(body),
         )
@@ -26,6 +27,27 @@ class LnurlServiceTest {
     fun `iOS keeps the last text-plain entry when there are two`() {
         assertEquals("second", LnurlService.description("""[["text/plain","first"],["text/plain","second"]]"""))
         assertEquals(null, LnurlService.description("not json"))
+    }
+
+    @Test
+    fun `an invoice matches only for the exact amount and the metadata's hash`() {
+        // SHA-256 of "abc", from FIPS 180-2.
+        val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assertEquals(true, LnurlService.invoiceMatches(1_500, "abc", 1_500, hash))
+        assertEquals(true, LnurlService.invoiceMatches(1_500, "abc", 1_500, hash.uppercase()))
+        assertEquals(false, LnurlService.invoiceMatches(1_500, "abc", 1_000, hash))
+        assertEquals(false, LnurlService.invoiceMatches(1_500, "abc", null, hash))
+        assertEquals(false, LnurlService.invoiceMatches(1_500, "abd", 1_500, hash))
+        assertEquals(false, LnurlService.invoiceMatches(1_500, "abc", 1_500, null))
+        assertEquals(false, LnurlService.invoiceMatches(1_500, null, 1_500, hash))
+    }
+
+    @Test
+    fun `added values are encoded down to the unreserved characters`() {
+        assertEquals(
+            "https://x.com/cb?a=b%20c&k1=a%20%2B%2A%23%25~-._",
+            LnurlService.withQuery("https://x.com/cb?a=b%20c", "k1" to "a +*#%~-._"),
+        )
     }
 
     @Test

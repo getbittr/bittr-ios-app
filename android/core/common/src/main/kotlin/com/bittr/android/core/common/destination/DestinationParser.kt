@@ -1,8 +1,8 @@
 package com.bittr.android.core.common.destination
 
-import com.bittr.android.core.common.amount.MAXIMUM_SATOSHIS
+import com.bittr.android.core.common.amount.wholeSatoshis
 import java.math.BigDecimal
-import java.math.RoundingMode
+import java.net.URLDecoder
 
 /**
  * The single entry point for anything the user scans or pastes into Send.
@@ -26,130 +26,77 @@ import java.math.RoundingMode
  */
 object DestinationParser {
 
-    private const val SATS_PER_BTC = 100_000_000L
+    private const val BITCOIN_SCHEME = "bitcoin:"
+    private val LIGHTNING_SCHEMES = listOf("lightning:", "lnurl:")
+    private const val MAXIMUM_BITCOIN_DECIMALS = 8
 
     /**
-     * The separators iOS splits on before testing each piece
-     * (`AddressParsing.swift:87`, `:97`, `:105`).
+     * Resolves [input] to a [Destination], the port of iOS's `parsedPaymentCode`.
      *
-     * Splitting on `&:?=` is what makes one routine handle a bare address, a
-     * `bitcoin:` URI, a `lightning:` URI and a unified BIP-21 QR carrying both rails
-     * — every one of them is those tokens separated by those characters. It is
-     * cruder than a URI parser and that is a feature: a payee whose QR encodes
-     * something almost-but-not-quite well-formed still gets paid.
-     */
-    private val SEPARATORS = Regex("[&:?=]")
-
-    /** `extractAmount` splits on one character fewer, keeping `=` (`:113`). */
-    private val AMOUNT_SEPARATORS = Regex("[&:?]")
-
-    /**
-     * Resolves [input] to a [Destination].
-     *
-     * The precedence — LNURL, then invoice, then on-chain — is iOS's
-     * (`AddressParsing.swift:25-77`) and it is the right way round: a unified QR
-     * offers the cheapest rail first, and the caller can still fall back because
-     * [Destination.Lightning.onChainFallback] carries the address it also found.
+     * A `bitcoin:` link is read as BIP21: its path, `amount` and `lightning`, and nothing else, so
+     * a label can't name the recipient. Any other code is one invoice, LNURL or address on its own.
      */
     fun parse(input: String, network: BitcoinNetwork): Destination {
         val code = input.trim()
-        if (code.isEmpty()) return Destination.Unrecognised
-
-        // The address is looked for in the string **as scanned**, because base58 is
-        // case-sensitive. Everything else is looked for lower-cased, because bech32
-        // is not — the same split iOS makes at `AddressParsing.swift:19-22`.
-        val lowered = code.lowercase()
-        val onChainAddress = extractAddress(code, network)
-        val invoice = extractInvoice(lowered, network)
-        val lnurl = extractLnurl(code)
-        val amountSats = extractAmountSats(lowered)
-
-        return when {
-            lnurl != null -> Destination.Lnurl(raw = lnurl.raw, target = lnurl.target)
-
-            invoice != null -> Destination.Lightning(
-                invoice = invoice.invoice,
-                amountSats = invoice.amountSats,
-                // iOS keeps the address from a unified QR in `bitcoinQR`
-                // (`AddressParsing.swift:58-61`) so Send can switch rails later.
-                onChainFallback = onChainAddress?.let { Destination.OnChain(it, amountSats) },
-            )
-
-            onChainAddress != null -> Destination.OnChain(
-                address = onChainAddress,
-                // `if let amount, amount != 0` — a BIP-21 `amount=0` is the same as
-                // no amount at all, not an amount of zero (`:66`).
-                amountSats = amountSats?.takeIf { it != 0L },
-            )
-
-            else -> Destination.Unrecognised
+        if (code.startsWith(BITCOIN_SCHEME, ignoreCase = true)) {
+            return parseBitcoinLink(code.substring(BITCOIN_SCHEME.length), network)
         }
+
+        // The in-app browser hands over `lnurl:` links too.
+        val scheme = LIGHTNING_SCHEMES.firstOrNull { code.startsWith(it, ignoreCase = true) }.orEmpty()
+        val single = code.substring(scheme.length)
+        Bolt11.parse(single, network)?.let { return Destination.Lightning(it.invoice, it.amountSats) }
+        Lnurl.parse(single)?.let { return Destination.Lnurl(it.raw, it.target) }
+        return BitcoinAddress.normalise(code, network)?.let { Destination.OnChain(it) } ?: Destination.Unrecognised
     }
 
-    private fun extractAddress(code: String, network: BitcoinNetwork): String? =
-        code.split(SEPARATORS)
-            .firstNotNullOfOrNull { BitcoinAddress.normalise(it, network) }
+    private fun parseBitcoinLink(link: String, network: BitcoinNetwork): Destination {
+        val withoutFragment = link.substringBefore('#')
+        // A `bitcoin://` link puts the address in the host instead.
+        val address = BitcoinAddress.normalise(decoded(withoutFragment.substringBefore('?').removePrefix("//")), network)
 
-    private fun extractInvoice(lowered: String, network: BitcoinNetwork): Bolt11.Invoice? =
-        lowered.split(SEPARATORS)
-            .firstNotNullOfOrNull { Bolt11.parse(it, network) }
+        var amountSats: Long? = null
+        var lightning: String? = null
+        for (parameter in withoutFragment.substringAfter('?', "").split('&')) {
+            val name = decoded(parameter.substringBefore('=')).lowercase()
+            // BIP21 makes a link invalid when it requires something the wallet doesn't understand.
+            if (name.startsWith("req-")) return Destination.UnsupportedLink
 
-    /**
-     * Finds an LNURL, a lightning address, or a bare LNURL-auth challenge.
-     *
-     * The first branch is the one iOS does not have. `extractLNURL` only ever looks
-     * at the pieces left after splitting on `&:?=`, which shreds a URL —
-     * `https://site/?tag=login&k1=…` becomes `https`, `//site/`, `tag`, `login`, `k1`,
-     * `…`, and none of those starts with `lnurl`. So the auth branch at
-     * `SendLNURL.swift:130` is unreachable from a scan on iOS, and a `lightning:`
-     * URI carrying a login challenge simply reports "no bitcoin address found".
-     *
-     * Testing the whole string before splitting it costs nothing and makes that
-     * branch work. It cannot misfire on an ordinary payment QR: it requires both
-     * `tag=login` and a `k1` in the query.
-     */
-    private fun extractLnurl(code: String): Lnurl.Parsed? {
-        val whole = Lnurl.parse(code.substringAfter("lightning:", code))
-        if (whole != null) return whole
-
-        return code.split(SEPARATORS)
-            .filter { Lnurl.looksLikeLnurl(it) }
-            .firstNotNullOfOrNull { Lnurl.parse(it) }
-    }
-
-    /**
-     * The port of `extractAmount` (`AddressParsing.swift:112-118`): the BIP-21
-     * `amount` parameter, which is denominated in **BTC**, converted to whole sats.
-     *
-     * `BigDecimal` rather than a `Double` because the conversion is the one place a
-     * rounding error turns into a wrong amount of money: `0.1 + 0.2` arithmetic on
-     * `amount=0.00000001` has no business deciding whether the user sends one sat or
-     * none. iOS goes through `CGFloat` here and gets away with it; there is no reason
-     * to reproduce that.
-     */
-    private fun extractAmountSats(lowered: String): Long? {
-        val field = lowered.split(AMOUNT_SEPARATORS)
-            .firstOrNull { it.contains("amount=") }
-            ?.replace("amount=", "")
-            ?.trim()
-            ?: return null
-
-        if (field.isEmpty()) return null
-
-        val btc = field.toBigDecimalOrNull() ?: return null
-        if (btc.signum() <= 0) return null
-
-        val sats = btc.multiply(BigDecimal(SATS_PER_BTC))
-            .setScale(0, RoundingMode.HALF_UP)
-            .toBigInteger()
-
-        return if (sats > BigDecimal(MAXIMUM_SATOSHIS).toBigInteger()) MAXIMUM_SATOSHIS else sats.toLong()
-    }
-
-    private fun String.toBigDecimalOrNull(): BigDecimal? =
-        try {
-            BigDecimal(this)
-        } catch (_: NumberFormatException) {
-            null
+            val value = decoded(parameter.substringAfter('=', "")).trim()
+            if (value.isEmpty()) continue
+            when (name) {
+                "amount" -> {
+                    if (amountSats != null) return Destination.InvalidLink
+                    amountSats = bip21Satoshis(value) ?: return Destination.InvalidLink
+                }
+                "lightning" -> {
+                    if (lightning != null) return Destination.InvalidLink
+                    lightning = value
+                }
+            }
         }
+
+        // `amount=0` is the same as no amount.
+        val onChain = address?.let { Destination.OnChain(it, amountSats?.takeIf { sats -> sats != 0L }) }
+        lightning?.let { value ->
+            Bolt11.parse(value, network)?.let { return Destination.Lightning(it.invoice, it.amountSats, onChain) }
+            if (value.startsWith("lnurl", ignoreCase = true)) {
+                Lnurl.parse(value)?.let { return Destination.Lnurl(it.raw, it.target) }
+            }
+        }
+        return onChain ?: Destination.Unrecognised
+    }
+
+    /** A BIP21 amount is bitcoin in ASCII digits with an optional "." and at most 8 decimals. */
+    private fun bip21Satoshis(value: String): Long? {
+        val whole = value.substringBefore('.')
+        val fraction = value.substringAfter('.', "")
+        val digits = whole + fraction
+        if (digits.isEmpty() || digits.any { it !in '0'..'9' } || fraction.length > MAXIMUM_BITCOIN_DECIMALS) return null
+        return wholeSatoshis(BigDecimal(digits).movePointRight(MAXIMUM_BITCOIN_DECIMALS - fraction.length))
+    }
+
+    // A "+" stays a "+", as in iOS's URLComponents.
+    private fun decoded(value: String): String =
+        runCatching { URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
 }
