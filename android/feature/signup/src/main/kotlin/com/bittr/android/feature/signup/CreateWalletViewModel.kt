@@ -193,6 +193,7 @@ class CreateWalletViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.PinSet)
     }
@@ -228,8 +229,8 @@ class CreateWalletViewModel @Inject constructor(
                 // navigation graph follows that state to the PIN pad.
                 wallet.unlock(pin)
                 firstPin = null
+                // Still busy, so a tap on the Confirm page as it slides away does nothing.
                 _uiState.value = _uiState.value.copy(
-                    busy = false,
                     step = CreateWalletStep.Ready,
                     // The words have served their purpose; drop the reference here
                     // rather than carrying them into the Ready screen.
