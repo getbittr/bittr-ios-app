@@ -198,7 +198,10 @@ object WalletModule {
         http: HttpClient,
         foreground: AppForeground,
     ): WalletComposition {
-        val seed = SeedWalletService(store)
+        val seed = SeedWalletService(
+            store,
+            hasLightningState = { LdkStateStore(WalletPaths.forContext(context)).hasLightningState() },
+        )
 
         /*
          * The wallet's scope: process-lifetime, and nothing above it.
@@ -588,6 +591,12 @@ object WalletModule {
             Log.w(TAG, "Foreground service refused; node runs unprotected", refused)
         }
 
+        val importGuard = SeedImportGuard(
+            vault = vault,
+            stateStore = LdkStateStore(paths),
+            discriminatorStore = DiscriminatorStore(paths.discriminatorFile),
+            mainnet = !BuildConfig.DEBUG,
+        )
         val wallet = NodeBackedWalletService(
             seed = seed,
             host = WalletNodeHost(
@@ -700,6 +709,11 @@ object WalletModule {
                     CachedChannelClosureStore.KEY_CLOSURE_TX_IDS,
                 ).forEach(cache::remove)
             },
+            quarantineNodeState = {
+                importGuard.quarantineForNewSeed()?.let { directory ->
+                    Log.w(TAG, "Quarantined earlier node state in ${directory.name}")
+                }
+            },
             // The last word on the removal's hard rule, read with the node still up. No wallet
             // means no channel to lose; a node that cannot answer is not safe.
             wipeIsSafe = {
@@ -707,17 +721,10 @@ object WalletModule {
                     lightning.readWalletState()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
-            // The next create or restore runs `prepareNodeState` below. After a removal there is
-            // no state left to judge; otherwise state whose discriminator does not match the new
-            // seed is quarantined — BIT-20's design — instead of deleting force-close sweep material.
+            // Restore keeps the state whose discriminator matches the phrase and quarantines the rest
+            // — BIT-20's design. After a create there is none left, so this only records the discriminator.
             prepareNodeState = { mnemonic ->
-                val guard = SeedImportGuard(
-                    vault = vault,
-                    stateStore = LdkStateStore(paths),
-                    discriminatorStore = DiscriminatorStore(paths.discriminatorFile),
-                    mainnet = !BuildConfig.DEBUG,
-                )
-                val decision = guard.prepareStateFor(mnemonic.phrase)
+                val decision = importGuard.prepareStateFor(mnemonic.phrase)
                 when (decision) {
                     is SeedImportDecision.Abort -> throw WalletStorageException(
                         "Could not quarantine the previous wallet's node state",
@@ -730,7 +737,7 @@ object WalletModule {
                     else -> Unit
                 }
                 decision.discriminator?.let { digest ->
-                    if (!guard.recordDiscriminator(digest)) {
+                    if (!importGuard.recordDiscriminator(digest)) {
                         Log.w(TAG, "Could not record the seed discriminator; the next import will quarantine")
                     }
                 }

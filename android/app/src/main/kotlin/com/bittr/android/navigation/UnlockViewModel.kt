@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.WalletService
+import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.WrongSeedException
 import com.bittr.android.core.wallet.seed.PhraseEntry
@@ -117,9 +118,9 @@ data class UnlockUiState(
  *
  * ### The reset path is non-destructive, and that is the point
  *
- * Both routes into [UnlockStep.ResetPhrase] — the Forgot PIN button and the warning's
- * second button — lead to typing the recovery phrase, not to erasing anything. The
- * phrase is checked against the one already on the device
+ * Every route into [UnlockStep.ResetPhrase] — the Forgot PIN button, the warning's
+ * second button and a missing PIN — leads to typing the recovery phrase, not to
+ * erasing anything. The phrase is checked against the one already on the device
  * ([WalletService.holdsSeed]); a match buys a new PIN on the *same* wallet, with the
  * funds still in it. That is the outcome the warning copy is steering people towards,
  * and it is why the warning fires at three rather than at nine.
@@ -133,7 +134,11 @@ class UnlockViewModel @Inject constructor(
     private val removal: WalletRemovalCoordinator,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(UnlockUiState())
+    val pinIsMissing: Boolean = wallet.state.value == WalletState.PinMissing
+
+    private val _uiState = MutableStateFlow(
+        UnlockUiState(step = if (pinIsMissing) UnlockStep.ResetPhrase else UnlockStep.Pin),
+    )
     val uiState: StateFlow<UnlockUiState> = _uiState.asStateFlow()
 
     private var provenSeed: Mnemonic? = null
@@ -341,12 +346,11 @@ class UnlockViewModel @Inject constructor(
                     ),
                 )
             } catch (e: WalletStorageException) {
-                firstPin = null
-                _uiState.value = UnlockUiState(
-                    step = UnlockStep.ResetPinSet,
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
                     alert = UnlockAlert.Message(
                         SignupStrings.ERROR,
-                        SignupStrings.MNEMONIC_SAVE_FAIL,
+                        SignupStrings.PIN_SAVE_FAIL,
                     ),
                 )
             }

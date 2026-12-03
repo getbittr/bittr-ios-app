@@ -86,7 +86,8 @@ class RestoreArcTestIdsTest {
     @Test
     fun restoresAndLandsOnTheHandOffToHome() {
         var finished = false
-        val viewModel = RestoreWalletViewModel(SeedWalletService(ArcStore(), derivation = Dispatchers.Unconfined))
+        val wallet = SeedWalletService(ArcStore(), derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val viewModel = RestoreWalletViewModel(wallet)
 
         composeRule.setContent {
             BittrTheme {
@@ -125,7 +126,8 @@ class RestoreArcTestIdsTest {
     /** The rejection the user sees: the flow's screen, with one word mistyped. */
     @Test
     fun aBadWordKeepsTheUserOnTheFieldsWithTheAlertUp() {
-        val viewModel = RestoreWalletViewModel(SeedWalletService(ArcStore(), derivation = Dispatchers.Unconfined))
+        val wallet = SeedWalletService(ArcStore(), derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val viewModel = RestoreWalletViewModel(wallet)
 
         composeRule.setContent {
             BittrTheme {

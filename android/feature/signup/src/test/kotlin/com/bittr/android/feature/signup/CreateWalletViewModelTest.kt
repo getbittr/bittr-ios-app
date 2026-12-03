@@ -54,7 +54,7 @@ class CreateWalletViewModelTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private fun viewModel(store: SecureStore = FakeStore()) =
-        CreateWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined)) to store
+        CreateWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })) to store
 
     /** Answers for the three words the challenge happens to have picked. */
     private fun correctAnswers(state: CreateWalletUiState): List<String> {
@@ -94,7 +94,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `the whole arc reaches Ready and leaves a locked wallet behind`() = runTest {
         val store = FakeStore()
-        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         val vm = CreateWalletViewModel(wallet)
 
         vm.createWallet()
@@ -185,7 +185,7 @@ class CreateWalletViewModelTest {
     @Test
     fun `a mismatched confirmation PIN does not complete setup`() = runTest {
         val store = FakeStore()
-        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         val vm = CreateWalletViewModel(wallet)
         vm.createWallet()
         advanceUntilIdle()
@@ -234,6 +234,24 @@ class CreateWalletViewModelTest {
     }
 
     @Test
+    fun `a PIN that cannot be saved keeps the user on the confirm page`() = runTest {
+        val (vm, _) = viewModel(FakeStore(failWritesFor = setOf(SeedWalletService.KEY_PIN)))
+        vm.createWallet()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        repeat(2) {
+            vm.submitConfirmationPin("4821")
+            advanceUntilIdle()
+            assertEquals(CreateWalletStep.PinConfirm, vm.uiState.value.step)
+            assertEquals(SignupStrings.PIN_SAVE_FAIL, vm.uiState.value.alert?.message)
+            vm.dismissAlert()
+        }
+    }
+
+    @Test
     fun `going back from Verify returns to the phrase`() = runTest {
         val (vm, _) = viewModel()
         vm.createWallet()
@@ -271,7 +289,8 @@ class CreateWalletViewModelTest {
     @Test
     fun `Ready is reached before the node start finishes`() = runTest {
         val nodeUp = CompletableDeferred<Unit>()
-        val wallet = SlowStartWallet(SeedWalletService(FakeStore(), derivation = Dispatchers.Unconfined), nodeUp)
+        val seed = SeedWalletService(FakeStore(), derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val wallet = SlowStartWallet(seed, nodeUp)
         val vm = CreateWalletViewModel(wallet)
         vm.createWallet()
         advanceUntilIdle()

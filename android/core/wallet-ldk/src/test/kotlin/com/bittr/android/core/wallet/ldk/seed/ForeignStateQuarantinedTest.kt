@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.seed
 
+import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.ldk.Mnemonics
 import com.bittr.android.core.wallet.ldk.seedStateDirectory
 import java.io.File
@@ -100,6 +101,37 @@ class ForeignStateQuarantinedTest {
 
         assertEquals("round-one", File(first, "ldk_node_data.sqlite").readText())
         assertEquals("round-two", File(second, "ldk_node_data.sqlite").readText())
+    }
+
+    @Test
+    fun `a new seed quarantines whatever state there is`() {
+        fixture.importer.import(Mnemonics.IOS_VECTOR)
+        seedStateDirectory(fixture.paths.ldkStateDir, marker = "earlier wallet")
+
+        val directory = fixture.guard.quarantineForNewSeed()
+
+        assertEquals("earlier wallet", File(directory!!, "ldk_node_data.sqlite").readText())
+        assertFalse(fixture.stateStore.hasLightningState())
+    }
+
+    @Test
+    fun `a new seed leaves a directory without state alone`() {
+        fixture.importer.import(Mnemonics.IOS_VECTOR)
+
+        assertEquals(null, fixture.guard.quarantineForNewSeed())
+        assertTrue(fixture.stateStore.quarantines().isEmpty())
+    }
+
+    @Test
+    fun `a new seed is refused when the state cannot be moved`() {
+        seedStateDirectory(fixture.paths.ldkStateDir)
+        fixture.paths.quarantineRoot.deleteRecursively()
+        fixture.paths.quarantineRoot.writeText("in the way")
+
+        val failure = runCatching { fixture.guard.quarantineForNewSeed() }.exceptionOrNull()
+
+        assertTrue("$failure", failure is WalletStorageException)
+        assertTrue(fixture.stateStore.hasLightningState())
     }
 
     /**

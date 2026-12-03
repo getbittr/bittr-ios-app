@@ -33,6 +33,13 @@ class ScreenLockTest {
     }
 
     @Test
+    fun `a wallet without its PIN shows only the gate and an article over it`() {
+        assertTrue(needsPin(WalletState.PinMissing, listOf(Routes.HOME)))
+        assertTrue(needsPin(WalletState.PinMissing, listOf(Routes.SIGNUP_START, Routes.SIGNUP_RESTORE)))
+        assertFalse(needsPin(WalletState.PinMissing, listOf(Routes.PIN_UNLOCK, Routes.ARTICLE)))
+    }
+
+    @Test
     fun `an unlocked wallet or none is never sent to the PIN`() {
         assertFalse(needsPin(WalletState.Ready, listOf(Routes.HOME, Routes.SEND)))
         assertFalse(needsPin(WalletState.Uninitialized, listOf(Routes.HOME)))

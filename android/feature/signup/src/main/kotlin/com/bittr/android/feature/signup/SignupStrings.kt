@@ -97,6 +97,7 @@ object SignupStrings {
     const val ERROR = "Error"
     const val MNEMONIC_SAVE_FAIL =
         "Something went wrong securely saving your wallet. Please try again."
+    const val PIN_SAVE_FAIL = "Something went wrong securely saving your PIN. Please try again."
 
     // Shared.
     const val NEXT = "Next"

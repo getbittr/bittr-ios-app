@@ -92,6 +92,7 @@ import com.bittr.android.feature.website.WebsiteScreen
 import com.bittr.android.feature.signup.CreateWalletScreen
 import com.bittr.android.feature.signup.RestoreWalletScreen
 import com.bittr.android.removal.RemovalOrigin
+import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalHost
 import com.bittr.android.removal.WalletRemovalViewModel
 
@@ -283,8 +284,7 @@ fun BittrNavHost(
     var notPorted by remember { mutableStateOf<String?>(null) }
     notPorted?.let { NotPortedDialog(screen = it, onDismiss = { notPorted = null }) }
 
-    // `checkWalletRemoval`: a lockout to resume, or a removal left half-done.
-    LaunchedEffect(Unit) { removal.checkOnLaunch() }
+    WalletLaunchCheck(removal)
 
     WalletRemovalHost(
         coordinator = removal,
@@ -340,7 +340,7 @@ fun BittrNavHost(
     val startDestination = remember {
         when (walletState) {
             WalletState.Uninitialized -> Routes.SIGNUP_START
-            WalletState.Locked -> Routes.PIN_UNLOCK
+            WalletState.Locked, WalletState.PinMissing -> Routes.PIN_UNLOCK
             WalletState.Ready -> Routes.HOME
         }
     }
@@ -713,9 +713,16 @@ private val LockedRoutes = setOf(
     Routes.ARTICLE,
 )
 
-/** Whether a wallet in [walletState] with [backStackRoutes] on screen has to go to the PIN pad. */
+// Without the signup pages, which could replace the seed.
+private val PinMissingRoutes = setOf(Routes.PIN_UNLOCK, Routes.ARTICLE)
+
+/** Whether a wallet in [walletState] with [backStackRoutes] on screen has to go to the PIN gate. */
 internal fun needsPin(walletState: WalletState, backStackRoutes: List<String?>): Boolean =
-    walletState == WalletState.Locked && backStackRoutes.any { it !in LockedRoutes }
+    when (walletState) {
+        WalletState.Locked -> backStackRoutes.any { it !in LockedRoutes }
+        WalletState.PinMissing -> backStackRoutes.any { it !in PinMissingRoutes }
+        WalletState.Uninitialized, WalletState.Ready -> false
+    }
 
 /**
  * The destinations whose logo sits where the app bar's does: the signup pages, the bittr signup
