@@ -306,24 +306,30 @@ class UnlockViewModel @Inject constructor(
         val mnemonic = when (val entry = SeedPhraseEntry.check(words)) {
             is PhraseEntry.Accepted -> entry.mnemonic
             PhraseEntry.Incomplete -> {
-                showAlert(SignupStrings.INCOMPLETE_PHRASE, SignupStrings.INCOMPLETE_PHRASE_2)
+                showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
                 return
             }
             PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> {
-                showAlert(SignupStrings.INVALID_PHRASE, SignupStrings.INVALID_PHRASE_2)
+                showAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2)
                 return
             }
         }
 
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
-            if (!wallet.holdsSeed(mnemonic)) {
+            val error = try {
+                when {
+                    wallet.holdsSeed(mnemonic) -> null
+                    wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
+                    else -> UnlockStrings.NO_WALLET_ON_DEVICE
+                }
+            } catch (e: WalletStorageException) {
+                UnlockStrings.WALLET_UNREADABLE_2
+            }
+            if (error != null) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
-                    alert = UnlockAlert.Message(
-                        UnlockStrings.FORGOT_PIN,
-                        UnlockStrings.FORGOT_PIN_3,
-                    ),
+                    alert = UnlockAlert.Message(SignupStrings.OOPS, error),
                 )
                 return@launch
             }
@@ -386,7 +392,7 @@ class UnlockViewModel @Inject constructor(
                 _uiState.value = UnlockUiState(
                     step = UnlockStep.ResetPhrase,
                     alert = UnlockAlert.Message(
-                        UnlockStrings.FORGOT_PIN,
+                        SignupStrings.OOPS,
                         UnlockStrings.FORGOT_PIN_3,
                     ),
                 )

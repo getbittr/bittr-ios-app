@@ -42,6 +42,7 @@ import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalCoordinator
 import com.bittr.android.removal.WalletRemovalHost
 import kotlinx.coroutines.CompletableDeferred
+import com.bittr.android.navigation.UnlockStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -489,6 +490,41 @@ class PinGateFlowTest {
         composeRule.onNodeWithTag(TestID.Signup.Restore.PinSet.topLabel).assertDoesNotExist()
         val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         assertTrue(runBlocking { relaunched.unlock(CORRECT_PIN) })
+    }
+
+    @Test
+    fun `a phrase that cannot be checked is not called incorrect`() {
+        aWalletWithPin1234()
+        val viewModel = gate()
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+
+        store.failReads = true
+        assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel))
+        store.failReads = false
+        composeRule.runOnUiThread {
+            viewModel.dismissAlert()
+            viewModel.submitResetPhrase(flowWords)
+        }
+
+        composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.step == UnlockStep.ResetPinSet }
+    }
+
+    @Test
+    fun `a seed that is gone is told apart from a wrong phrase`() {
+        aWalletWithPin1234()
+        val viewModel = gate()
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        store.remove(SeedWalletService.KEY_SEED)
+
+        assertEquals(UnlockStrings.NO_WALLET_ON_DEVICE, resetPhraseError(viewModel))
+    }
+
+    private fun resetPhraseError(viewModel: UnlockViewModel): String? {
+        composeRule.runOnUiThread { viewModel.submitResetPhrase(flowWords) }
+        composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.alert != null }
+        assertFalse(viewModel.uiState.value.busy)
+        assertEquals(SignupStrings.OOPS, viewModel.uiState.value.alert?.title)
+        return viewModel.uiState.value.alert?.message
     }
 
     // -----------------------------------------------------------------------

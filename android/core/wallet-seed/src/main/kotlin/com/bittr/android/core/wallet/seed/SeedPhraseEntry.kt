@@ -14,7 +14,7 @@ import com.bittr.android.core.wallet.Mnemonic
  * ### Why the verdicts are finer-grained than the alerts
  *
  * iOS runs one gate here — `BitcoinManager.isValidMnemonic` — and shows one alert
- * (`invalidphrase`) whether the user mistyped a word or typed twelve real words that
+ * (`invalidphrase2`) whether the user mistyped a word or typed twelve real words that
  * do not checksum. [check] keeps those apart as [PhraseEntry.NotInWordlist] and
  * [PhraseEntry.ChecksumFailed] because they are genuinely different mistakes and the
  * tests need to name them, but the screen must still collapse both to the iOS copy:
@@ -37,7 +37,7 @@ object SeedPhraseEntry {
         val normalised = words.map { it.trim().lowercase() }
 
         // iOS checks the count implicitly — there are twelve fields and every one of
-        // them has to be non-empty. Both halves are the `incompletephrase` alert.
+        // them has to be non-empty. Both halves are the `incompletephrase2` alert.
         if (normalised.size != Bip39.WORD_COUNT) return PhraseEntry.Incomplete
         if (normalised.any { it.isEmpty() }) return PhraseEntry.Incomplete
 
@@ -57,13 +57,13 @@ object SeedPhraseEntry {
 /** Outcome of [SeedPhraseEntry.check]. */
 sealed interface PhraseEntry {
 
-    /** A field is blank, or there are not twelve of them — `incompletephrase`. */
+    /** A field is blank, or there are not twelve of them — `incompletephrase2`. */
     data object Incomplete : PhraseEntry
 
-    /** A word is not in the BIP-39 list at all — shown as `invalidphrase`. */
+    /** A word is not in the BIP-39 list at all — shown as `invalidphrase2`. */
     data object NotInWordlist : PhraseEntry
 
-    /** Twelve real words whose checksum does not match — shown as `invalidphrase`. */
+    /** Twelve real words whose checksum does not match — shown as `invalidphrase2`. */
     data object ChecksumFailed : PhraseEntry
 
     /**

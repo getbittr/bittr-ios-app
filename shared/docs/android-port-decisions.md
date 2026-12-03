@@ -772,5 +772,8 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   signup could replace its seed.
 - **Creating or restoring is refused while a wallet is on the device.** Both move the node state aside first,
   which would cut a finished wallet off from its channels.
+- **Restoring the same phrase again is allowed** when its seed has Lightning state but no PIN (iOS PR #134 refuses).
+  The stored seed isn't rewritten. Otherwise, going back from the PIN page would leave the user stuck until the
+  app is reopened.
 - **An abandoned creation is not deleted at launch**, as iOS does, but replaced by the next one. One abandoned
   on a build without the fingerprint shows "PIN missing", because it can't be told from a real wallet.

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bittr.android.core.common.TestID
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedChallenge
@@ -134,7 +135,7 @@ class CreateWalletViewModel @Inject constructor(
                     mnemonic = null,
                     alert = SignupAlert(
                         SignupStrings.ERROR,
-                        SignupStrings.MNEMONIC_SAVE_FAIL,
+                        if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
                     ),
                 )
             }

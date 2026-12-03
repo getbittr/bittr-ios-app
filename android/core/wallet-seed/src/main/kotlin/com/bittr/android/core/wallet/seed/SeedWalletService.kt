@@ -3,6 +3,7 @@ package com.bittr.android.core.wallet.seed
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
@@ -41,10 +42,9 @@ import kotlinx.coroutines.withContext
  *
  * ### Setup is atomic from the user's point of view
  *
- * [state] stays [WalletState.Uninitialized] until [setPin] succeeds. A creation abandoned
- * before that is recognised at launch by its fingerprint ([KEY_PENDING_CREATION]) and goes
- * back to signup. Any other seed without a PIN is kept, as [WalletState.PinMissing], unless
- * the user leaves the restore flow that stored it ([discardUnfinishedRestore]).
+ * [state] stays [WalletState.Uninitialized] until [setPin] succeeds. A creation or restore
+ * abandoned before that is recognised at launch by its fingerprint ([KEY_PENDING_CREATION])
+ * and goes back to signup. Any other seed without a PIN is kept, as [WalletState.PinMissing].
  *
  * @param derivation where the PBKDF2 verifier is computed. Never the caller's
  *   dispatcher: every caller is a view model on the main thread, and 120k rounds is a
@@ -61,11 +61,11 @@ class SeedWalletService(
     private val _state = MutableStateFlow(storedState())
     override val state: StateFlow<WalletState> = _state.asStateFlow()
 
-    override suspend fun ensureNoWalletExists() {
+    override suspend fun ensureNoWalletExists(restoring: Mnemonic?) {
         when (storedWallet()) {
-            StoredWallet.None, StoredWallet.UnfinishedCreation -> Unit
-            StoredWallet.Complete, StoredWallet.PinMissing ->
-                throw WalletStorageException("A wallet is already on this device")
+            StoredWallet.None, StoredWallet.AwaitingPin -> Unit
+            StoredWallet.Complete -> throw WalletExistsException()
+            StoredWallet.PinMissing -> if (restoring == null || !holdsSeed(restoring)) throw WalletExistsException()
         }
     }
 
@@ -74,6 +74,18 @@ class SeedWalletService(
         val mnemonic = Bip39.generate(random)
         // Persist before returning. The screen may not show the user a phrase that
         // is not on the device — see WalletService.createWallet.
+        storeSeedAwaitingPin(mnemonic)
+        return mnemonic
+    }
+
+    override suspend fun restoreWallet(mnemonic: Mnemonic) {
+        ensureNoWalletExists(mnemonic)
+        // The same phrase again, with Lightning state: a failed rewrite could cost the seed.
+        if (storedWallet() == StoredWallet.PinMissing) return
+        storeSeedAwaitingPin(mnemonic)
+    }
+
+    private fun storeSeedAwaitingPin(mnemonic: Mnemonic) {
         val seed = mnemonic.phrase.toByteArray(Charsets.UTF_8)
         try {
             // A PIN left without its seed would lock this one.
@@ -87,20 +99,16 @@ class SeedWalletService(
             throw e
         }
         _state.value = WalletState.Uninitialized
-        return mnemonic
-    }
-
-    override suspend fun restoreWallet(mnemonic: Mnemonic) {
-        store.write(KEY_SEED, mnemonic.phrase.toByteArray(Charsets.UTF_8))
-        store.removeIfPresent(KEY_PIN)
-        _state.value = WalletState.Uninitialized
     }
 
     override suspend fun discardUnfinishedRestore() {
         if (_state.value != WalletState.Uninitialized) return
         // Nothing is removed while the store can't be read.
         runCatching {
-            if (storedWallet() == StoredWallet.PinMissing && !hasLightningState()) store.remove(KEY_SEED)
+            if (storedWallet() == StoredWallet.AwaitingPin) {
+                store.remove(KEY_SEED)
+                store.remove(KEY_PENDING_CREATION)
+            }
         }
     }
 
@@ -148,6 +156,8 @@ class SeedWalletService(
         // choose themselves.
         return MessageDigest.isEqual(stored, mnemonic.phrase.toByteArray(Charsets.UTF_8))
     }
+
+    override suspend fun hasSeed(): Boolean = store.read(KEY_SEED) != null
 
     override suspend fun resetPin(mnemonic: Mnemonic, pin: String) {
         require(isValidPin(pin)) { "PIN must be $MIN_PIN_LENGTH–$MAX_PIN_LENGTH digits" }
@@ -231,7 +241,7 @@ class SeedWalletService(
         }
     }
 
-    private enum class StoredWallet { None, Complete, UnfinishedCreation, PinMissing }
+    private enum class StoredWallet { None, Complete, AwaitingPin, PinMissing }
 
     // Throws when the store can't be read, unlike [storedState].
     private fun storedWallet(): StoredWallet {
@@ -239,7 +249,7 @@ class SeedWalletService(
         if (store.contains(KEY_PIN)) return StoredWallet.Complete
         val pending = store.read(KEY_PENDING_CREATION)
         val isPending = pending != null && MessageDigest.isEqual(pending, fingerprint(seed))
-        return if (isPending && !hasLightningState()) StoredWallet.UnfinishedCreation else StoredWallet.PinMissing
+        return if (isPending && !hasLightningState()) StoredWallet.AwaitingPin else StoredWallet.PinMissing
     }
 
     // A failed read counts as no, so the seed is kept.
@@ -270,7 +280,7 @@ class SeedWalletService(
         const val KEY_SEED = "wallet.seed"
         const val KEY_PIN = "wallet.pin"
 
-        // Holds a fingerprint of a newly created seed until its PIN is stored.
+        // Holds a fingerprint of a new or restored seed until its PIN is stored.
         const val KEY_PENDING_CREATION = "wallet.pendingcreation"
 
         /**
