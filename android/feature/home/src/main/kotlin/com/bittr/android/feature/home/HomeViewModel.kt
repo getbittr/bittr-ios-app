@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.bittr.android.core.wallet.FiatPrice
 import com.bittr.android.core.wallet.FiatPriceSource
 import com.bittr.android.core.wallet.BittrPurchaseSource
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletActivity
 import com.bittr.android.core.wallet.HomeCache
 import com.bittr.android.core.wallet.WalletOverview
@@ -47,20 +48,21 @@ import kotlinx.coroutines.sync.withLock
 data class HomeUiState(
     val walletState: WalletState = WalletState.Uninitialized,
     val walletHasSynced: Boolean = false,
-    /** The node is up (`completeSync(.ldk)`), ahead of the sync and the first reading. */
-    val nodeStarted: Boolean = false,
+    val nodeStart: SyncStep = SyncStep.Waiting,
+    val walletSync: SyncStep = SyncStep.Waiting,
     val showSyncSpinner: Boolean = false,
     val balanceSats: Long? = null,
     /** `conversionLabel` — the balance in the display currency, e.g. "CHF 190". */
     val balanceFiat: String? = null,
     val history: List<HistoryRow> = emptyList(),
-    /** The sync overlay's first row: a conversion rate has been fetched. */
-    val conversionFetched: Boolean = false,
+    /** The sync overlay's first row: the conversion-rate fetch. */
+    val conversionFetch: SyncStep = SyncStep.Running,
     /**
      * `headerProblemImage`: the wallet has synced but the last conversion-rate fetch failed, so
      * the fiat figures may be out of date. Tapping the sync status then explains it.
      */
     val conversionFailed: Boolean = false,
+    val syncFailed: Boolean = false,
     /** A pull-to-refresh resync is running (`ReloadWallet.swift`); the balance and history it started from stay on screen. */
     val refreshing: Boolean = false,
     /** Pulling Home down resyncs the wallet: it has a node, has synced, and no refresh is running. */
@@ -77,6 +79,15 @@ data class HomeUiState(
  * assigns the single dismissing button in `AlertManager`.
  */
 data class HomeAlert(val title: String, val message: String)
+
+internal fun problemAlert(state: HomeUiState): HomeAlert? {
+    val problems = listOfNotNull(
+        HomeStrings.CONVERSION_FAIL.takeIf { state.conversionFailed },
+        HomeStrings.SYNC_FAIL.takeIf { state.syncFailed },
+    )
+    if (problems.isEmpty()) return null
+    return HomeAlert(title = HomeStrings.OOPS, message = problems.joinToString("\n\n"))
+}
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -112,8 +123,9 @@ class HomeViewModel @Inject constructor(
     /**
      * iOS's `couldNotFetchConversion`, set by a failed fetch. iOS clears it only at a reset or the Value
      * screen's load; here any later successful fetch clears it too, as Home refetches far more often.
+     * Null until the first fetch answers.
      */
-    private val conversionFailed = MutableStateFlow(false)
+    private val conversionFailed = MutableStateFlow<Boolean?>(null)
 
     /** One fetch at a time, so the warning follows the latest request rather than the slowest. */
     private val fetching = Mutex()
@@ -205,7 +217,8 @@ class HomeViewModel @Inject constructor(
         HomeUiState(
             walletState = state,
             walletHasSynced = wallet.hasSynced,
-            nodeStarted = wallet.nodeStarted,
+            nodeStart = wallet.nodeStart,
+            walletSync = wallet.walletSync,
             showSyncSpinner = wallet.hasNode && !wallet.hasSynced,
             balanceSats = balance,
             // `updateConversionLabel`: the chosen currency and the balance in it, "€ 0" before a
@@ -217,9 +230,14 @@ class HomeViewModel @Inject constructor(
                 fromCache != null -> historyRows(fromCache.transactions, price, fromCache.currentHeight, gainFor = gainFor)
                 else -> emptyList()
             },
-            conversionFetched = price != null,
+            conversionFetch = when (failed) {
+                null -> SyncStep.Running
+                true -> SyncStep.Failed
+                false -> SyncStep.Done
+            },
             // `showLabels()` shows it once synced, and `hideLabels()` hides it while a sync runs.
-            conversionFailed = failed && wallet.hasSynced,
+            conversionFailed = failed == true && wallet.hasSynced,
+            syncFailed = wallet.nodeSyncFailed && wallet.hasSynced,
             refreshing = refreshing,
             canRefresh = wallet.hasNode && wallet.hasSynced && !refreshing,
             showingCachedData = fromCache != null,

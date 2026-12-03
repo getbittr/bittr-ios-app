@@ -50,6 +50,7 @@ class OnchainSyncLoopTest {
         var isOpen = false
 
         fun refuseToOpen() { canOpen = false }
+        fun allowToOpen() { canOpen = true }
 
         override fun open(): Boolean {
             calls += "open"
@@ -124,6 +125,7 @@ class OnchainSyncLoopTest {
         fun loop(
             balances: WalletBalanceRead? = null,
             foregroundReturns: kotlinx.coroutines.flow.Flow<Unit>? = null,
+            syncNode: (() -> Unit)? = null,
         ) = OnchainSyncLoop(
             wallet = wallet,
             sync = OnchainSync(
@@ -142,6 +144,7 @@ class OnchainSyncLoopTest {
             record = record,
             balances = balances,
             foregroundReturns = foregroundReturns,
+            syncNode = syncNode,
             lightSyncScope = scope,
             report = { events += it },
         )
@@ -343,6 +346,7 @@ class OnchainSyncLoopTest {
                 record = fixture.record,
                 balances = null,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
                 report = { fixture.events += it },
             ).run()
@@ -476,6 +480,7 @@ class OnchainSyncLoopTest {
                 record = null,
                 balances = null,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
                 report = { events += it },
             ).run()
@@ -616,26 +621,16 @@ class OnchainSyncLoopTest {
         runner.cancelAndJoin()
     }
 
-    /**
-     * The cost `OnchainSyncLoop`'s class comment states, asserted rather than
-     * only written down: the balance read has no clock of its own, so the
-     * `return` after a failed full scan takes it too.
-     *
-     * This is not the behaviour anybody would choose if the read had a consumer
-     * beyond the closure scan — which also only runs off an applied sync. It is
-     * pinned here so that the day one appears, this test is what says the answer
-     * is a runner of its own rather than a softened `return`.
-     */
     @Test
-    fun `a failed full scan takes the balance read with it`() = runTest {
+    fun `a failed full scan still reads the balances once`() = runTest {
         val fixture = Fixture(this)
         val balances = FakeBalanceRead()
         fixture.port.applies = false
 
         fixture.loop(balances).run()
 
-        assertEquals(listOf(OnchainLoopEvent.FullScanFailed), fixture.events)
-        assertEquals(0, balances.reads)
+        assertEquals(listOf(OnchainLoopEvent.FullScanFailed, OnchainLoopEvent.BalancesRead), fixture.events)
+        assertEquals(1, balances.reads)
     }
 
     /**
@@ -660,6 +655,7 @@ class OnchainSyncLoopTest {
                 record = null,
                 balances = balances,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
                 report = { events += it },
             ).run()
@@ -711,6 +707,7 @@ class OnchainSyncLoopTest {
                 record = null,
                 balances = null,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
             ).run()
         }
@@ -779,10 +776,76 @@ class OnchainSyncLoopTest {
         assertEquals(1, fixture.reopens)
         assertTrue(fixture.scans.hasBeenScanned)
         assertEquals(
-            "one balance read, which answers the rebuild",
-            listOf(OnchainLoopEvent.FullScanFailed, OnchainLoopEvent.FullScanApplied, OnchainLoopEvent.BalancesRead),
+            "a reading after the failed start, and one that answers the rebuild",
+            listOf(
+                OnchainLoopEvent.FullScanFailed,
+                OnchainLoopEvent.BalancesRead,
+                OnchainLoopEvent.FullScanApplied,
+                OnchainLoopEvent.BalancesRead,
+            ),
             fixture.events,
         )
+
+        runner.cancelAndJoin()
+    }
+
+    // ---- The node sync at the start, and a wallet that won't open (iOS #135). ----
+
+    @Test
+    fun `the node syncs before the wallet opens`() = runTest {
+        val fixture = Fixture(this)
+        var callsAtSync: List<String>? = null
+        val runner = launch { fixture.loop(syncNode = { callsAtSync = fixture.wallet.calls.toList() }).run() }
+        runCurrent()
+
+        assertEquals(emptyList<String>(), callsAtSync)
+        assertEquals(listOf("open"), fixture.wallet.calls)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `a wallet that will not open is read once, and opened when the app returns`() = runTest {
+        val fixture = Fixture(this, canOpen = false)
+        val balances = FakeBalanceRead()
+        val returns = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        val runner = launch { fixture.loop(balances, returns).run() }
+        runCurrent()
+
+        assertEquals(listOf(OnchainLoopEvent.WalletUnavailable, OnchainLoopEvent.BalancesRead), fixture.events)
+        assertFalse("the runner waits rather than ending", runner.isCompleted)
+
+        returns.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("open", "open"), fixture.wallet.calls)
+        assertEquals(0, fixture.port.fullScans)
+
+        fixture.wallet.allowToOpen()
+        returns.emit(Unit)
+        runCurrent()
+        assertTrue(fixture.wallet.isOpen)
+        assertTrue(fixture.scans.hasBeenScanned)
+        assertEquals(2, balances.reads)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `a pull to refresh is answered while the wallet will not open`() = runTest {
+        val fixture = Fixture(this, canOpen = false)
+        val loop = fixture.loop(FakeBalanceRead(), kotlinx.coroutines.flow.MutableSharedFlow())
+        val runner = launch { loop.run() }
+        runCurrent()
+
+        var answer: Boolean? = null
+        launch { answer = loop.rebuildNow() }
+        runCurrent()
+        assertEquals(false, answer)
+
+        fixture.wallet.allowToOpen()
+        launch { answer = loop.rebuildNow() }
+        runCurrent()
+        assertEquals(true, answer)
 
         runner.cancelAndJoin()
     }

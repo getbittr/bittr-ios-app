@@ -169,7 +169,7 @@ fun HomeScreen(
         alert = alert,
         onDismissAlert = viewModel::dismissAlert,
         onSyncingWallet = { viewModel.showAlert(SYNCING_ALERT) },
-        onConversionFailed = { viewModel.showAlert(CONVERSION_ALERT) },
+        onProblem = viewModel::showAlert,
         onSettings = onSettings,
         onMap = onMap,
         onCurrency = onCurrency,
@@ -221,7 +221,7 @@ internal fun HomeScreen(
     contentBottomPadding: Dp = 0.dp,
     onRefresh: () -> Unit = {},
     /** Raise the `conversionfail` alert, when the sync status is tapped after a failed rate fetch. */
-    onConversionFailed: () -> Unit = {},
+    onProblem: (HomeAlert) -> Unit = {},
 ) {
     alert?.let {
         BittrAlertDialog(
@@ -240,8 +240,8 @@ internal fun HomeScreen(
     fun guarded(action: () -> Unit): () -> Unit =
         { if (state.walletHasSynced) action() else onSyncingWallet() }
 
-    // `syncingStatusTapped`: the balance screen once synced — or why the rates may be out of date,
-    // after a failed fetch — and the sync overlay before.
+    // `syncingStatusTapped`: the balance screen once synced — or what went wrong, after a failed
+    // rate fetch or wallet sync — and the sync overlay before.
     var syncStatusVisible by remember { mutableStateOf(false) }
 
     // `ReloadWallet.swift`: pulling Home down past a threshold resyncs the wallet. Everything
@@ -276,7 +276,8 @@ internal fun HomeScreen(
                 item {
                     HomeHeader(
                         showSyncSpinner = state.showSyncSpinner,
-                        showConversionProblem = state.conversionFailed,
+                        showProblem = state.conversionFailed || state.syncFailed,
+                        problemLabel = HomeStrings.CONVERSION_UNAVAILABLE.takeIf { state.conversionFailed },
                         balanceSats = state.balanceSats,
                         balanceFiat = state.balanceFiat,
                         onMap = onMap,
@@ -285,9 +286,10 @@ internal fun HomeScreen(
                         onReceive = guarded(onReceive),
                         onBuy = onBuy,
                         onSyncStatus = {
+                            val problem = problemAlert(state)
                             when {
                                 !state.walletHasSynced -> syncStatusVisible = true
-                                state.conversionFailed -> onConversionFailed()
+                                problem != null -> onProblem(problem)
                                 else -> onBalanceDetails()
                             }
                         },
@@ -374,7 +376,8 @@ internal fun HomeScreen(
 private fun HomeHeader(
     showSyncSpinner: Boolean,
     balanceSats: Long?,
-    showConversionProblem: Boolean = false,
+    showProblem: Boolean = false,
+    problemLabel: String? = null,
     balanceFiat: String? = null,
     onMap: () -> Unit,
     onCurrency: () -> Unit,
@@ -411,7 +414,8 @@ private fun HomeHeader(
                 CanvasSpacer(25.dp)
                 BalanceCard(
                     showSyncSpinner = showSyncSpinner,
-                    showConversionProblem = showConversionProblem,
+                    showProblem = showProblem,
+                    problemLabel = problemLabel,
                     // iOS shows the cached balance, or 0, until the first reading replaces it; the
                     // card is never without one.
                     balanceSats = balanceSats ?: 0L,
@@ -452,7 +456,8 @@ private fun HomeHeader(
 @Composable
 private fun BalanceCard(
     showSyncSpinner: Boolean,
-    showConversionProblem: Boolean,
+    showProblem: Boolean,
+    problemLabel: String?,
     balanceSats: Long,
     balanceFiat: String?,
     onSend: () -> Unit,
@@ -519,8 +524,8 @@ private fun BalanceCard(
                             .size(18.dp)
                             .testTag(TestID.Home.headerSpinner),
                     )
-                } else if (showConversionProblem) {
-                    // `headerProblemImage`, where the spinner was: the conversion rates could not be fetched.
+                } else if (showProblem) {
+                    // `headerProblemImage`, where the spinner was: the rates or the wallet sync failed.
                     // The theme's `error` is iOS's `systemRed`, the storyboard's tint for this image.
                     Image(
                         imageVector = rememberStrokeIcon(
@@ -528,7 +533,7 @@ private fun BalanceCard(
                             MaterialTheme.colorScheme.error,
                             strokeWidth = 2.2f,
                         ),
-                        contentDescription = HomeStrings.CONVERSION_UNAVAILABLE,
+                        contentDescription = problemLabel,
                         modifier = Modifier
                             .padding(start = 12.dp)
                             .size(18.dp)
@@ -1232,11 +1237,6 @@ private val SYNCING_ALERT = HomeAlert(
 )
 
 /** `syncingStatusTapped` after a failed conversion-rate fetch. */
-private val CONVERSION_ALERT = HomeAlert(
-    title = HomeStrings.OOPS,
-    message = HomeStrings.CONVERSION_FAIL,
-)
-
 @Preview(showBackground = true, widthDp = 412, heightDp = 892)
 @Composable
 private fun HomeScreenPreview() {
