@@ -25,8 +25,8 @@ overlay and transaction notes without someone to ask. Status: **Decided** · **Q
    identity on a site after moving to Android. Not tested against a live LNURL-auth site.
 8. **Decided — a pay request with min > max or min ≤ 0 is refused** (`lnurlinvalidamounts`), and so is a
    withdraw request without a valid range, as iOS does since PR #137.
-9. **Gap — the in-app browser (`WebsiteScreen`) still drops `lightning:`/`lnurl` links.** iOS's
-   `WebsiteViewController` handles LNURL-auth from pages. Not ported.
+9. **Closed — the in-app browser hands `lightning:`/`lnurl` links of first-party pages to the wallet.** See items
+   19 to 23.
 
 ## Lightning-address push (`lightning_address_notification`)
 

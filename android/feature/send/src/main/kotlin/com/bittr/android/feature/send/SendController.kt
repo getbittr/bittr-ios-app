@@ -549,18 +549,20 @@ class SendController(
 
         val tappedAvailable = didTapAvailable
         _state.update { it.copy(nextLoading = true) }
+        // An answer for input the user changed meanwhile says nothing about the new input.
+        fun stop(alert: SendAlert?) = stopNext(alert.takeIf { isUnchangedSince(snapshot) })
         scope.launch {
             val price = source.fiatPricePerBitcoin()
             var sats = SendMath.parseSats(snapshot.amountText, snapshot.currency, price)
-            if (sats == null) return@launch stopNext(conversionProblem(snapshot.amountText, snapshot.currency, price))
-            if (sats <= 0) return@launch stopNext(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
+            if (sats == null) return@launch stop(conversionProblem(snapshot.amountText, snapshot.currency, price))
+            if (sats <= 0) return@launch stop(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
             val spendable = source.onchainSpendableSats()
             if (sats > spendable) {
                 // `checkSendOnchain`: offer Swap & Pay when Lightning could cover it instead.
                 val lightning = source.lightningSendableSats()
                 val requested: Long = sats
                 if (lightning >= requested) {
-                    return@launch stopNext(
+                    return@launch stop(
                         SendAlert(
                             title = SendStrings.INSUFFICIENT_FUNDS,
                             message = SendStrings.ONCHAIN_INSUFFICIENT_FUNDS.replace("<amount>", SendMath.group(spendable)) +
@@ -573,18 +575,18 @@ class SendController(
                         ),
                     )
                 }
-                return@launch stopNext(okay(SendStrings.OOPS, SendStrings.SPENDABLE_BALANCE))
+                return@launch stop(okay(SendStrings.OOPS, SendStrings.SPENDABLE_BALANCE))
             }
 
             val estimates = source.feeEstimates()
-                ?: return@launch stopNext(okay(SendStrings.OOPS, "${SendStrings.CANNOT_PROCEED}. Error: Couldn't fetch recommended fees."))
+                ?: return@launch stop(okay(SendStrings.OOPS, "${SendStrings.CANNOT_PROCEED}. Error: Couldn't fetch recommended fees."))
             fees = estimates
 
             val drain = source.drainQuote(address, SendMath.wholeSatPerVb(estimates.hour))
             val sendingMaximum = drain != null && (tappedAvailable || sats == maxSendableOnchainSats || sats == drain.sendableSats)
             if (drain != null && !sendingMaximum && sats > drain.sendableSats) {
                 val shortfall = SendMath.group(sats - drain.sendableSats)
-                return@launch stopNext(okay(SendStrings.OOPS, SendStrings.SEND_FEWER_SATOSHIS.replace("<less>", shortfall)))
+                return@launch stop(okay(SendStrings.OOPS, SendStrings.SEND_FEWER_SATOSHIS.replace("<less>", shortfall)))
             }
             var drainTotal: Long? = null
             if (sendingMaximum) {
@@ -596,7 +598,7 @@ class SendController(
                 drain.vsize
             } else {
                 source.transactionVsize(address, sats, SendMath.wholeSatPerVb(estimates.hour)).getOrElse { failure ->
-                    return@launch stopNext(okay(SendStrings.OOPS, failure.message ?: "${SendStrings.CANNOT_PROCEED}."))
+                    return@launch stop(okay(SendStrings.OOPS, failure.message ?: "${SendStrings.CANNOT_PROCEED}."))
                 }
             }
 
@@ -621,6 +623,7 @@ class SendController(
                 val perVb = if (vsize > 0) availableForFee.toDouble() / vsize else 1.0
                 confirm = confirm.copy(maxAvailableFeePerVb = maxOf(perVb, 1.0), selectedFee = FeeTier.Low)
             }
+            if (!isUnchangedSince(snapshot)) return@launch stopNext()
             if (sendingMaximum) fillInAmount(sats.toString(), sendsEverything = true)
             _state.update { it.copy(nextLoading = false, confirm = confirm) }
         }
@@ -655,26 +658,27 @@ class SendController(
 
         // A plain invoice drops any LNURL description left from an earlier request.
         pendingNote = null
-        scope.launch { confirmInvoice(destination, destination.invoice, snapshot.amountText, snapshot.currency) }
+        _state.update { it.copy(nextLoading = true) }
+        scope.launch { confirmInvoice(destination, destination.invoice, snapshot) }
     }
 
     /**
      * The rest of `checkSendLightning`: an amount (the invoice's, else the field's), the balance
-     * check, and the confirm page showing [displayed] as the address.
+     * check, and the confirm page showing [displayed] as the address. Next shows as loading
+     * until then, so a second tap can't ask for another invoice.
      */
     private suspend fun confirmInvoice(
         destination: Destination.Lightning,
         displayed: String,
-        amountText: String,
-        currency: AmountCurrency,
+        snapshot: SendUiState,
     ) {
-        val recipient = _state.value.toText
         val price = source.fiatPricePerBitcoin()
-        if (_state.value.toText != recipient) return
+        stopNext()
+        if (!isUnchangedSince(snapshot)) return
         val invoiceAmount = destination.amountSats
-        val sats = invoiceAmount ?: SendMath.parseSats(amountText, currency, price)?.takeIf { it > 0 }
+        val sats = invoiceAmount ?: SendMath.parseSats(snapshot.amountText, snapshot.currency, price)?.takeIf { it > 0 }
         if (sats == null) {
-            raise(conversionProblem(amountText, currency, price) ?: amountMissing())
+            raise(conversionProblem(snapshot.amountText, snapshot.currency, price) ?: amountMissing())
             return
         }
         val sendable = source.lightningSendableSats()
@@ -955,8 +959,10 @@ class SendController(
         val pending = pendingPay ?: return
         val pay = pending.request
         val snapshot = _state.value
+        _state.update { it.copy(nextLoading = true) }
         scope.launch {
             val price = if (snapshot.currency == AmountCurrency.Fiat) source.fiatPricePerBitcoin() else null
+            stopNext()
             if (pendingPay !== pending) return@launch setLnurlLoading(false)
             val sats = SendMath.parseSats(snapshot.amountText.trim(), snapshot.currency, price)?.takeIf { it > 0 }
             if (sats == null) {
@@ -1002,17 +1008,17 @@ class SendController(
                 LnurlPayCallback.Unreadable ->
                     raise(lnurlRequestFailed(null) { sendPayRequest(pay, amountMsat, displayed) })
                 is LnurlPayCallback.Invoice -> {
+                    _state.update { it.copy(nextLoading = true) }
                     val invoice = DestinationParser.parse(answer.pr, source.network) as? Destination.Lightning
                     val facts = invoice?.let { source.decodeInvoice(it.invoice) }
                     if (invoice == null || facts == null ||
                         !LnurlService.invoiceMatches(amountMsat, pay.metadata, facts.amountMsat, facts.descriptionHashHex)
                     ) {
-                        return@launch raise(okay(SendStrings.PAY_REQUEST, SendStrings.LNURL_INVOICE_MISMATCH))
+                        return@launch stopNext(okay(SendStrings.PAY_REQUEST, SendStrings.LNURL_INVOICE_MISMATCH))
                     }
-                    if (lnurlSource != requestedFor) return@launch
+                    if (lnurlSource != requestedFor) return@launch stopNext()
                     pendingNote = pay.description
-                    val snapshot = _state.value
-                    confirmInvoice(invoice, displayed, snapshot.amountText, snapshot.currency)
+                    confirmInvoice(invoice, displayed, snapshot = _state.value)
                 }
             }
         }
@@ -1165,6 +1171,12 @@ class SendController(
 
     private fun setSending(sending: Boolean) = _state.update { state ->
         state.copy(confirm = state.confirm?.copy(sending = sending))
+    }
+
+    /** The send page still shows, with the input it had in [snapshot]. */
+    private fun isUnchangedSince(snapshot: SendUiState): Boolean = _state.value.let {
+        it.confirm == null && it.toText == snapshot.toText && it.amountText == snapshot.amountText &&
+            it.currency == snapshot.currency && it.mode == snapshot.mode
     }
 
     private fun stopNext(alert: SendAlert? = null) {

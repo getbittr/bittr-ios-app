@@ -43,8 +43,18 @@ class SendControllerTest {
         /** URLs that answer HTTP 404 with no JSON, as a mistyped lightning address does. */
         val notFound = mutableSetOf<String>()
 
+        /** Runs once, while the request for this URL, "price" or "fees" is under way. */
+        var during: Pair<String, suspend () -> Unit>? = null
+        private suspend fun underWay(request: String) {
+            val (awaited, action) = during ?: return
+            if (awaited != request) return
+            during = null
+            action()
+        }
+
         override suspend fun lnurlGet(url: String): Result<String> {
             fetched += url
+            underWay(url)
             if (failOnce.remove(url)) return Result.failure(java.io.IOException("connection reset"))
             if (url in notFound) return Result.failure(LnurlHttpException(404))
             if (htmlOnce.remove(url)) return Result.success("<html>busy</html>")
@@ -67,7 +77,10 @@ class SendControllerTest {
         var lightning = lightningBalance
         override fun lightningSendableSats() = lightning
         override fun hasLightningChannel() = hasChannel
-        override suspend fun feeEstimates() = FeeEstimates(fastest = 10.0, hour = 5.0, economy = 1.0)
+        override suspend fun feeEstimates(): FeeEstimates {
+            underWay("fees")
+            return FeeEstimates(fastest = 10.0, hour = 5.0, economy = 1.0)
+        }
         override suspend fun drainQuote(address: String?, satPerVb: Long) = DrainQuote(sendableSats = 290_000, feeSats = 2_000, vsize = 150)
         override suspend fun transactionVsize(address: String, amountSats: Long, satPerVb: Long) = Result.success(141L)
         override suspend fun sendOnchain(address: String, amountSats: Long, satPerVb: Long, sendAll: Boolean): Result<String> {
@@ -78,7 +91,10 @@ class SendControllerTest {
         override suspend fun settledTransactionId(id: String) = id
         override fun fiatCurrency() = FiatCurrency("EUR", "€")
         var price: Double? = 100_000.0
-        override suspend fun fiatPricePerBitcoin() = price
+        override suspend fun fiatPricePerBitcoin(): Double? {
+            underWay("price")
+            return price
+        }
     }
 
     private val invoice150Sats =
@@ -631,6 +647,62 @@ class SendControllerTest {
     }
 
     @Test
+    fun `an invoice for an earlier recipient is dropped`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        source.during = "$callback?amount=150000" to { controller.onToChange("someone else") }
+        controller.onNext()
+        advanceUntilIdle()
+
+        assertEquals(null, controller.state.value.confirm)
+        assertEquals(null, controller.state.value.alert)
+        assertEquals(false, controller.state.value.nextLoading)
+    }
+
+    @Test
+    fun `a second tap on next while the price loads asks for no second invoice`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        source.during = "price" to {
+            assertTrue(controller.state.value.nextLoading)
+            controller.onNext()
+        }
+        controller.onNext()
+        advanceUntilIdle()
+
+        assertEquals(listOf(wellKnown, "$callback?amount=150000"), source.fetched)
+        assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
+        assertEquals(false, controller.state.value.nextLoading)
+    }
+
+    @Test
+    fun `an on-chain check of input that changed meanwhile opens nothing`() = runTest {
+        val source = FakeSource()
+        val controller = SendController(source, this)
+        controller.onModeSelected(SendMode.Onchain)
+        advanceUntilIdle()
+        controller.onPaste(address)
+        controller.onAvailableTapped()
+        source.during = "fees" to { controller.onPaste("bitcoin:$address?amount=0.0001") }
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(null, controller.state.value.confirm)
+        assertEquals("10000", controller.state.value.amountText)
+        assertEquals(false, controller.state.value.nextLoading)
+
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(false, controller.state.value.confirm!!.sendingMaximum)
+        assertEquals(10_000L, controller.state.value.confirm!!.amountSats)
+    }
+
+    @Test
     fun `an invoice for other metadata, or one that can't be read, isn't paid`() = runTest {
         val matching = FakeSource().invoiceFacts!!
         val refused = listOf(
@@ -664,6 +736,9 @@ class SendControllerTest {
                 SendStrings.LNURL_INVALID_AMOUNTS,
             """{"tag":"withdrawRequest","callback":"$callback","k1":"a","minWithdrawable":0,"maxWithdrawable":0}""" to
                 SendStrings.LNURL_INVALID_AMOUNTS,
+            """{"tag":"withdrawRequest","callback":"http://x.com/cb","k1":"a","minWithdrawable":1000,"maxWithdrawable":2000}""" to
+                SendStrings.LNURL_INSECURE,
+            """{"tag":"login","callback":"http://x.com/cb","k1":"${"a".repeat(64)}"}""" to SendStrings.LNURL_INSECURE,
         )
         for ((answer, message) in answers) {
             val controller = SendController(FakeSource(responses = mapOf(wellKnown to answer)), this)
@@ -672,6 +747,18 @@ class SendControllerTest {
             assertEquals(answer, message, controller.state.value.alert?.message)
             assertEquals(false, controller.state.value.lnurlLoading)
         }
+    }
+
+    @Test
+    fun `an LNURL that isn't https is never fetched`() = runTest {
+        val source = FakeSource()
+        val controller = SendController(source, this)
+        controller.onDestination(
+            Destination.Lnurl(raw = "lnurl1", target = com.bittr.android.core.common.destination.LnurlTarget.Service("http://x.com/pay")),
+        )
+        advanceUntilIdle()
+        assertEquals(SendStrings.LNURL_INSECURE, controller.state.value.alert?.message)
+        assertEquals(emptyList<String>(), source.fetched)
     }
 
     @Test
