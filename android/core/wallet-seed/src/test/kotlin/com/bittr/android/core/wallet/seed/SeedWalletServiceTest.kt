@@ -484,6 +484,18 @@ class SeedWalletServiceTest {
     }
 
     @Test
+    fun `a restore killed before its PIN is not locked out by an earlier wallet's failures`() = runTest {
+        val store = FakeStore()
+        store.values[SeedWalletService.KEY_PIN_ATTEMPTS] = "10".toByteArray()
+        SeedWalletService(store, hasLightningState = { true }).restoreWallet(SOME_OTHER_PHRASE)
+
+        val relaunched = SeedWalletService(store, hasLightningState = { true })
+
+        assertEquals(WalletState.PinMissing, relaunched.state.value)
+        assertEquals(0, relaunched.failedUnlockAttempts())
+    }
+
+    @Test
     fun `a PIN cannot be set before a wallet exists`() = runTest {
         val service = SeedWalletService(FakeStore(), hasLightningState = { false })
 
