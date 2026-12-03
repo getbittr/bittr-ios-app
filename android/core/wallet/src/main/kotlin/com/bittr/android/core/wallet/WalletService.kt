@@ -42,7 +42,8 @@ interface WalletService {
      * Calling this again before then replaces the unfinished seed. Any other stored
      * wallet is refused, see [ensureNoWalletExists].
      *
-     * @throws WalletStorageException if the seed cannot be written to secure storage.
+     * @throws WalletStorageException if a wallet is already stored, or the seed cannot be
+     *   written to secure storage.
      */
     suspend fun createWallet(): Mnemonic
 
@@ -57,8 +58,8 @@ interface WalletService {
      * and told to the user in words they can act on. An implementation that silently
      * re-checked and threw would turn that into a storage error.
      *
-     * Restoring replaces whatever unfinished seed is on the device, matching
-     * [createWallet]. It does not replace a *finished* wallet: the arc is only
+     * Restoring replaces whatever unfinished seed is on the device, without
+     * [createWallet]'s check of what is stored. It does not replace a *finished* wallet: the arc is only
      * reachable from signup, so there is nothing to overwrite. Wiping a funded wallet
      * is `removeWalletButton`'s job and it asks first — see BIT-7.
      *
