@@ -91,9 +91,6 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var wallet: WalletService
 
-    /** `elapsedRealtime` at the last [onStop], or 0 before the first one. */
-    private var backgroundedAt: Long = 0L
-
     /** Android 13 and up let Recents take no picture of the app; below that, the [PrivacyCover] is up while paused. */
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
     private val recentsPictureCanBeTurnedOff = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -124,6 +121,7 @@ class MainActivity : ComponentActivity() {
         // every flow and half the screens do — comes back to where the user was, short enough
         // that a phone left on a table does not stay open. iOS gets this from the system
         // killing a backgrounded app; Android's foreground service means it never happens.
+        val backgroundedAt = appForeground.backgroundedAt
         val away = SystemClock.elapsedRealtime() - backgroundedAt
         if (backgroundedAt > 0L && away >= LOCK_AFTER_BACKGROUND_MS) wallet.lock()
         appForeground.setActive(true)
@@ -147,7 +145,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         appForeground.setActive(false)
-        backgroundedAt = SystemClock.elapsedRealtime()
+        appForeground.backgroundedAt = SystemClock.elapsedRealtime()
         super.onStop()
     }
 
