@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -357,6 +358,8 @@ class PinGateFlowTest {
         enterPin(CORRECT_PIN)
         awaitTag(TestID.Alert.buttonAt(0))
         composeRule.onNodeWithText(UnlockStrings.WALLET_UNREADABLE_2).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("4 digits entered")
+        assertNoCloseButton()
 
         composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
         composeRule.waitForIdle()
@@ -370,6 +373,24 @@ class PinGateFlowTest {
     }
 
     @Test
+    fun `a retried PIN that turns out wrong counts once`() {
+        aWalletWithPin1234()
+        gate()
+
+        store.failReads = true
+        enterPin(WRONG_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+        store.failReads = false
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.onAllNodesWithText(UnlockStrings.INCORRECT_PIN_2, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, runBlocking { wallet.failedUnlockAttempts() })
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("0 digits entered")
+    }
+
+    @Test
     fun `a PIN that is gone at the pad leads to the phrase, without Cancel`() {
         aWalletWithPin1234()
         var unlocked = false
@@ -379,6 +400,8 @@ class PinGateFlowTest {
         enterPin(CORRECT_PIN)
         awaitTag(TestID.Alert.buttonAt(0))
         composeRule.onNodeWithText(RemovalStrings.PIN_MISSING_2).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("0 digits entered")
+        assertNoCloseButton()
         composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
 
         awaitTag(TestID.Signup.Restore.topLabel)
@@ -645,6 +668,9 @@ class PinGateFlowTest {
         awaitTag(TestID.Signup.Restore.PinConfirm.topLabel)
         enterPin(CORRECT_PIN)
     }
+
+    private fun assertNoCloseButton() =
+        assertTrue(composeRule.onAllNodesWithContentDescription("Close").fetchSemanticsNodes().isEmpty())
 
     private fun typePhrase(words: List<String>) {
         fieldTags.forEachIndexed { index, tag ->

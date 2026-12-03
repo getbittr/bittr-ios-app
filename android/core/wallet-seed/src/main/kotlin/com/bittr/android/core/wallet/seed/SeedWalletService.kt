@@ -95,9 +95,9 @@ class SeedWalletService(
         val stored = store.read(KEY_PIN)
         if (stored == null || stored.size != SALT_BYTES + KEY_BYTES) {
             // No verifier to check against. Deliberately not counted as a failed
-            // attempt: there is no wallet here to protect, and counting would let a
+            // attempt: there is no PIN to get wrong, and counting would let a
             // fresh install accumulate a lockout it can never clear.
-            if (_state.value == WalletState.Locked) _state.value = WalletState.PinMissing
+            _state.compareAndSet(WalletState.Locked, WalletState.PinMissing)
             return false
         }
         val salt = stored.copyOfRange(0, SALT_BYTES)

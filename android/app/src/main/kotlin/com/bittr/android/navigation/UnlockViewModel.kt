@@ -66,8 +66,8 @@ sealed interface UnlockAlert {
     }
 
     /**
-     * `pinwarning` — the third wrong entry, and the only alert on this screen with a
-     * way out of it. Confirm is "Forgot PIN".
+     * `pinwarning` — the third wrong entry, with a way to the recovery phrase.
+     * Confirm is "Forgot PIN".
      */
     data class Warning(private val failures: Int) : UnlockAlert {
         override val title = UnlockStrings.PIN_WARNING
@@ -108,7 +108,7 @@ data class UnlockUiState(
     val step: UnlockStep = UnlockStep.Pin,
     val alert: UnlockAlert? = null,
     val busy: Boolean = false,
-    /** Confirms that did not unlock — the pad empties each time this goes up. */
+    /** Confirms that were refused — the pad empties each time this goes up. */
     val rejections: Int = 0,
 )
 
@@ -116,7 +116,7 @@ data class UnlockUiState(
  * The PIN gate — `PinViewController` in its `.core` embedding, plus the two paths out
  * of it that are not "the PIN was right".
  *
- * ### The three-way branch, in iOS's order
+ * ### What a confirm can lead to, in iOS's order
  *
  * `confirmPinButtonTapped` checks the stored failure count *before* it checks the PIN,
  * and [submitPin] keeps that order, because the two are not interchangeable:
@@ -127,6 +127,8 @@ data class UnlockUiState(
  *  - Otherwise the PIN is checked, and a **correct tenth entry still unlocks** — the
  *    guard is above the wrong-PIN branch, not above the whole method. Someone who has
  *    got it wrong nine times and then remembers is not who the lockout is for.
+ *  - A PIN that cannot be read is tried again, and one that is gone leads to the
+ *    recovery phrase. Neither counts as a wrong entry.
  *  - A wrong entry increments first and decides afterwards, so the tenth wrong entry
  *    wipes rather than showing "you have 0 attempts left".
  *
@@ -272,9 +274,9 @@ class UnlockViewModel @Inject constructor(
     /**
      * `startPinReset` — open the phrase fields.
      *
-     * Reached two ways, and the difference is which alert was on screen: the Forgot
-     * PIN button asks [UnlockAlert.ConfirmReset] first, the warning's second button
-     * does not. That asymmetry is iOS's and `pin_warning.yaml` asserts it — someone
+     * Reached three ways: the Forgot PIN button asks [UnlockAlert.ConfirmReset] first,
+     * [UnlockAlert.PinMissing] has no other way on, and the warning's second button
+     * does not ask. That last asymmetry is iOS's and `pin_warning.yaml` asserts it — someone
      * who has just been told they are three wrong entries from losing their wallet
      * should not have to get past another confirmation to save it.
      */
