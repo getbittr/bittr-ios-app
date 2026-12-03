@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One alert button. Its position is its `alert.button.N` id; the first is the way out.
@@ -552,7 +553,7 @@ class SendController(
         // An answer for input the user changed meanwhile says nothing about the new input.
         fun stop(alert: SendAlert?) = stopNext(alert.takeIf { isUnchangedSince(snapshot) })
         scope.launch {
-            val price = source.fiatPricePerBitcoin()
+            val price = pricePerBitcoin(isRequired = snapshot.currency == AmountCurrency.Fiat)
             var sats = SendMath.parseSats(snapshot.amountText, snapshot.currency, price)
             if (sats == null) return@launch stop(conversionProblem(snapshot.amountText, snapshot.currency, price))
             if (sats <= 0) return@launch stop(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
@@ -672,10 +673,10 @@ class SendController(
         displayed: String,
         snapshot: SendUiState,
     ) {
-        val price = source.fiatPricePerBitcoin()
+        val invoiceAmount = destination.amountSats
+        val price = pricePerBitcoin(isRequired = invoiceAmount == null && snapshot.currency == AmountCurrency.Fiat)
         stopNext()
         if (!isUnchangedSince(snapshot)) return
-        val invoiceAmount = destination.amountSats
         val sats = invoiceAmount ?: SendMath.parseSats(snapshot.amountText, snapshot.currency, price)?.takeIf { it > 0 }
         if (sats == null) {
             raise(conversionProblem(snapshot.amountText, snapshot.currency, price) ?: amountMissing())
@@ -963,7 +964,7 @@ class SendController(
         scope.launch {
             val price = if (snapshot.currency == AmountCurrency.Fiat) source.fiatPricePerBitcoin() else null
             stopNext()
-            if (pendingPay !== pending) return@launch setLnurlLoading(false)
+            if (pendingPay !== pending || !isUnchangedSince(snapshot)) return@launch setLnurlLoading(false)
             val sats = SendMath.parseSats(snapshot.amountText.trim(), snapshot.currency, price)?.takeIf { it > 0 }
             if (sats == null) {
                 setLnurlLoading(false)
@@ -1008,6 +1009,7 @@ class SendController(
                 LnurlPayCallback.Unreadable ->
                     raise(lnurlRequestFailed(null) { sendPayRequest(pay, amountMsat, displayed) })
                 is LnurlPayCallback.Invoice -> {
+                    val snapshot = _state.value
                     _state.update { it.copy(nextLoading = true) }
                     val invoice = DestinationParser.parse(answer.pr, source.network) as? Destination.Lightning
                     val facts = invoice?.let { source.decodeInvoice(it.invoice) }
@@ -1018,7 +1020,7 @@ class SendController(
                     }
                     if (lnurlSource != requestedFor) return@launch stopNext()
                     pendingNote = pay.description
-                    confirmInvoice(invoice, displayed, snapshot = _state.value)
+                    confirmInvoice(invoice, displayed, snapshot)
                 }
             }
         }
@@ -1173,6 +1175,10 @@ class SendController(
         state.copy(confirm = state.confirm?.copy(sending = sending))
     }
 
+    // A price that only adds the fiat value to the confirm page isn't worth a long wait.
+    private suspend fun pricePerBitcoin(isRequired: Boolean): Double? =
+        if (isRequired) source.fiatPricePerBitcoin() else withTimeoutOrNull(DISPLAY_PRICE_TIMEOUT_MS) { source.fiatPricePerBitcoin() }
+
     /** The send page still shows, with the input it had in [snapshot]. */
     private fun isUnchangedSince(snapshot: SendUiState): Boolean = _state.value.let {
         it.confirm == null && it.toText == snapshot.toText && it.amountText == snapshot.amountText &&
@@ -1189,5 +1195,6 @@ class SendController(
 
     private companion object {
         const val MSAT_PER_SAT = 1_000L
+        const val DISPLAY_PRICE_TIMEOUT_MS = 5_000L
     }
 }
