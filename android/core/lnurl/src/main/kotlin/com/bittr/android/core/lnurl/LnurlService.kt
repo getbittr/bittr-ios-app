@@ -1,6 +1,7 @@
 package com.bittr.android.core.lnurl
 
 import java.net.URLEncoder
+import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +23,7 @@ sealed interface LnurlServiceResponse {
         val minSendableMsat: Long,
         val maxSendableMsat: Long,
         val description: String?,
+        val metadata: String?,
     ) : LnurlServiceResponse
 
     /** `withdrawRequest`. Amounts in millisatoshis. */
@@ -68,7 +70,9 @@ object LnurlService {
                 if (callback == null || min == null || max == null) {
                     LnurlServiceResponse.Unsupported
                 } else {
-                    LnurlServiceResponse.Pay(callback.sanitized(), min, max, description(obj.string("metadata")))
+                    obj.string("metadata").let { metadata ->
+                        LnurlServiceResponse.Pay(callback.sanitized(), min, max, description(metadata), metadata)
+                    }
                 }
             }
             "withdrawRequest" -> {
@@ -109,8 +113,7 @@ object LnurlService {
      * The callback with [params] added — `&` when the callback already has a query, values
      * URL-encoded, an existing parameter of the same name replaced (`upsertQueryItem`).
      *
-     * iOS appends `?amount=` and `?k1=…&pr=…` as raw strings, which breaks callbacks that
-     * already carry a query; LUD-06 says to keep it.
+     * LUD-06 says to keep a query the callback already has.
      */
     fun withQuery(callback: String, vararg params: Pair<String, String>): String {
         val fragment = callback.substringAfter('#', "")
@@ -120,7 +123,7 @@ object LnurlService {
         val kept = withoutFragment.substringAfter('?', "")
             .split('&')
             .filter { it.isNotEmpty() && it.substringBefore('=') !in names }
-        val added = params.map { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8)}" }
+        val added = params.map { (name, value) -> "$name=${encoded(value)}" }
         val query = (kept + added).joinToString("&")
         return buildString {
             append(base)
@@ -128,6 +131,18 @@ object LnurlService {
             if (fragment.isNotEmpty()) append('#').append(fragment)
         }
     }
+
+    /** LUD-06: the invoice is for exactly the requested amount and commits to the service's [metadata]. */
+    fun invoiceMatches(requestedMsat: Long, metadata: String?, invoiceMsat: Long?, descriptionHashHex: String?): Boolean {
+        if (metadata == null || invoiceMsat != requestedMsat) return false
+        val metadataHash = MessageDigest.getInstance("SHA-256").digest(metadata.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return metadataHash.equals(descriptionHashHex, ignoreCase = true)
+    }
+
+    // Everything but RFC 3986's unreserved characters, where URLEncoder follows HTML forms.
+    private fun encoded(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
 
     /**
      * `handlePayRequest`'s description: `metadata` is a JSON string holding `[[type, value], …]`,

@@ -41,10 +41,6 @@ internal object Lnurl {
 
     private val EMAIL = Regex("[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,64}")
 
-    /** Does this component look like an LNURL at all? The port of `extractLNURL`. */
-    fun looksLikeLnurl(component: String): Boolean =
-        isLightningAddress(component) || component.startsWith("lnurl", ignoreCase = true)
-
     fun isLightningAddress(component: String): Boolean = EMAIL.matches(component)
 
     /**
