@@ -24,6 +24,7 @@ class ReceiveControllerTest {
         var address: String? = null,
         verified: Boolean = true,
         var invoicesWork: Boolean = true,
+        var price: Double? = 50_000.0,
         val pool: ArrayDeque<String> = ArrayDeque(listOf("addr-1", "addr-2")),
     ) : ReceiveSource {
         var current: String? = pool.removeFirst()
@@ -43,7 +44,7 @@ class ReceiveControllerTest {
             return "lnbcrt-$amountSats".takeIf { invoicesWork }.also { invoiceAmounts += amountSats }
         }
         override fun fiatCurrency() = FiatCurrency("EUR", "€")
-        override suspend fun fiatPricePerBitcoin() = 50_000.0
+        override suspend fun fiatPricePerBitcoin() = price
     }
 
     // The test scope itself, not `backgroundScope`: `advanceUntilIdle()` does not run
@@ -299,6 +300,59 @@ class ReceiveControllerTest {
         assertEquals(ReceiveStrings.INVALID_AMOUNT, controller.state.value.display?.label)
         assertNull(controller.state.value.display?.qrPayload)
         assertEquals(made, source.invoiceAmounts.size)
+    }
+
+    @Test
+    fun `an amount of 0 satoshis shows Invalid amount, with no code and no invoice`() = runTest {
+        val source = FakeSource(channel = true)
+        val controller = controller(source)
+        controller.start()
+        advanceUntilIdle()
+        assertEquals(ReceiveType.BitcoinQr, controller.state.value.type)
+        val made = source.invoiceAmounts.size
+
+        controller.onEdit()
+        controller.onAmountChange("0")
+        controller.onDone()
+        advanceUntilIdle()
+        assertInvalid(controller, "0")
+
+        controller.onCurrencyButton()
+        controller.onAlertButton(1) // Euros
+        controller.onAmountChange("0.0001")
+        controller.onDone()
+        advanceUntilIdle()
+        assertInvalid(controller, "0.0001")
+
+        assertNull(controller.onCopy())
+        assertEquals(made, source.invoiceAmounts.size)
+    }
+
+    @Test
+    fun `a fiat amount without a conversion rate says so, and satoshis still make a code`() = runTest {
+        for (price in listOf(null, 0.0)) {
+            val source = FakeSource(channel = true, price = price)
+            val controller = controller(source)
+            controller.start()
+            advanceUntilIdle()
+            val made = source.invoiceAmounts.size
+
+            controller.onEdit()
+            controller.onCurrencyButton()
+            controller.onAlertButton(1) // Euros
+            controller.onAmountChange("5")
+            controller.onDone()
+            advanceUntilIdle()
+            assertEquals(ReceiveStrings.NO_RATE, controller.state.value.display?.label)
+            assertNull(controller.state.value.display?.qrPayload)
+            assertNull(controller.onCopy())
+            assertEquals(made, source.invoiceAmounts.size)
+
+            controller.onCurrencyButton()
+            controller.onAlertButton(2) // Satoshis
+            advanceUntilIdle()
+            assertEquals(5L, source.invoiceAmounts.last())
+        }
     }
 
     @Test
