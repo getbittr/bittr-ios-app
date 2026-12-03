@@ -783,11 +783,11 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 
 **2026-12-03.**
 
-- **The first reading still follows the on-chain scan**, while iOS reads right after the node sync. Reading first can
-  clear the funding outpoint before the scan has used it, which loses the label on a channel-closing transaction.
-  Home spins a little longer for it. For the same reason, a reading before a successful scan never clears it.
-- **A start whose on-chain wallet won't open or scan takes one reading anyway.** Home then shows the wallet
-  instead of spinning, with the sync warning if the node sync failed too, and Send and Receive open, as on iOS. The
-  open or scan is tried again on each return to the foreground, on a pull to refresh, or when Send or Swap needs it.
+- **No reading clears the funding outpoint before a successful on-chain scan.** The first reading follows the node
+  sync, as on iOS, where it can clear the outpoint before the scan has used it. That can lose the label on a
+  channel-closing transaction.
+- **On a pull to refresh, the reading follows the on-chain rebuild**, so Home spins until that ends or times out.
+- **A failed on-chain open or scan is tried again** on each return to the foreground, on a pull to refresh, or when
+  Send or Swap needs it.
 - **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
   The alert is still to be ported.

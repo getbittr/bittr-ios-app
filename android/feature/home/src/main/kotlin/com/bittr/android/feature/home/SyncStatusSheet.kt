@@ -54,8 +54,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The four rows of `CoreViewController`'s sync view. "Final calculations" starts once the node sync
- * has ended, failed or not, and completes with the first wallet reading. On Android the on-chain
- * scan runs under it too.
+ * has ended, failed or not, and completes with the first wallet reading. On a pull to refresh the
+ * on-chain rebuild runs under it too.
  */
 internal data class SyncProgress(
     val conversion: SyncStep,
