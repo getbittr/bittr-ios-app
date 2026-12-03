@@ -104,6 +104,8 @@ class CreateWalletViewModel @Inject constructor(
 
     /** Back out of the consent step. Nothing to clear — nothing has been made yet. */
     fun backToStart() {
+        // Restore must stay out of reach while a seed is being created.
+        if (_uiState.value.busy) return
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.Start)
     }
 
@@ -191,6 +193,7 @@ class CreateWalletViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.PinSet)
     }
@@ -204,6 +207,7 @@ class CreateWalletViewModel @Inject constructor(
      * finished writing down.
      */
     fun submitConfirmationPin(pin: String) {
+        if (_uiState.value.busy) return
         val expected = firstPin
         if (expected == null) {
             backToPinSet()
@@ -216,6 +220,7 @@ class CreateWalletViewModel @Inject constructor(
             )
             return
         }
+        _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
                 wallet.setPin(pin)
@@ -224,6 +229,7 @@ class CreateWalletViewModel @Inject constructor(
                 // navigation graph follows that state to the PIN pad.
                 wallet.unlock(pin)
                 firstPin = null
+                // Still busy, so a tap on the Confirm page as it slides away does nothing.
                 _uiState.value = _uiState.value.copy(
                     step = CreateWalletStep.Ready,
                     // The words have served their purpose; drop the reference here
@@ -239,6 +245,7 @@ class CreateWalletViewModel @Inject constructor(
                 launch { wallet.start() }
             } catch (e: WalletStorageException) {
                 _uiState.value = _uiState.value.copy(
+                    busy = false,
                     alert = SignupAlert(SignupStrings.ERROR, SignupStrings.PIN_SAVE_FAIL),
                 )
             }

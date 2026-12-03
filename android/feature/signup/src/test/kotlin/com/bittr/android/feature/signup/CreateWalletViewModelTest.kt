@@ -2,6 +2,7 @@ package com.bittr.android.feature.signup
 
 import com.bittr.android.core.common.TestID
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedChallenge
@@ -89,6 +90,19 @@ class CreateWalletViewModelTest {
 
         assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
         assertNull(vm.uiState.value.mnemonic)
+    }
+
+    @Test
+    fun `the consent step can't be left while a wallet is being created`() = runTest {
+        val (vm, _) = viewModel()
+        vm.startCreate()
+
+        vm.createWallet()
+        vm.backToStart()
+
+        assertEquals(CreateWalletStep.Confirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
     }
 
     @Test
@@ -231,6 +245,38 @@ class CreateWalletViewModelTest {
         assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
         assertNull(vm.uiState.value.mnemonic)
         assertEquals(SignupStrings.MNEMONIC_SAVE_FAIL, vm.uiState.value.alert?.message)
+    }
+
+    @Test
+    fun `taps on the Confirm page after the first do nothing`() = runTest {
+        var pinsSet = 0
+        val seed = SeedWalletService(FakeStore(), derivation = dispatcher, hasLightningState = { false })
+        val wallet = object : WalletService by seed {
+            override suspend fun setPin(pin: String) {
+                pinsSet++
+                seed.setPin(pin)
+            }
+        }
+        val vm = CreateWalletViewModel(wallet)
+        vm.createWallet()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        vm.submitConfirmationPin("4821")
+        vm.submitConfirmationPin("4821")
+        vm.backToPinSet()
+        assertEquals(CreateWalletStep.PinConfirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+
+        vm.submitConfirmationPin("4821")
+        vm.backToPinSet()
+        advanceUntilIdle()
+
+        assertEquals(1, pinsSet)
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
     }
 
     @Test

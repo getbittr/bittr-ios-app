@@ -1,8 +1,9 @@
 package com.bittr.android.feature.signup
 
+import androidx.activity.ComponentActivity
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -13,6 +14,7 @@ import com.bittr.android.core.common.TestID
 import com.bittr.android.core.designsystem.BittrTheme
 import com.bittr.android.core.wallet.SecureStore
 import com.bittr.android.core.wallet.seed.SeedWalletService
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -53,7 +55,7 @@ private class ArcStore : SecureStore {
 class RestoreArcTestIdsTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     /** The phrase the flow types, word by word, in field order. */
     private val flowWords = listOf(
@@ -121,6 +123,29 @@ class RestoreArcTestIdsTest {
 
         composeRule.waitUntil(TIMEOUT_MS) { finished }
         assertTrue("Restore3 must hand off to Home", finished)
+    }
+
+    @Test
+    fun backOnSetAPinLeavesAndDiscardsTheRestoredSeed() {
+        var cancelled = false
+        val store = ArcStore()
+        val viewModel = RestoreWalletViewModel(
+            SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false }),
+        )
+        composeRule.setContent {
+            BittrTheme {
+                RestoreWalletScreen(onFinished = {}, onCancelled = { cancelled = true }, viewModel = viewModel)
+            }
+        }
+        composeRule.runOnUiThread { viewModel.submitPhrase(flowWords) }
+        awaitTag(TestID.Signup.Restore.PinSet.topLabel)
+        composeRule.waitForIdle()
+        assertTrue(store.contains(SeedWalletService.KEY_SEED))
+
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+
+        composeRule.waitUntil(TIMEOUT_MS) { cancelled }
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
     /** The rejection the user sees: the flow's screen, with one word mistyped. */

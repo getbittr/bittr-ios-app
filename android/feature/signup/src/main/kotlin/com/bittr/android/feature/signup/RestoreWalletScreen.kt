@@ -1,5 +1,6 @@
 package com.bittr.android.feature.signup
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -50,6 +51,9 @@ fun RestoreWalletScreen(
         )
     }
 
+    // "Set a PIN" has no Back button, but the system's Back leaves the arc from it.
+    BackHandler(enabled = state.step == RestoreWalletStep.PinSet) { viewModel.leave(onCancelled) }
+
     // iOS slides between these pages (`moveToPage`), leftwards: Restore, Restore2, Restore3 are
     // pages 2, 1, 0. See pageSlide.
     AnimatedContent(
@@ -60,10 +64,7 @@ fun RestoreWalletScreen(
         when (step) {
             RestoreWalletStep.Phrase -> RestoreScreen(
                 onSubmit = viewModel::submitPhrase,
-                onCancel = {
-                    viewModel.finish()
-                    onCancelled()
-                },
+                onCancel = { viewModel.leave(onCancelled) },
                 busy = state.busy,
                 modifier = modifier,
                 onOpenArticle = onOpenArticle,
