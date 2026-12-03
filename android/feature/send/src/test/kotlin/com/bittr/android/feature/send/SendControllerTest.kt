@@ -4,6 +4,7 @@ import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.lnurl.LnurlSource
 import java.security.MessageDigest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
@@ -43,7 +44,7 @@ class SendControllerTest {
         /** URLs that answer HTTP 404 with no JSON, as a mistyped lightning address does. */
         val notFound = mutableSetOf<String>()
 
-        /** Runs once, while the request for this URL, "price" or "fees" is under way. */
+        /** Runs once, while the request for this URL, "price", "fees" or "decode" is under way. */
         var during: Pair<String, suspend () -> Unit>? = null
         private suspend fun underWay(request: String) {
             val (awaited, action) = during ?: return
@@ -61,7 +62,10 @@ class SendControllerTest {
             return responses[url]?.let { Result.success(it) } ?: Result.failure(IllegalStateException("404"))
         }
         var invoiceFacts: InvoiceFacts? = InvoiceFacts(150_000, sha256("""[["text/plain","Pay to e2ebittr"]]"""))
-        override suspend fun decodeInvoice(invoice: String) = invoiceFacts
+        override suspend fun decodeInvoice(invoice: String): InvoiceFacts? {
+            underWay("decode")
+            return invoiceFacts
+        }
         var invoicesCreated = 0
         override suspend fun createInvoice(amountMsat: Long, description: String): Result<String> {
             invoicesCreated++
@@ -679,6 +683,62 @@ class SendControllerTest {
         assertEquals(listOf(wellKnown, "$callback?amount=150000"), source.fetched)
         assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
         assertEquals(false, controller.state.value.nextLoading)
+    }
+
+    @Test
+    fun `an LNURL amount that changes while the price loads isn't requested`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onCurrencyButton()
+        controller.onAlertButton(3)
+        advanceUntilIdle()
+        controller.onAmountChange("5")
+        source.during = "price" to { controller.onAmountChange("0.15") }
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(listOf(wellKnown), source.fetched)
+        assertEquals("0.15", controller.state.value.amountText)
+        assertEquals(false, controller.state.value.nextLoading)
+
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(150L, controller.state.value.confirm?.amountSats)
+    }
+
+    @Test
+    fun `an LNURL invoice for an amount that changes while it's checked opens nothing`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        source.during = "decode" to { controller.onAmountChange("200") }
+        controller.onNext()
+        advanceUntilIdle()
+
+        assertEquals(null, controller.state.value.confirm)
+        assertEquals("200", controller.state.value.amountText)
+        assertEquals(false, controller.state.value.nextLoading)
+    }
+
+    @Test
+    fun `a slow price holds up no payment that doesn't need it`() = runTest {
+        for (code in listOf(invoice150Sats, "bitcoin:$address?amount=0.0001")) {
+            val source = FakeSource(lightningBalance = 10_000)
+            val controller = SendController(source, this)
+            controller.onPaste(code)
+            advanceUntilIdle()
+            source.during = "price" to { delay(60_000) }
+            val before = testScheduler.currentTime
+            controller.onNext()
+            advanceUntilIdle()
+
+            assertEquals(5_000L, testScheduler.currentTime - before)
+            assertNotNull(controller.state.value.confirm)
+            assertEquals(null, controller.state.value.confirm?.amountFiat)
+        }
     }
 
     @Test
