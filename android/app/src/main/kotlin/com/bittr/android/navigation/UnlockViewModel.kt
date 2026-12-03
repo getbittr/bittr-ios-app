@@ -317,15 +317,7 @@ class UnlockViewModel @Inject constructor(
 
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
-            val error = try {
-                when {
-                    wallet.holdsSeed(mnemonic) -> null
-                    wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
-                    else -> UnlockStrings.NO_WALLET_ON_DEVICE
-                }
-            } catch (e: WalletStorageException) {
-                UnlockStrings.WALLET_UNREADABLE_2
-            }
+            val error = phraseError(mnemonic)
             if (error != null) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
@@ -336,6 +328,16 @@ class UnlockViewModel @Inject constructor(
             provenSeed = mnemonic
             _uiState.value = _uiState.value.copy(busy = false, step = UnlockStep.ResetPinSet)
         }
+    }
+
+    private suspend fun phraseError(mnemonic: Mnemonic): String? = try {
+        when {
+            wallet.holdsSeed(mnemonic) -> null
+            wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
+            else -> UnlockStrings.NO_WALLET_ON_DEVICE
+        }
+    } catch (e: WalletStorageException) {
+        UnlockStrings.WALLET_UNREADABLE_2
     }
 
     fun submitFirstPin(pin: String) {
@@ -393,7 +395,7 @@ class UnlockViewModel @Inject constructor(
                     step = UnlockStep.ResetPhrase,
                     alert = UnlockAlert.Message(
                         SignupStrings.OOPS,
-                        UnlockStrings.FORGOT_PIN_3,
+                        phraseError(mnemonic) ?: UnlockStrings.FORGOT_PIN_3,
                     ),
                 )
             } catch (e: WalletStorageException) {

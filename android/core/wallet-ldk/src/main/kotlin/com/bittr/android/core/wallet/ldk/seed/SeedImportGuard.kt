@@ -98,7 +98,7 @@ class SeedImportGuard(
      * stop. The caller owns the ordering argument that [SeedImporter] makes
      * here: see `NodeBackedWalletService.createWallet`.
      */
-    fun prepareStateFor(mnemonic: String): SeedImportDecision {
+    fun prepareStateFor(mnemonic: String, seedIsStored: Boolean = false): SeedImportDecision {
         val digest = SeedDiscriminator.compute(Bip84Account.accountXpub(mnemonic, mainnet))
 
         if (!stateStore.hasLightningState()) {
@@ -108,8 +108,9 @@ class SeedImportGuard(
         }
 
         val recorded = discriminatorStore.read()
-        val ownState = recorded is DiscriminatorRecord.Present &&
-            SeedDiscriminator.matches(recorded.digest, digest)
+        // A stored seed's state was already checked before that seed was written.
+        val ownState = seedIsStored ||
+            (recorded is DiscriminatorRecord.Present && SeedDiscriminator.matches(recorded.digest, digest))
 
         if (ownState) {
             // The row that did not exist on iOS. This is what makes BIT-8
@@ -154,7 +155,11 @@ class SeedImportGuard(
      * being tempted to fail a wallet creation that has already succeeded.
      */
     fun recordDiscriminator(digest: ByteArray): Boolean = try {
-        discriminatorStore.write(digest)
+        val recorded = discriminatorStore.read()
+        // A failed rewrite would lose a discriminator that already matches.
+        if (recorded !is DiscriminatorRecord.Present || !SeedDiscriminator.matches(recorded.digest, digest)) {
+            discriminatorStore.write(digest)
+        }
         true
     } catch (_: IOException) {
         false
