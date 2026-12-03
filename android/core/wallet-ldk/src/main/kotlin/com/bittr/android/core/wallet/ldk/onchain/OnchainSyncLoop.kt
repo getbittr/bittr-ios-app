@@ -9,11 +9,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -281,6 +282,13 @@ class OnchainSyncLoop(
     /** Requests to rebuild the wallet, from Home's pull-to-refresh. */
     private val rebuildRequests = Channel<CompletableDeferred<Boolean>>(Channel.UNLIMITED)
 
+    private data class Attempt(val number: Int = 0, val scanned: Boolean? = null)
+
+    private val attempt = MutableStateFlow(Attempt())
+
+    // Returns to the foreground and [awaitScan]. Conflated, so one during an attempt is kept.
+    private val retries = Channel<Unit>(Channel.CONFLATED)
+
     /** Whether the timer's light syncs are paused, between a pull and its rebuild. */
     @Volatile
     private var lightSyncsPaused = false
@@ -313,6 +321,18 @@ class OnchainSyncLoop(
         return answer.await()
     }
 
+    suspend fun awaitScan(): Boolean {
+        val current = attempt.value
+        if (current.scanned == true) return true
+        val awaited = if (current.scanned == false) current.number + 1 else current.number
+        if (current.scanned == false) retries.trySend(Unit)
+        return attempt.first { it.number >= awaited && it.scanned != null }.scanned == true
+    }
+
+    private fun beginAttempt() = attempt.update { Attempt(it.number + 1) }
+
+    private fun endAttempt(scanned: Boolean) = attempt.update { it.copy(scanned = scanned) }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun run() {
         // The timer's light syncs belong to this run, and are cancelled on the way out, so
@@ -321,18 +341,25 @@ class OnchainSyncLoop(
         try {
             answerPendingRebuilds(false)
             lightSyncsPaused = false
+            foregroundReturns?.let { returns ->
+                lightSyncScope.launch(ticks) { returns.collect { retries.trySend(Unit) } }
+            }
 
             // Beside the loop, so a stop never waits for a hung node sync.
             syncNode?.let { sync -> lightSyncScope.async(ticks) { sync() }.await() }
 
+            retries.tryReceive()
+            beginAttempt()
             val opened = openWallet()
             if (opened && scans.hasBeenScanned) {
+                endAttempt(true)
                 report(OnchainLoopEvent.AlreadyScanned)
                 // Light sync at once. The tick reads the balances after it, so this
                 // branch takes no separate node-start read.
                 launchTick(ticks)
             } else {
                 val scanned = opened && bringUpToDate(ticks)
+                endAttempt(scanned)
                 if (!scanned) readBalances()
                 val retried = if (scanned) null else retryUntilScanned(ticks) ?: return
                 // The node-start read, which also answers a rebuild the retry ran.
@@ -357,8 +384,11 @@ class OnchainSyncLoop(
                 // The timer stays paused for the rebuild. A rebuild that fails keeps the loop
                 // and the wallet, and, as iOS's timer stays stopped, scans again only when the
                 // app returns to the foreground or the user pulls again.
+                retries.tryReceive()
+                beginAttempt()
                 val scanned = sync.fullScan()
                 report(if (scanned) OnchainLoopEvent.FullScanApplied else OnchainLoopEvent.FullScanFailed)
+                endAttempt(scanned)
                 if (scanned) {
                     lightSyncsPaused = false
                     rebuild.complete(readBalances())
@@ -375,6 +405,7 @@ class OnchainSyncLoop(
             // cancellation needs `NonCancellable` to run at all, and none of
             // these does.
             ticks.cancel()
+            attempt.update { it.copy(scanned = null) }
             answerPendingRebuilds(false)
             scans.clear()
             wallet.close()
@@ -428,15 +459,19 @@ class OnchainSyncLoop(
 
     /**
      * After a failed start or refresh, the scan again on each return to the foreground — or
-     * at once for a pull to refresh — until one succeeds.
+     * at once for a pull to refresh or [awaitScan] — until one succeeds.
      *
      * @return once the wallet counts as scanned; null, ending the runner, when there is no
      *   foreground signal to wait for.
      */
     private suspend fun retryUntilScanned(ticks: Job): Retried? {
-        val returns = foregroundReturns ?: return null
+        if (foregroundReturns == null) return null
         while (true) {
-            val rebuild = nextReturnOrRebuild(returns)
+            val rebuild = select<CompletableDeferred<Boolean>?> {
+                rebuildRequests.onReceive { it }
+                retries.onReceive { null }
+            }
+            beginAttempt()
             val scanned = if (!openWallet()) {
                 false
             } else if (rebuild != null) {
@@ -449,21 +484,9 @@ class OnchainSyncLoop(
                 bringUpToDate(ticks)
             }
             lightSyncsPaused = false
+            endAttempt(scanned)
             if (scanned) return Retried(rebuild)
             rebuild?.complete(false)
-        }
-    }
-
-    /** Suspends until the app next returns to the foreground (null) or a rebuild is asked for. */
-    private suspend fun nextReturnOrRebuild(returns: Flow<Unit>): CompletableDeferred<Boolean>? = coroutineScope {
-        val returned = async { returns.first() }
-        try {
-            select {
-                rebuildRequests.onReceive { it }
-                returned.onAwait { null }
-            }
-        } finally {
-            returned.cancel()
         }
     }
 

@@ -36,6 +36,9 @@ class WalletOverviewPublisher(
 
     private val lock = Any()
 
+    // Raised when the node or the wallet goes, so a sync still running for it is ignored.
+    private var generation = 0
+
     /** The overview a pull-to-refresh hid, until a reading replaces it or [endResync] restores it. */
     private var beforeResync: WalletOverview? = null
 
@@ -76,30 +79,46 @@ class WalletOverviewPublisher(
      */
     fun reset() = synchronized(lock) {
         beforeResync = null
+        generation++
         _overview.value = WalletOverview(hasNode = hasNode)
     }
 
     fun nodeStart(step: SyncStep) = synchronized(lock) {
-        _overview.value = _overview.value.copy(nodeStart = step)
+        val nodeIsGone = step == SyncStep.Waiting || step == SyncStep.Failed
+        if (nodeIsGone) generation++
+        val current = _overview.value
+        _overview.value = current.copy(
+            nodeStart = step,
+            walletSync = if (nodeIsGone) SyncStep.Waiting else current.walletSync,
+        )
     }
 
-    fun nodeSynced(succeeded: Boolean) = synchronized(lock) {
-        _overview.value = _overview.value.copy(nodeSyncFailed = !succeeded)
+    // False when only the runners restart: this node has already synced.
+    val needsWalletSync: Boolean
+        get() = overview.value.let { it.walletSync != SyncStep.Done || it.nodeSyncFailed }
+
+    fun beginNodeSync(): (succeeded: Boolean) -> Unit {
+        val started = currentGeneration()
+        return { succeeded -> update(started) { it.copy(nodeSyncFailed = !succeeded) } }
     }
 
     fun trackWalletSync(sync: () -> Unit) {
-        walletSync(SyncStep.Running)
+        val started = currentGeneration()
+        fun step(step: SyncStep) = update(started) { it.copy(walletSync = step) }
+        step(SyncStep.Running)
         try {
             sync()
         } catch (failure: Exception) {
-            walletSync(SyncStep.Failed)
+            step(SyncStep.Failed)
             throw failure
         }
-        walletSync(SyncStep.Done)
+        step(SyncStep.Done)
     }
 
-    private fun walletSync(step: SyncStep) = synchronized(lock) {
-        _overview.value = _overview.value.copy(walletSync = step)
+    private fun currentGeneration(): Int = synchronized(lock) { generation }
+
+    private fun update(started: Int, change: (WalletOverview) -> WalletOverview) = synchronized(lock) {
+        if (started == generation) _overview.value = change(_overview.value)
     }
 
     fun publish(reading: WalletNodeReading, snapshot: WalletBalanceSnapshot) = synchronized(lock) {

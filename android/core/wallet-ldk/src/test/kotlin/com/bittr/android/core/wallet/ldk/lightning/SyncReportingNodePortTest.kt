@@ -12,7 +12,7 @@ class SyncReportingNodePortTest {
         val node = object : LightningNodePort by ReadingOnlyPort(null) {
             override fun syncWallets() = sync()
         }
-        return SyncReportingNodePort(node) { outcomes += it }
+        return SyncReportingNodePort(node) { { outcomes += it } }
     }
 
     @Test

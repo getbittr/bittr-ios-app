@@ -195,6 +195,7 @@ class SwapController(
                 okay(SwapCopy.SYNCING, SwapCopy.AWAITING_BDK_SYNC)
                 if (!coordinator.awaitOnchainReady()) {
                     _state.update { it.copy(availableLoading = false) }
+                    okay(SwapCopy.ONCHAIN_SYNC_FAILED_TITLE, SwapCopy.ONCHAIN_SYNC_FAILED)
                     return@launch
                 }
                 limit = coordinator.limit(direction)
