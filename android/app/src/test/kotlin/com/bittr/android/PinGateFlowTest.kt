@@ -277,7 +277,8 @@ class PinGateFlowTest {
     fun `forgot PIN confirms first, then resets against the phrase`() {
         aWalletWithPin1234()
         var unlocked = false
-        gate(onUnlocked = { unlocked = true })
+        val slow = SlowStartWallet(wallet)
+        gate(onUnlocked = { unlocked = true }, over = slow)
 
         composeRule.onNodeWithTag(TestID.Unlock.topLabel).assertIsDisplayed()
         // - tapOn: id: "pin.restoreButton"
@@ -292,6 +293,7 @@ class PinGateFlowTest {
         resetPinWithThePhrase()
 
         composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+        composeRule.waitUntil(TIMEOUT_MS) { slow.startRequested }
         assertEquals(WalletState.Ready, wallet.state.value)
         assertTrue(
             "The reset must keep the same wallet",
