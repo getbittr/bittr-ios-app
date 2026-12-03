@@ -28,6 +28,9 @@ internal object ReceiveStrings {
     /** `receiveinvalidamount`. */
     const val INVALID_AMOUNT = "Invalid amount"
 
+    // `receivenorate`.
+    const val NO_RATE = "Conversion rate unavailable"
+
     // Cards.
     const val COPY = "Copy"
     const val RENEW = "Renew"
