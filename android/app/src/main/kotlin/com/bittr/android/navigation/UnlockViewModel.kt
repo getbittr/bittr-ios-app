@@ -341,6 +341,7 @@ class UnlockViewModel @Inject constructor(
     }
 
     fun submitFirstPin(pin: String) {
+        if (_uiState.value.busy) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -350,6 +351,7 @@ class UnlockViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = UnlockStep.ResetPinSet)
     }
