@@ -59,7 +59,7 @@ class RestoreWalletViewModelTest {
     )
 
     private fun viewModel(store: SecureStore = RestoreFakeStore()) =
-        RestoreWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined)) to store
+        RestoreWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })) to store
 
     // --- Rejection path 1: a word that is not BIP-39 -------------------------
 
@@ -154,15 +154,13 @@ class RestoreWalletViewModelTest {
     @Test
     fun `the arc ends on Home only after the PIN is set`() = runTest(dispatcher) {
         val store = RestoreFakeStore()
-        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         val vm = RestoreWalletViewModel(wallet)
         var finished = false
 
         vm.submitPhrase(flowPhrase)
         advanceUntilIdle()
 
-        // A seed with no PIN is not a wallet — the user who quits here restarts
-        // signup rather than facing a PIN screen for a restore they abandoned.
         assertEquals(WalletState.Uninitialized, wallet.state.value)
 
         vm.submitFirstPin("1234")
@@ -221,6 +219,23 @@ class RestoreWalletViewModelTest {
     }
 
     @Test
+    fun `a PIN that cannot be saved keeps the user on the confirm page`() = runTest(dispatcher) {
+        val (vm, _) = viewModel(RestoreFakeStore(failWritesFor = setOf(SeedWalletService.KEY_PIN)))
+        var finished = false
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+        vm.submitFirstPin("1234")
+
+        vm.submitConfirmationPin("1234") { finished = true }
+        advanceUntilIdle()
+
+        assertEquals(RestoreWalletStep.PinConfirm, vm.uiState.value.step)
+        assertEquals(SignupStrings.PIN_SAVE_FAIL, vm.uiState.value.alert?.message)
+        assertFalse(vm.uiState.value.busy)
+        assertFalse(finished)
+    }
+
+    @Test
     fun `dismissing an alert clears it`() = runTest(dispatcher) {
         val (vm, _) = viewModel()
 
@@ -239,7 +254,8 @@ class RestoreWalletViewModelTest {
     @Test
     fun `the hand-off to Home happens before the node start finishes`() = runTest(dispatcher) {
         val nodeUp = CompletableDeferred<Unit>()
-        val wallet = SlowStartWallet(SeedWalletService(RestoreFakeStore(), derivation = Dispatchers.Unconfined), nodeUp)
+        val seed = SeedWalletService(RestoreFakeStore(), derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val wallet = SlowStartWallet(seed, nodeUp)
         val vm = RestoreWalletViewModel(wallet)
         var finished = false
 

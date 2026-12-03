@@ -238,10 +238,8 @@ class CreateWalletViewModel @Inject constructor(
                 // runs in the host's own scope and only the waiting stops.
                 launch { wallet.start() }
             } catch (e: WalletStorageException) {
-                firstPin = null
                 _uiState.value = _uiState.value.copy(
-                    step = CreateWalletStep.PinSet,
-                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL),
+                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.PIN_SAVE_FAIL),
                 )
             }
         }

@@ -3,6 +3,7 @@ package com.bittr.android.core.wallet.ldk.host
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import com.bittr.android.core.wallet.ldk.node.NodeLifecycle
 import com.bittr.android.core.wallet.ldk.node.NodeStartErrorClassifier
@@ -35,8 +36,11 @@ class NodeBackedWalletServiceTest {
      * would make every assertion here depend on PBKDF2 and on a `SecureStore`
      * that has nothing to do with the question.
      */
-    private class RecordingSeed(private val log: MutableList<String>) : WalletService {
-        override val state: StateFlow<WalletState> = MutableStateFlow(WalletState.Locked)
+    private class RecordingSeed(
+        private val log: MutableList<String>,
+        initial: WalletState = WalletState.Locked,
+    ) : WalletService {
+        override val state: StateFlow<WalletState> = MutableStateFlow(initial)
 
         var unlockAnswer = true
         var removals = 0
@@ -199,8 +203,8 @@ class NodeBackedWalletServiceTest {
 
     /**
      * **A new seed never meets a running node's state.** The node goes down,
-     * the seed is written, and the state is fitted to it — in that order, so
-     * the quarantine does not move a directory a live node has open.
+     * old state is quarantined, and only then the seed is written — so the
+     * quarantine does not move a directory a live node has open.
      */
     @Test
     fun `createWallet stops the node and prepares its state for the new seed`() =
@@ -208,8 +212,9 @@ class NodeBackedWalletServiceTest {
             val log = mutableListOf<String>()
             val prepared = mutableListOf<Mnemonic>()
             val wallet = NodeBackedWalletService(
-                seed = RecordingSeed(log),
+                seed = RecordingSeed(log, WalletState.Uninitialized),
                 host = hostOf(this, log),
+                quarantineNodeState = { log += "old state quarantined" },
                 prepareNodeState = { mnemonic ->
                     log += "node state prepared"
                     prepared += mnemonic
@@ -220,7 +225,7 @@ class NodeBackedWalletServiceTest {
             val mnemonic = wallet.createWallet()
 
             assertEquals(
-                listOf("node started", "node stopped", "createWallet", "node state prepared"),
+                listOf("node started", "node stopped", "old state quarantined", "createWallet", "node state prepared"),
                 log,
             )
             assertEquals(listOf(mnemonic.phrase), prepared.map { it.phrase })
@@ -232,17 +237,55 @@ class NodeBackedWalletServiceTest {
             val log = mutableListOf<String>()
             val prepared = mutableListOf<String>()
             val wallet = NodeBackedWalletService(
-                seed = RecordingSeed(log),
+                seed = RecordingSeed(log, WalletState.Uninitialized),
                 host = hostOf(this, log),
-                prepareNodeState = { prepared += it.phrase },
+                prepareNodeState = {
+                    log += "node state prepared"
+                    prepared += it.phrase
+                },
             )
             val phrase = Mnemonic(List(12) { "zoo" })
 
             wallet.restoreWallet(phrase)
 
-            assertEquals(listOf("restoreWallet"), log)
+            assertEquals(listOf("node state prepared", "restoreWallet"), log)
             assertEquals(listOf(phrase.phrase), prepared)
         }
+
+    @Test
+    fun `a finished wallet is neither replaced nor cut off from its node state`() =
+        runTest(UnconfinedTestDispatcher()) {
+            for (state in listOf(WalletState.Locked, WalletState.PinMissing, WalletState.Ready)) {
+                val log = mutableListOf<String>()
+                val wallet = NodeBackedWalletService(
+                    seed = RecordingSeed(log, state),
+                    host = hostOf(this, log),
+                    quarantineNodeState = { log += "quarantined" },
+                    prepareNodeState = { log += "prepared" },
+                )
+                wallet.start()
+
+                assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletStorageException)
+                assertTrue(runCatching { wallet.restoreWallet(Mnemonic(List(12) { "zoo" })) }.exceptionOrNull() is WalletStorageException)
+                assertEquals(listOf("node started"), log)
+                wallet.stop()
+            }
+        }
+
+    @Test
+    fun `no seed is written while old node state cannot be moved`() = runTest(UnconfinedTestDispatcher()) {
+        val log = mutableListOf<String>()
+        val wallet = NodeBackedWalletService(
+            seed = RecordingSeed(log, WalletState.Uninitialized),
+            host = hostOf(this, log),
+            quarantineNodeState = { throw WalletStorageException("disk full") },
+            prepareNodeState = { throw WalletStorageException("disk full") },
+        )
+
+        assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletStorageException)
+        assertTrue(runCatching { wallet.restoreWallet(Mnemonic(List(12) { "zoo" })) }.exceptionOrNull() is WalletStorageException)
+        assertEquals(emptyList<String>(), log)
+    }
 
     /**
      * **Node state before key material.**
@@ -282,7 +325,7 @@ class NodeBackedWalletServiceTest {
     @Test
     fun `every non-node method is the seed service's`() = runTest(UnconfinedTestDispatcher()) {
         val log = mutableListOf<String>()
-        val seed = RecordingSeed(log)
+        val seed = RecordingSeed(log, WalletState.Uninitialized)
         val wallet = NodeBackedWalletService(seed, hostOf(this, log))
         val mnemonic = Mnemonic(List(12) { "abandon" })
 
@@ -306,6 +349,6 @@ class NodeBackedWalletServiceTest {
             ),
             log,
         )
-        assertEquals(WalletState.Locked, wallet.state.value)
+        assertEquals(WalletState.Uninitialized, wallet.state.value)
     }
 }
