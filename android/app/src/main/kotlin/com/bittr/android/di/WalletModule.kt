@@ -402,12 +402,11 @@ object WalletModule {
         /*
          * The stored full scan and rebuild request — iOS's `lastBdkFullScan` and
          * `bdkRebuildRequested`. A launch that loads the stored wallet light syncs it
-         * instead of scanning it again while a full scan is stored, newer than the
-         * database it describes.
+         * instead of scanning it again while a full scan of that database is stored.
          */
         val scanRecord = CachedBdkScanRecord(
             cache = cache,
-            databaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
+            readDatabaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
             onFailure = { failure -> Log.w(TAG, "Could not store the BDK scan record", failure) },
         )
         // The cached on-chain address pool, read by the BDK wallet's open and kept by the receive pool.
@@ -425,6 +424,7 @@ object WalletModule {
             record = scanRecord,
             // `CacheManager.getOnchainAddresses().map(\.addressIndex).max()`.
             topPoolIndex = { onchainAddresses.addresses().maxOfOrNull { it.index } },
+            onNewWallet = scans::markNeedsFullScan,
             log = { message -> Log.i(TAG, "BDK: $message") },
             onError = { failure, row -> Log.w(TAG, "BDK error (row $row)", failure) },
             onOpenFailure = { failure ->

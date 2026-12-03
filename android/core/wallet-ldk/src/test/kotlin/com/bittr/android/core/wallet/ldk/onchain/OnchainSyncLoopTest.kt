@@ -116,7 +116,10 @@ class OnchainSyncLoopTest {
     private class FakeRecord(var fullScanStored: Boolean = false) : BdkScanRecord {
         override var rebuildRequested = false
         override val hasStoredFullScan: Boolean get() = fullScanStored
-        override fun storeFullScanCompletion() { fullScanStored = true }
+        override var databaseCreatedAt: Long? = 1_000L
+        override fun storeFullScanCompletion(scannedDatabaseCreatedAt: Long?) {
+            fullScanStored = scannedDatabaseCreatedAt == databaseCreatedAt
+        }
         override fun clearFullScanCompletion() { fullScanStored = false }
         override fun requestRebuild() { rebuildRequested = true; fullScanStored = false }
         override fun clearRebuildRequest() { rebuildRequested = false }
@@ -126,7 +129,7 @@ class OnchainSyncLoopTest {
 
         val wallet = FakeWallet(canOpen)
         val port = StubPort()
-        val scans = ScanCoordinator(scope)
+        val scans = ScanCoordinator(scope, nowMillis = { scope.testScheduler.currentTime })
         val record = FakeRecord()
         val events = mutableListOf<OnchainLoopEvent>()
         var reopens = 0
@@ -388,6 +391,55 @@ class OnchainSyncLoopTest {
         assertEquals(listOf(OnchainLoopEvent.LoadedWalletLightSynced), fixture.events)
 
         runner.cancelAndJoin()
+    }
+
+    /** The two blocked threads are the two light syncs that hang, so the third try scans in full instead. */
+    @Test
+    fun `light syncs that hang at the start end in a full scan`() = runBlocking {
+        val scheduled = TestScope()
+        val fixture = Fixture(scheduled)
+        fixture.record.fullScanStored = true
+        val release = CountDownLatch(1)
+        val hanging = CountDownLatch(2)
+        val hangingSyncs = object : OnchainSyncPort<String, String, String, String> by fixture.port {
+            override fun sync(request: String, parameters: LightSyncParameters): String {
+                hanging.countDown()
+                release.await()
+                return "update"
+            }
+        }
+        val syncScope = CoroutineScope(Dispatchers.IO)
+        try {
+            val runner = scheduled.launch {
+                OnchainSyncLoop(
+                    wallet = fixture.wallet,
+                    sync = OnchainSync(hangingSyncs, fixture.scans, closures = null, record = fixture.record, reopenWallet = null),
+                    scans = fixture.scans,
+                    record = fixture.record,
+                    balances = null,
+                    foregroundReturns = null,
+                    syncNode = null,
+                    lightSyncScope = syncScope,
+                    report = { fixture.events += it },
+                ).run()
+            }
+            withTimeout(10_000) {
+                while (fixture.port.fullScans == 0) {
+                    scheduled.testScheduler.advanceTimeBy(1_000)
+                    scheduled.testScheduler.runCurrent()
+                    kotlinx.coroutines.delay(1)
+                }
+            }
+
+            assertEquals("no third light sync was blocked", 0L, hanging.count)
+            assertEquals(OnchainLoopEvent.FullScanApplied, fixture.events.first())
+            assertTrue(fixture.scans.hasBeenScanned)
+            runner.cancel()
+            scheduled.testScheduler.runCurrent()
+        } finally {
+            release.countDown()
+            syncScope.cancel()
+        }
     }
 
     @Test
