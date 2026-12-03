@@ -6,6 +6,7 @@ import com.bittr.android.core.wallet.FiatPrice
 import com.bittr.android.core.wallet.FiatPriceSource
 import com.bittr.android.core.wallet.HomeCache
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletActivity
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
@@ -257,5 +258,33 @@ class HomeViewModelCacheTest {
         latestPrice.value = FiatPrice(65_000.0, "CHF")
 
         assertFalse(home.uiState.value.conversionFailed)
+    }
+
+    @Test
+    fun `a failed node sync warns once synced`() = runTest {
+        livePrice = FiatPrice(65_000.0, "CHF")
+        overview.value = overview.value.copy(nodeSyncFailed = true)
+        val home = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertFalse("hidden while the wallet syncs", home.uiState.value.syncFailed)
+
+        overview.value = overview.value.copy(hasSynced = true)
+        assertTrue(home.uiState.value.syncFailed)
+        assertFalse(home.uiState.value.conversionFailed)
+
+        overview.value = overview.value.copy(nodeSyncFailed = false)
+        assertFalse(home.uiState.value.syncFailed)
+    }
+
+    @Test
+    fun `the conversion row follows the fetch, not the cached rate`() = runTest {
+        val fetch = CompletableDeferred<FiatPrice?>()
+        pendingFetches += fetch
+        val home = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertEquals(SyncStep.Running, home.uiState.value.conversionFetch)
+
+        fetch.complete(null)
+        assertEquals(SyncStep.Failed, home.uiState.value.conversionFetch)
     }
 }

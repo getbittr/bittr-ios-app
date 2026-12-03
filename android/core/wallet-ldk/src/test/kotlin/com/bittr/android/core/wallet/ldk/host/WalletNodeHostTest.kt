@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.host
 
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import com.bittr.android.core.wallet.ldk.node.ManagedNodeFactory
 import com.bittr.android.core.wallet.ldk.node.NodeLifecycle
@@ -513,4 +514,25 @@ class WalletNodeHostTest {
             assertTrue(wiped)
             assertFalse(host.isRunning)
         }
+
+    @Test
+    fun `a start reports its steps, and a failed one says so`() = runTest(UnconfinedTestDispatcher()) {
+        val steps = mutableListOf<SyncStep>()
+        fun host(factory: ManagedNodeFactory) = WalletNodeHost(
+            scope = this,
+            lifecycle = lifecycleOf(this, factory),
+            presence = RecordingPresence(),
+            runners = emptyList(),
+            onNodeStart = { steps += it },
+        )
+
+        val working = host({ FakeNode(mutableListOf()) })
+        working.start()
+        working.stop()
+        assertEquals(listOf(SyncStep.Running, SyncStep.Done, SyncStep.Waiting), steps)
+
+        steps.clear()
+        host({ error("no network") }).start()
+        assertEquals(listOf(SyncStep.Running, SyncStep.Failed), steps)
+    }
 }

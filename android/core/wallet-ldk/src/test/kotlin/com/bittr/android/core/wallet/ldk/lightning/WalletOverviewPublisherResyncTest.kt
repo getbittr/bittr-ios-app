@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.lightning
 
+import com.bittr.android.core.wallet.SyncStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -60,5 +61,34 @@ class WalletOverviewPublisherResyncTest {
         publisher.markResyncing()
         publisher.endResync()
         assertFalse(publisher.overview.value.hasSynced)
+    }
+
+    @Test
+    fun `a failed node sync survives a reading and a refresh that read nothing`() {
+        publisher.nodeSynced(false)
+        publishOnchain(1_000uL)
+        assertTrue(publisher.overview.value.nodeSyncFailed)
+
+        publisher.markResyncing()
+        publisher.nodeSynced(true)
+        publisher.endResync()
+        assertFalse(publisher.overview.value.nodeSyncFailed)
+
+        publisher.markResyncing()
+        publisher.nodeSynced(false)
+        publisher.endResync()
+        assertTrue(publisher.overview.value.nodeSyncFailed)
+
+        publisher.reset()
+        assertFalse(publisher.overview.value.nodeSyncFailed)
+    }
+
+    @Test
+    fun `the wallet sync step follows the sync it runs`() {
+        publisher.trackWalletSync { assertEquals(SyncStep.Running, publisher.overview.value.walletSync) }
+        assertEquals(SyncStep.Done, publisher.overview.value.walletSync)
+
+        assertTrue(runCatching { publisher.trackWalletSync { error("offline") } }.isFailure)
+        assertEquals(SyncStep.Failed, publisher.overview.value.walletSync)
     }
 }

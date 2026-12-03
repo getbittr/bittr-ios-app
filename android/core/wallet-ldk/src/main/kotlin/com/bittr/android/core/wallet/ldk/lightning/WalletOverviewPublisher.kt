@@ -1,6 +1,7 @@
 package com.bittr.android.core.wallet.ldk.lightning
 
 import com.bittr.android.core.wallet.ChannelSummary
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletActivity
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
@@ -47,7 +48,7 @@ class WalletOverviewPublisher(
         val current = _overview.value
         if (current.hasSynced) {
             beforeResync = current
-            _overview.value = current.copy(hasSynced = false)
+            _overview.value = current.copy(hasSynced = false, walletSync = SyncStep.Running)
         }
     }
 
@@ -58,7 +59,14 @@ class WalletOverviewPublisher(
     fun endResync() = synchronized(lock) {
         val hidden = beforeResync ?: return@synchronized
         beforeResync = null
-        if (!_overview.value.hasSynced) _overview.value = hidden
+        val current = _overview.value
+        if (!current.hasSynced) {
+            _overview.value = hidden.copy(
+                nodeStart = current.nodeStart,
+                walletSync = current.walletSync,
+                nodeSyncFailed = current.nodeSyncFailed,
+            )
+        }
     }
 
     /**
@@ -71,13 +79,27 @@ class WalletOverviewPublisher(
         _overview.value = WalletOverview(hasNode = hasNode)
     }
 
-    /**
-     * The node came up, or went down. Up is `completeSync(.ldk)`: the sync view's "Start lightning
-     * node" ticks here, while "Final calculations" waits for the first reading after the sync.
-     */
-    fun nodeUp(up: Boolean) = synchronized(lock) {
-        _overview.value = _overview.value.copy(nodeStarted = up)
-        beforeResync = beforeResync?.copy(nodeStarted = up)
+    fun nodeStart(step: SyncStep) = synchronized(lock) {
+        _overview.value = _overview.value.copy(nodeStart = step)
+    }
+
+    fun nodeSynced(succeeded: Boolean) = synchronized(lock) {
+        _overview.value = _overview.value.copy(nodeSyncFailed = !succeeded)
+    }
+
+    fun trackWalletSync(sync: () -> Unit) {
+        walletSync(SyncStep.Running)
+        try {
+            sync()
+        } catch (failure: Exception) {
+            walletSync(SyncStep.Failed)
+            throw failure
+        }
+        walletSync(SyncStep.Done)
+    }
+
+    private fun walletSync(step: SyncStep) = synchronized(lock) {
+        _overview.value = _overview.value.copy(walletSync = step)
     }
 
     fun publish(reading: WalletNodeReading, snapshot: WalletBalanceSnapshot) = synchronized(lock) {
@@ -85,7 +107,9 @@ class WalletOverviewPublisher(
         _overview.value = WalletOverview(
             hasNode = hasNode,
             hasSynced = true,
-            nodeStarted = true,
+            nodeStart = SyncStep.Done,
+            walletSync = _overview.value.walletSync,
+            nodeSyncFailed = _overview.value.nodeSyncFailed,
             satoshisOnchain = snapshot.satoshisOnchain,
             satoshisLightning = snapshot.satoshisLightning,
             pendingClosureSatoshis = snapshot.pendingClosureSatoshis,

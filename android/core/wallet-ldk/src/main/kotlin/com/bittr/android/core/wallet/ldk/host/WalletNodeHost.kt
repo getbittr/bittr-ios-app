@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.host
 
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.ldk.node.NodeLifecycle
 import com.bittr.android.core.wallet.ldk.node.NodeStartOutcome
 import com.bittr.android.core.wallet.ldk.node.NodeStartResult
@@ -139,10 +140,10 @@ class WalletNodeHost(
      */
     private val onRunnerStopped: (String, Throwable?) -> Unit = { _, _ -> },
     /**
-     * Whether a node is up, told on every start and stop: true once a start is usable, before
-     * the runners' first sync — iOS's `completeSync(.ldk)` — and false when the node goes down.
+     * Each step of a start — iOS's `SyncType.ldk`: running, then done or failed, and waiting again
+     * when the node goes down.
      */
-    private val onNodeUp: (Boolean) -> Unit = {},
+    private val onNodeStart: (SyncStep) -> Unit = {},
 ) {
 
     private val mutex = Mutex()
@@ -173,6 +174,7 @@ class WalletNodeHost(
         // app already backgrounded is the case this exists for, and a promotion
         // that happens once the node is up would have missed it.
         presence.promote()
+        onNodeStart(SyncStep.Running)
 
         val result = try {
             lifecycle.startOnce()
@@ -193,7 +195,7 @@ class WalletNodeHost(
             // `NodeLifecycle.buildAndStart` has already discarded.
             stopRunnersLocked()
             presence.demote()
-            onNodeUp(false)
+            onNodeStart(SyncStep.Failed)
             return@withLock result
         }
 
@@ -213,7 +215,7 @@ class WalletNodeHost(
 
             NodeStartOutcome.Failed -> Unit // unreachable: !isUsable above.
         }
-        onNodeUp(true)
+        onNodeStart(SyncStep.Done)
 
         result
     }
@@ -276,7 +278,7 @@ class WalletNodeHost(
             lifecycle.stop()
         } finally {
             presence.demote()
-            onNodeUp(false)
+            onNodeStart(SyncStep.Waiting)
         }
     }
 
