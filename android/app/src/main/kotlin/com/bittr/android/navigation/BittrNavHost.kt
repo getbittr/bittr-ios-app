@@ -26,6 +26,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph
 import com.bittr.android.core.designsystem.BittrAppBarLogoOverlay
 import com.bittr.android.core.designsystem.LocalAppBarBackgroundVisible
@@ -331,19 +332,9 @@ fun BittrNavHost(
         // Decided on the live values, not this composition's: unlocking sets Ready and then pushes
         // Home, and a frame that saw the new back stack before the new state must not send the
         // user back to the pad they have just passed.
-        @SuppressLint("RestrictedApi")
-        val routes = navController.currentBackStack.value.map { it.destination }.filter { it !is NavGraph }.map { it.route }
-        if (needsPin(viewModel.walletState.value, routes, viewModel.stateBeforeLock)) {
-            val keptSignup = signupToKeep(routes, viewModel.stateBeforeLock)
+        if (needsPin(viewModel.walletState.value, navController.screenRoutes(), viewModel.stateBeforeLock)) {
             lockJump = true
-            navController.navigate(Routes.PIN_UNLOCK) {
-                if (keptSignup != null) {
-                    popUpTo(keptSignup)
-                } else {
-                    popUpTo(navController.graph.id) { inclusive = true }
-                }
-                launchSingleTop = true
-            }
+            navController.showPin(viewModel.stateBeforeLock)
         }
     }
 
@@ -461,7 +452,7 @@ fun BittrNavHost(
                                 popUpTo(Routes.SIGNUP_START) { inclusive = true }
                             }
                         },
-                        onCancelled = { navController.popBackStack() },
+                        onCancelled = { navController.popBackStack(Routes.SIGNUP_RESTORE, inclusive = true) },
                         onOpenArticle = { slug -> navController.navigate(Routes.article(slug)) },
                     )
                 }
@@ -474,17 +465,12 @@ fun BittrNavHost(
                     popExitTransition = { if (lockJump) ExitTransition.None else coreSlideOut() },
                 ) {
                     val activity = LocalActivity.current
-                    val keepsSignup = remember { navController.previousBackStackEntry != null }
-                    val goHome = {
-                        navController.navigate(Routes.HOME) {
-                            popUpTo(navController.graph.id) { inclusive = true }
-                        }
-                    }
+                    val keepsSignup = remember { navController.holdsSignup() }
                     // Back must not reach the signup page under the PIN.
                     BackHandler(enabled = keepsSignup) { activity?.moveTaskToBack(true) }
                     UnlockScreen(
-                        onUnlocked = { if (keepsSignup) navController.popBackStack() else goHome() },
-                        onPinReset = goHome,
+                        onUnlocked = navController::leavePin,
+                        onPinReset = navController::leavePinForHome,
                         onOpenArticle = { slug -> navController.navigate(Routes.article(slug)) },
                     )
                 }
@@ -748,10 +734,36 @@ internal fun needsPin(walletState: WalletState, backStackRoutes: List<String?>, 
 // The signup page a re-lock interrupted. One restored after process death has lost its state and isn't kept.
 internal fun signupToKeep(backStackRoutes: List<String?>, stateBeforeLock: WalletState?): String? =
     backStackRoutes.firstOrNull()?.takeIf {
-        stateBeforeLock == WalletState.Ready &&
-            (it == Routes.SIGNUP_START || it == Routes.SIGNUP_BITTR) &&
-            Routes.SIGNUP_RESTORE !in backStackRoutes
+        stateBeforeLock == WalletState.Ready && it in KeptSignupRoutes && Routes.SIGNUP_RESTORE !in backStackRoutes
     }
+
+private val KeptSignupRoutes = setOf(Routes.SIGNUP_START, Routes.SIGNUP_BITTR)
+
+@SuppressLint("RestrictedApi")
+internal fun NavController.screenRoutes(): List<String?> =
+    currentBackStack.value.map { it.destination }.filter { it !is NavGraph }.map { it.route }
+
+internal fun NavController.holdsSignup(): Boolean = screenRoutes().any { it in KeptSignupRoutes }
+
+internal fun NavController.showPin(stateBeforeLock: WalletState?) {
+    val keptSignup = signupToKeep(screenRoutes(), stateBeforeLock)
+    navigate(Routes.PIN_UNLOCK) {
+        if (keptSignup != null) {
+            popUpTo(keptSignup)
+        } else {
+            popUpTo(graph.id) { inclusive = true }
+        }
+        launchSingleTop = true
+    }
+}
+
+internal fun NavController.leavePin() {
+    if (holdsSignup()) popBackStack(Routes.PIN_UNLOCK, inclusive = true) else leavePinForHome()
+}
+
+internal fun NavController.leavePinForHome() {
+    navigate(Routes.HOME) { popUpTo(graph.id) { inclusive = true } }
+}
 
 /**
  * The destinations whose logo sits where the app bar's does: the signup pages, the bittr signup

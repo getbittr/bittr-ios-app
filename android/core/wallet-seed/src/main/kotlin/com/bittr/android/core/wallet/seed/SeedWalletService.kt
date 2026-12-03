@@ -43,7 +43,8 @@ import kotlinx.coroutines.withContext
  *
  * [state] stays [WalletState.Uninitialized] until [setPin] succeeds. A creation abandoned
  * before that is recognised at launch by its fingerprint ([KEY_PENDING_CREATION]) and goes
- * back to signup. Any other seed without a PIN is kept, as [WalletState.PinMissing].
+ * back to signup. Any other seed without a PIN is kept, as [WalletState.PinMissing], unless
+ * the user leaves the restore flow that stored it ([discardUnfinishedRestore]).
  *
  * @param derivation where the PBKDF2 verifier is computed. Never the caller's
  *   dispatcher: every caller is a view model on the main thread, and 120k rounds is a
@@ -75,6 +76,8 @@ class SeedWalletService(
         // is not on the device — see WalletService.createWallet.
         val seed = mnemonic.phrase.toByteArray(Charsets.UTF_8)
         try {
+            // A PIN left without its seed would lock this one.
+            store.removeIfPresent(KEY_PIN)
             store.write(KEY_PENDING_CREATION, fingerprint(seed))
             store.write(KEY_SEED, seed)
         } catch (e: WalletStorageException) {
