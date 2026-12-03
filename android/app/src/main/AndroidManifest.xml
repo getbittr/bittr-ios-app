@@ -135,7 +135,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Bittr">
+        android:theme="@style/Theme.Bittr"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"

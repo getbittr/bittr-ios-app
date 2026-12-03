@@ -188,6 +188,22 @@ class DestinationParserTest {
     }
 
     @Test
+    fun `percent-encoded values are decoded`() {
+        assertEquals(
+            Destination.Lightning(invoice150Sats, 150L, Destination.OnChain(regtestP2wpkh, 150_000L)),
+            DestinationParser.parse("bitcoin:%62${regtestP2wpkh.drop(1)}?amount=0%2E0015&lightning=%6C${invoice150Sats.drop(1)}", network),
+        )
+    }
+
+    @Test
+    fun `an invoice for another chain leaves the link's address`() {
+        assertEquals(
+            Destination.OnChain(mainnetP2wpkh, 150_000L),
+            DestinationParser.parse("bitcoin:$mainnetP2wpkh?amount=0.0015&lightning=$invoice150Sats", BitcoinNetwork.MAINNET),
+        )
+    }
+
+    @Test
     fun `a malformed amount refuses the whole link`() {
         val malformed = listOf("50,000", "0.000000001", "1e3", "1e999999999", "-1", "+1", ".", "1.2.3", "0x1", "\u0661", "21000001", "1%")
         for (amount in malformed) {
@@ -291,6 +307,13 @@ class DestinationParserTest {
             LnurlTarget.Service("https://getbittr.com/.well-known/lnurlp/satoshi"),
             parsed.target,
         )
+    }
+
+    @Test
+    fun `a lightning address is read in lower case`() {
+        val parsed = DestinationParser.parse("Satoshi@GetBittr.com", network) as Destination.Lnurl
+        assertEquals("satoshi@getbittr.com", parsed.raw)
+        assertEquals(LnurlTarget.Service("https://getbittr.com/.well-known/lnurlp/satoshi"), parsed.target)
     }
 
     @Test
