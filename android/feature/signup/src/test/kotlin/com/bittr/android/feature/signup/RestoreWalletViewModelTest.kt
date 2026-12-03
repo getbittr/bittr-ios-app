@@ -71,7 +71,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupStrings.INVALID_PHRASE, vm.uiState.value.alert?.title)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2), vm.uiState.value.alert)
         assertFalse(
             "A rejected phrase must never reach the Keystore",
             store.contains(SeedWalletService.KEY_SEED),
@@ -89,7 +89,7 @@ class RestoreWalletViewModelTest {
             advanceUntilIdle()
 
             assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-            assertEquals(SignupStrings.INVALID_PHRASE, vm.uiState.value.alert?.title)
+            assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2), vm.uiState.value.alert)
             assertFalse(store.contains(SeedWalletService.KEY_SEED))
         }
 
@@ -101,13 +101,13 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupStrings.INVALID_PHRASE, vm.uiState.value.alert?.title)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2), vm.uiState.value.alert)
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
     /**
      * Both invalid cases read the same to the user, matching iOS's single
-     * `invalidphrase` alert. If a later change splits them, this is the test that
+     * `invalidphrase2` alert. If a later change splits them, this is the test that
      * says so out loud rather than letting the copy drift silently.
      */
     @Test
@@ -130,7 +130,7 @@ class RestoreWalletViewModelTest {
         vm.submitPhrase(flowPhrase.toMutableList().apply { this[5] = "" })
         advanceUntilIdle()
 
-        assertEquals(SignupStrings.INCOMPLETE_PHRASE, vm.uiState.value.alert?.title)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2), vm.uiState.value.alert)
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
     }
 
@@ -207,6 +207,19 @@ class RestoreWalletViewModelTest {
     // --- Storage failure: iOS's abort-loudly path ----------------------------
 
     @Test
+    fun `a wallet already on the device is named, not a retry`() = runTest(dispatcher) {
+        val store = RestoreFakeStore()
+        store.write(SeedWalletService.KEY_SEED, ByteArray(1))
+        val (vm, _) = viewModel(store)
+
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.WALLET_EXISTS), vm.uiState.value.alert)
+    }
+
+    @Test
     fun `a seed that cannot be stored keeps the user on the fields`() = runTest(dispatcher) {
         val (vm, _) = viewModel(RestoreFakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED)))
 
@@ -214,7 +227,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupStrings.ERROR, vm.uiState.value.alert?.title)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.MNEMONIC_SAVE_FAIL), vm.uiState.value.alert)
         assertFalse("busy must clear so the user can retry", vm.uiState.value.busy)
     }
 

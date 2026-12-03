@@ -1,6 +1,7 @@
 package com.bittr.android.core.wallet.ldk.host
 
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
@@ -49,8 +50,8 @@ class NodeBackedWalletServiceTest {
 
         override fun lock() = Unit
 
-        override suspend fun ensureNoWalletExists() {
-            if (walletStored) throw WalletStorageException("A wallet is already on this device")
+        override suspend fun ensureNoWalletExists(restoring: Mnemonic?) {
+            if (walletStored) throw WalletExistsException()
         }
 
         override suspend fun discardUnfinishedRestore() {
@@ -82,6 +83,11 @@ class NodeBackedWalletServiceTest {
 
         override suspend fun holdsSeed(mnemonic: Mnemonic): Boolean {
             log += "holdsSeed"
+            return true
+        }
+
+        override suspend fun hasSeed(): Boolean {
+            log += "hasSeed"
             return true
         }
 
@@ -281,15 +287,17 @@ class NodeBackedWalletServiceTest {
         }
 
     @Test
-    fun `a stored wallet keeps its node state when a creation is refused`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a stored wallet keeps its node state when a creation or restore is refused`() = runTest(UnconfinedTestDispatcher()) {
         val log = mutableListOf<String>()
         val wallet = NodeBackedWalletService(
             seed = RecordingSeed(log, WalletState.Uninitialized).apply { walletStored = true },
             host = hostOf(this, log),
             quarantineNodeState = { log += "quarantined" },
+            prepareNodeState = { log += "prepared" },
         )
 
-        assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletStorageException)
+        assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletExistsException)
+        assertTrue(runCatching { wallet.restoreWallet(Mnemonic(List(12) { "zoo" })) }.exceptionOrNull() is WalletExistsException)
         assertEquals(emptyList<String>(), log)
     }
 
@@ -357,6 +365,7 @@ class NodeBackedWalletServiceTest {
         wallet.unlock("1234")
         wallet.failedUnlockAttempts()
         wallet.holdsSeed(mnemonic)
+        wallet.hasSeed()
         wallet.resetPin(mnemonic, "1234")
 
         assertEquals(
@@ -368,6 +377,7 @@ class NodeBackedWalletServiceTest {
                 "unlock",
                 "failedUnlockAttempts",
                 "holdsSeed",
+                "hasSeed",
                 "resetPin",
             ),
             log,

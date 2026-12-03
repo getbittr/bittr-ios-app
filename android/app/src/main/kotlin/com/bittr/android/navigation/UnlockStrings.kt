@@ -55,6 +55,9 @@ internal object UnlockStrings {
     const val FORGOT_PIN = "Forgot PIN"
     const val FORGOT_PIN_2 = "Please enter your 12-word recovery phrase to reset your PIN."
     const val FORGOT_PIN_3 = "The recovery phrase is incorrect."
+    const val NO_WALLET_ON_DEVICE =
+        "There's no wallet on this device anymore. Please close and reopen the app to restore it with " +
+            "your recovery phrase."
     const val RESET = "Reset"
     const val RESET_PIN = "Reset PIN"
 
