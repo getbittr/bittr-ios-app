@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
         // that a phone left on a table does not stay open. iOS gets this from the system
         // killing a backgrounded app; Android's foreground service means it never happens.
         val backgroundedAt = appForeground.backgroundedAt
+        appForeground.backgroundedAt = 0L
         val away = SystemClock.elapsedRealtime() - backgroundedAt
         if (backgroundedAt > 0L && away >= LOCK_AFTER_BACKGROUND_MS) wallet.lock()
         appForeground.setActive(true)

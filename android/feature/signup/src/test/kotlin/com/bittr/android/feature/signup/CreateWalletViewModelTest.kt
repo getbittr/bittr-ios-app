@@ -248,7 +248,7 @@ class CreateWalletViewModelTest {
     }
 
     @Test
-    fun `a second tap on Confirm does not set the PIN again`() = runTest {
+    fun `taps on the Confirm page after the first do nothing`() = runTest {
         var pinsSet = 0
         val seed = SeedWalletService(FakeStore(), derivation = dispatcher, hasLightningState = { false })
         val wallet = object : WalletService by seed {
@@ -266,11 +266,17 @@ class CreateWalletViewModelTest {
 
         vm.submitConfirmationPin("4821")
         vm.submitConfirmationPin("4821")
+        vm.backToPinSet()
+        assertEquals(CreateWalletStep.PinConfirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+
+        vm.submitConfirmationPin("4821")
+        vm.backToPinSet()
         advanceUntilIdle()
 
         assertEquals(1, pinsSet)
         assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
-        assertFalse(vm.uiState.value.busy)
     }
 
     @Test

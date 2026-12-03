@@ -158,6 +158,17 @@ class SeedWalletServiceTest {
     }
 
     @Test
+    fun `nothing is created while a PIN left without its seed cannot be removed`() = runTest {
+        val store = FakeStore(failRemovesFor = setOf(SeedWalletService.KEY_PIN))
+        store.values[SeedWalletService.KEY_PIN] = byteArrayOf(1)
+        val service = SeedWalletService(store, hasLightningState = { false })
+
+        assertFails<WalletStorageException> { service.createWallet() }
+
+        assertEquals(setOf(SeedWalletService.KEY_PIN), store.values.keys)
+    }
+
+    @Test
     fun `nothing is created while the stored wallet cannot be read`() = runTest {
         val store = FakeStore()
         val service = SeedWalletService(store, hasLightningState = { false })
