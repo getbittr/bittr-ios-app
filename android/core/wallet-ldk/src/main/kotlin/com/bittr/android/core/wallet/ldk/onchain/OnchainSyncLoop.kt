@@ -419,16 +419,23 @@ class OnchainSyncLoop(
      * The start's scan, unless a stored one can be brought up to date by a light sync.
      *
      * The light sync runs in [lightSyncScope] and is awaited, so a stop is not held up by
-     * an Electrum call that hangs: the await is cancelled, and the call is left to end.
+     * an Electrum call that hangs: the await is cancelled, and the call is left to end. One
+     * that hangs is not awaited past the claim limit, so the next can take it over.
      *
      * @return whether the wallet counts as scanned. False starts no timer: the start is
      *   retried on the next return to the foreground (see [retryUntilScanned]).
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun bringUpToDate(ticks: Job): Boolean {
         if (record?.hasStoredFullScan == true) {
             // A previously scanned wallet only counts as scanned once a light sync brings it up to date.
             while (true) {
-                when (lightSyncScope.async(ticks) { sync.lightSync() }.await()) {
+                val lightSync = lightSyncScope.async(ticks) { sync.lightSync() }
+                val outcome = select {
+                    lightSync.onAwait { it }
+                    onTimeout(ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS) { LightSyncOutcome.SkippedForLightSync }
+                }
+                when (outcome) {
                     LightSyncOutcome.Synced -> {
                         scans.markPreviouslyScanned()
                         report(OnchainLoopEvent.LoadedWalletLightSynced)
