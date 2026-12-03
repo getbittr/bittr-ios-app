@@ -14,8 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Single-flight scanning, and the watchdog that must not flag the wrong scan.
  *
- * The last test is the negative control for the iOS defect this class fixes; if
- * the generation check is removed, it is the one that fails.
+ * The watchdog tests are the controls for the iOS defect this class fixes.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScanCoordinatorTest {
@@ -61,46 +60,54 @@ class ScanCoordinatorTest {
     }
 
     @Test
-    fun `the watchdog reports failure to the caller but leaves the scan running`() = runTest {
+    fun `a hung scan is given up on, and the next caller starts a fresh one`() = runTest {
         val coordinator = ScanCoordinator(this, timeoutMillis = 1_000L)
-        val release = CompletableDeferred<Unit>()
-        val finished = CompletableDeferred<Unit>()
+        var abandoned = 0
+        coordinator.onAbandoned = { abandoned++ }
+        val releaseHung = CompletableDeferred<Unit>()
+        var hungGeneration = -1L
 
-        val caller = async {
-            coordinator.fullScan {
-                release.await()
-                finished.complete(Unit)
-                true
-            }
-        }
+        val caller = async { coordinator.fullScan { hungGeneration = it; releaseHung.await(); true } }
+        advanceTimeBy(600L)
+        val joined = async { coordinator.fullScan { error("joins the running scan") } }
+        advanceTimeBy(500L)
 
-        advanceTimeBy(1_500L)
+        assertFalse("told at the timeout", caller.await())
+        assertFalse("and so is one that joined later", joined.await())
+        assertEquals(1, abandoned)
+        assertTrue(coordinator.timedOut)
+        assertFalse(coordinator.isScanning)
+        assertFalse(coordinator.isCurrent(hungGeneration))
 
-        assertFalse("The caller must be told it timed out", caller.await())
-        assertTrue("And the flag the alert reads must be set", coordinator.timedOut)
-        assertTrue("But the scan must still be running, not abandoned", coordinator.isScanning)
+        val releaseFresh = CompletableDeferred<Unit>()
+        val fresh = async { coordinator.fullScan { releaseFresh.await(); true } }
+        testScheduler.runCurrent()
+        assertFalse("the new scan isn't the one that timed out", coordinator.timedOut)
 
-        // iOS keeps the claim held so the expensive scan is not paid for twice.
-        release.complete(Unit)
-        testScheduler.advanceUntilIdle()
-        assertTrue("The scan completes on its own terms", finished.isCompleted)
-        assertTrue("And its success still registers", coordinator.hasBeenScanned)
+        releaseHung.complete(Unit)
+        testScheduler.runCurrent()
+        assertFalse("the late result doesn't count", coordinator.hasBeenScanned)
+        assertTrue("and doesn't end the new scan", coordinator.isScanning)
+
+        releaseFresh.complete(Unit)
+        assertTrue(fresh.await())
+        assertTrue(coordinator.hasBeenScanned)
     }
 
     @Test
-    fun `timedOut clears once the timed-out scan ends`() = runTest {
+    fun `a finished scan's watchdog gives up on nothing`() = runTest {
         val coordinator = ScanCoordinator(this, timeoutMillis = 1_000L)
+        assertTrue(coordinator.fullScan { true })
+        advanceTimeBy(600L)
+
         val release = CompletableDeferred<Unit>()
+        val next = async { coordinator.fullScan { release.await(); true } }
+        advanceTimeBy(700L)
+        assertTrue(coordinator.isScanning)
+        assertFalse(coordinator.timedOut)
 
-        val caller = async { coordinator.fullScan { release.await(); true } }
-        advanceTimeBy(1_500L)
-        assertTrue(coordinator.timedOut)
-
-        caller.await()
         release.complete(Unit)
-        testScheduler.advanceUntilIdle()
-
-        assertFalse("A finished scan is not a timed-out scan", coordinator.timedOut)
+        assertTrue(next.await())
     }
 
     @Test
@@ -132,51 +139,6 @@ class ScanCoordinatorTest {
         assertFalse(coordinator.hasBeenScanned)
         assertFalse(coordinator.isScanning)
         assertFalse(coordinator.timedOut)
-    }
-
-    @Test
-    fun `a timed-out scan does not leave the next scan flagged`() = runTest {
-        // The iOS defect, as a negative control. On iOS `markBdkScanTimedOut`
-        // guards on `_isScanning` — "is *a* scan running" — not on *which* scan
-        // the timer belongs to, and `DispatchQueue.asyncAfter` cannot be
-        // cancelled, so a stale watchdog flags whatever is running when it fires.
-        // The user gets a scan-failed alert (AlertManager.swift:77) for a healthy
-        // scan. On Android that overlap is the normal case, not a rarity.
-        //
-        // The sequence below is the one that distinguishes the two designs:
-        // scan A times out, A then finishes anyway, and scan B starts. B must be
-        // clean. Remove the `timedOutGeneration == generation` comparison and B
-        // inherits A's timed-out flag, which is exactly the iOS behaviour.
-        val coordinator = ScanCoordinator(this, timeoutMillis = 1_000L)
-        val releaseA = CompletableDeferred<Unit>()
-
-        val a = async { coordinator.fullScan { releaseA.await(); true } }
-        advanceTimeBy(1_500L)
-        assertFalse("A's caller gave up", a.await())
-        assertTrue("A is flagged while it is still the current scan", coordinator.timedOut)
-
-        // A finishes on its own terms, after its caller walked away.
-        releaseA.complete(Unit)
-        testScheduler.runCurrent()
-
-        // B is healthy and still running. `runCurrent` again: advancing the clock
-        // here would run B past its own 1s watchdog and the assertion below would
-        // be testing B's timeout rather than A's flag leaking onto it.
-        val releaseB = CompletableDeferred<Unit>()
-        val b = async { coordinator.fullScan { releaseB.await(); true } }
-        testScheduler.runCurrent()
-
-        assertTrue("B is running", coordinator.isScanning)
-        assertFalse(
-            "B is a healthy scan and must not inherit A's timed-out flag. If this " +
-                "fails, the generation comparison has been dropped and the iOS " +
-                "cross-talk defect is back — the user sees a scan-failed alert for " +
-                "a scan that is fine.",
-            coordinator.timedOut,
-        )
-
-        releaseB.complete(Unit)
-        assertTrue(b.await())
     }
 
     // --- The light-sync claim (PR #99) ---------------------------------------

@@ -789,5 +789,7 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **On a pull to refresh, the reading follows the on-chain rebuild**, so Home spins until that ends or times out.
 - **A failed on-chain open or scan is tried again** on each return to the foreground, on a pull to refresh, or when
   Send or Swap needs it.
+- **A scan isn't given up when the app returns from the background**, only after 180 seconds. A foreground service
+  keeps the process running, so a scan usually carries on, and giving up would restart it on every app switch.
 - **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
   The alert is still to be ported.
