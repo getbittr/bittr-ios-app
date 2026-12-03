@@ -1,9 +1,9 @@
 package com.bittr.android.core.wallet.ldk.host
 
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
-import com.bittr.android.core.wallet.WalletStorageException
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -102,7 +102,12 @@ class NodeBackedWalletService(
     }
 
     /** As [createWallet]: the restored phrase's own state is kept, anything else quarantined. */
-    override suspend fun restoreWallet(mnemonic: Mnemonic) = host.withWalletDown(beforeStop = ::requireNoWallet) {
+    override suspend fun restoreWallet(mnemonic: Mnemonic) = host.withWalletDown(
+        beforeStop = {
+            requireNoWallet()
+            seed.ensureNoWalletExists(mnemonic)
+        },
+    ) {
         prepareNodeState(mnemonic)
         seed.restoreWallet(mnemonic)
     }
@@ -110,11 +115,11 @@ class NodeBackedWalletService(
     // Moving the node state aside would cut a finished wallet off from its channels.
     private suspend fun requireNoWallet() {
         if (seed.state.value != WalletState.Uninitialized) {
-            throw WalletStorageException("A wallet is already on this device")
+            throw WalletExistsException()
         }
     }
 
-    override suspend fun ensureNoWalletExists() = seed.ensureNoWalletExists()
+    override suspend fun ensureNoWalletExists(restoring: Mnemonic?) = seed.ensureNoWalletExists(restoring)
 
     override suspend fun discardUnfinishedRestore() = seed.discardUnfinishedRestore()
 
@@ -125,6 +130,8 @@ class NodeBackedWalletService(
     override suspend fun failedUnlockAttempts(): Int = seed.failedUnlockAttempts()
 
     override suspend fun holdsSeed(mnemonic: Mnemonic): Boolean = seed.holdsSeed(mnemonic)
+
+    override suspend fun hasSeed(): Boolean = seed.hasSeed()
 
     override suspend fun resetPin(mnemonic: Mnemonic, pin: String) = seed.resetPin(mnemonic, pin)
 

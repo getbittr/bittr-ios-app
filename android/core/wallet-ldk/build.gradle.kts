@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.bdk.android)
     implementation(libs.ldk.node.android)
 
+    testImplementation(project(":core:wallet-seed"))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.ext.junit)
