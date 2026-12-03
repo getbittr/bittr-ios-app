@@ -261,4 +261,23 @@ class WalletBalanceReaderTest {
 
         assertEquals(2, port.reads)
     }
+
+    @Test
+    fun `a reading before the chain is scanned keeps the watched outpoint`() {
+        val cache = RecordingCache()
+        val pendingClosure = reading(
+            balances = balances(
+                pendingBalancesFromChannelClosures = listOf(PendingSweepView.PendingBroadcast(amountSatoshis = 7_000uL)),
+            ),
+        )
+        var scanned = false
+        val reader = WalletBalanceReader(ReadingOnlyPort(pendingClosure), cache, hasBeenScanned = { scanned })
+
+        reader.read()
+        assertEquals(listOf("closureTxIds([])"), cache.calls)
+
+        scanned = true
+        reader.read()
+        assertEquals("remove", cache.calls.last())
+    }
 }

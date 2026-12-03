@@ -220,7 +220,6 @@ internal fun HomeScreen(
     navBar: Boolean = true,
     contentBottomPadding: Dp = 0.dp,
     onRefresh: () -> Unit = {},
-    /** Raise the `conversionfail` alert, when the sync status is tapped after a failed rate fetch. */
     onProblem: (HomeAlert) -> Unit = {},
 ) {
     alert?.let {
@@ -1236,7 +1235,6 @@ private val SYNCING_ALERT = HomeAlert(
     message = HomeStrings.SYNCING_WALLET_2,
 )
 
-/** `syncingStatusTapped` after a failed conversion-rate fetch. */
 @Preview(showBackground = true, widthDp = 412, heightDp = 892)
 @Composable
 private fun HomeScreenPreview() {
