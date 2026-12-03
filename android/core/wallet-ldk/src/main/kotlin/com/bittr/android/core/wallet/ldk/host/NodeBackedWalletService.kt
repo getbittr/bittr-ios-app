@@ -3,6 +3,7 @@ package com.bittr.android.core.wallet.ldk.host
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.WalletStorageException
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -53,8 +54,9 @@ class NodeBackedWalletService(
      * without pretending to wipe something it never wrote.
      */
     private val wipeNodeState: suspend () -> Unit = {},
+    private val quarantineNodeState: suspend () -> Unit = {},
     /**
-     * Make the node state on disk fit the seed that was just written: keep it
+     * Make the node state on disk fit the seed being put on the device: keep it
      * if it is that seed's, quarantine it if it is not, and record whose it is
      * now — `SeedImportGuard.prepareStateFor` in production. Throws
      * [com.bittr.android.core.wallet.WalletStorageException] when state that had
@@ -75,32 +77,35 @@ class NodeBackedWalletService(
     /**
      * A new seed, and the node state made to fit it before any node can start.
      *
-     * Removal erases the seed and deliberately leaves ldk-node's state
-     * directory, because it is the only thing that can sweep a force-closed
-     * channel. Without this step the next wallet builds a node over the last
-     * one's on-chain store, and ldk-node refuses it ("Failed to setup onchain
-     * wallet") — decision 37 in the port log.
+     * State can outlive its seed, and is kept because it is the only thing that
+     * can sweep a force-closed channel. Without this step the next wallet builds
+     * a node over the last one's on-chain store, and ldk-node refuses it ("Failed
+     * to setup onchain wallet") — decision 37 in the port log.
      *
-     * **After the seed write, not before it**, which is the reverse of
-     * `SeedImporter` and is sound here for a reason `SeedImporter` cannot lean
-     * on: a seed without a PIN is not a wallet. `SeedWalletService` keeps the
-     * state `Uninitialized` until `setPin`, nothing starts a node for an
-     * uninitialized wallet, and running the arc again writes a fresh seed and
-     * comes back through here. So a crash between the write and the quarantine
-     * leaves no node running over foreign state, only a signup to do again.
-     * The phrase `createWallet` generates is also not known until it returns.
+     * **Quarantined before the seed write**, because a new seed never owns the
+     * state on disk. Left until after, a crash in between would come back as a
+     * `PinMissing` wallet whose phrase was never shown. [prepareNodeState] follows
+     * the write, once the phrase is known, to record whose state comes next.
      *
      * Held down by [WalletNodeHost.withWalletDown] like [removeWallet], because
      * a quarantine moves the directory a running node has open.
      */
-    override suspend fun createWallet(): Mnemonic = host.withWalletDown {
+    override suspend fun createWallet(): Mnemonic = host.withWalletDown(beforeStop = ::requireNoWallet) {
+        quarantineNodeState()
         seed.createWallet().also { prepareNodeState(it) }
     }
 
     /** As [createWallet]: the restored phrase's own state is kept, anything else quarantined. */
-    override suspend fun restoreWallet(mnemonic: Mnemonic) = host.withWalletDown {
-        seed.restoreWallet(mnemonic)
+    override suspend fun restoreWallet(mnemonic: Mnemonic) = host.withWalletDown(beforeStop = ::requireNoWallet) {
         prepareNodeState(mnemonic)
+        seed.restoreWallet(mnemonic)
+    }
+
+    // Moving the node state aside would cut a finished wallet off from its channels.
+    private suspend fun requireNoWallet() {
+        if (seed.state.value != WalletState.Uninitialized) {
+            throw WalletStorageException("A wallet is already on this device")
+        }
     }
 
     override suspend fun setPin(pin: String) = seed.setPin(pin)
@@ -149,8 +154,8 @@ class NodeBackedWalletService(
      *   a second start.
      * - **`WalletService.removeWallet`'s own ordering survives.** The counter
      *   and the PIN go before the seed, so a failure part-way leaves a wallet
-     *   that can still be unlocked. That rule is [seed]'s and is not restated
-     *   here; what is added is only that all of it happens after the node is
+     *   that its PIN or its recovery phrase still opens. That rule is [seed]'s
+     *   and is not restated here; what is added is only that all of it happens after the node is
      *   down, which is iOS's ordering too — `CacheManager.deleteClientInfo()`
      *   runs only once the node has stopped and the files are gone.
      *
