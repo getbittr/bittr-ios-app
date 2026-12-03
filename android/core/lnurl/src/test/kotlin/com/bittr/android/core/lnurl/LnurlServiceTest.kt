@@ -30,6 +30,14 @@ class LnurlServiceTest {
     }
 
     @Test
+    fun `the metadata is kept exactly as the service wrote it, once unescaped`() {
+        val body = """{"tag":"payRequest","callback":"https://x.com","minSendable":1,"maxSendable":1,""" +
+            """"metadata":"[[\"text/plain\",  \"Caf\u00e9 \\n\"]]"}"""
+        val pay = LnurlService.parse(body) as LnurlServiceResponse.Pay
+        assertEquals("[[\"text/plain\",  \"Caf\u00e9 \\n\"]]", pay.metadata)
+    }
+
+    @Test
     fun `an invoice matches only for the exact amount and the metadata's hash`() {
         // SHA-256 of "abc", from FIPS 180-2.
         val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
