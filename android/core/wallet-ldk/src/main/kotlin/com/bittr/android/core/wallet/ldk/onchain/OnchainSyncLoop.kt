@@ -126,7 +126,7 @@ enum class OnchainLoopEvent {
  *
  * ## The balance read rides this clock, and that was a decision
  *
- * [balances] runs after the start's scan and after every light-sync tick. It is
+ * [balances] runs after the start's node sync, after its scan and after every light-sync tick. It is
  * the node read `WalletBalanceReader` needs — the port of `loadWalletData()`,
  * which writes the funding outpoint the closure scan watches for.
  *
@@ -145,17 +145,14 @@ enum class OnchainLoopEvent {
  *   cancelled by the host on every stop, relaunched on every start — so the only
  *   difference would be that they drift apart.
  *
- * The read is **after** each sync, not before, and that ordering is load-bearing
- * rather than incidental. `OnchainSync` runs the closure scan at the end of a
- * sync that applied; the balance read's third write clears the funding outpoint
- * once a closure is pending. Reading first would clear the outpoint in the same
- * tick that the scan was about to use it, and the closing transaction would
- * never be recorded. Reading after gives the scan the outpoint on every tick
- * until it finds the closure itself.
+ * Once the wallet has been scanned, the read is **after** each sync, not before.
+ * `OnchainSync` runs the closure scan at the end of a sync that applied; the
+ * balance read's third write clears the funding outpoint once a closure is
+ * pending. Reading first would clear the outpoint in the same tick that the scan
+ * was about to use it, and the closing transaction would never be recorded.
  *
- * **A start whose wallet won't open or scan still takes one reading**, because Home
- * shows the wallet, and a failed node sync, only after the first one. The next follows
- * once a retry succeeds.
+ * **The first reading comes before the wallet opens**, as iOS's, so Home never waits
+ * for Electrum. It can't clear the outpoint: `WalletBalanceReader` keeps it until a scan.
  *
  * iOS's third guard — `guard !bdkWalletIsScanning else { return }` at the top of
  * `startBDK()` — is not ported as a branch because the host makes it structural:
@@ -247,7 +244,7 @@ class OnchainSyncLoop(
      */
     private val record: BdkScanRecord?,
     /**
-     * The node balance read, run after the start's scan and after every tick.
+     * The node balance read, run after the start's node sync and scan and after every tick.
      *
      * **Nullable but not defaulted**, for the reason [OnchainSync.closures]
      * gives: a defaulted collaborator is a wiring step that can be forgotten in
@@ -347,6 +344,7 @@ class OnchainSyncLoop(
 
             // Beside the loop, so a stop never waits for a hung node sync.
             syncNode?.let { sync -> lightSyncScope.async(ticks) { sync() }.await() }
+            readBalances()
 
             retries.tryReceive()
             beginAttempt()
@@ -360,9 +358,8 @@ class OnchainSyncLoop(
             } else {
                 val scanned = opened && bringUpToDate(ticks)
                 endAttempt(scanned)
-                if (!scanned) readBalances()
                 val retried = if (scanned) null else retryUntilScanned(ticks) ?: return
-                // The node-start read, which also answers a rebuild the retry ran.
+                // After the scan, which also answers a rebuild the retry ran.
                 val read = readBalances()
                 retried?.rebuild?.complete(read)
             }

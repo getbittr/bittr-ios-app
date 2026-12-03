@@ -37,7 +37,7 @@ import kotlinx.coroutines.sync.withLock
  * @property walletHasSynced the port of `CoreViewController.walletHasSynced` — the
  *   single boolean iOS gates Send, Receive, the balance card and the remove-wallet
  *   path on. It becomes true with the wallet's first balance reading, which follows the
- *   on-chain scan, failed or not (`finalizeSync()`), and it is false for ever in a build with no
+ *   node sync, failed or not (`finalizeSync()`), and it is false for ever in a build with no
  *   node, because a wallet with no node genuinely has not synced.
  * @property showSyncSpinner `home.headerSpinner`: a node is running and has not synced
  *   yet. A build with no node shows none — there is nothing to wait for, and a spinner
