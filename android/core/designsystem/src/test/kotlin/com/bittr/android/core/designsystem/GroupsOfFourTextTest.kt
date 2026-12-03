@@ -104,6 +104,14 @@ class GroupsOfFourTextTest {
     }
 
     @Test
+    fun `without a line limit, an address with its amount below it is shown whole at every width`() {
+        val label = inGroupsOfFour("bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297") + "\n?amount=0.00005"
+        for (width in 100..420 step 3) {
+            assertEquals("At $width px", label, shortenedInGroups(measurer, label, style, density, Int.MAX_VALUE, width).text)
+        }
+    }
+
+    @Test
     fun `a style with no size in sp is shortened rather than crashing`() {
         composeRule.setContent {
             Box(Modifier.width(150.dp)) {
