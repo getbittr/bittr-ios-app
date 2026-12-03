@@ -464,10 +464,7 @@ fun BittrNavHost(
                     popEnterTransition = { if (lockJump) EnterTransition.None else coreSlideIn() },
                     popExitTransition = { if (lockJump) ExitTransition.None else coreSlideOut() },
                 ) {
-                    val activity = LocalActivity.current
-                    val keepsSignup = remember { navController.holdsSignup() }
-                    // Back must not reach the signup page under the PIN.
-                    BackHandler(enabled = keepsSignup) { activity?.moveTaskToBack(true) }
+                    KeptSignupBackHandler(navController)
                     UnlockScreen(
                         onUnlocked = navController::leavePin,
                         onPinReset = navController::leavePinForHome,
@@ -744,6 +741,14 @@ internal fun NavController.screenRoutes(): List<String?> =
     currentBackStack.value.map { it.destination }.filter { it !is NavGraph }.map { it.route }
 
 internal fun NavController.holdsSignup(): Boolean = screenRoutes().any { it in KeptSignupRoutes }
+
+// Back must not reach the signup page under the PIN.
+@Composable
+internal fun KeptSignupBackHandler(navController: NavController) {
+    val activity = LocalActivity.current
+    val keepsSignup = remember { navController.holdsSignup() }
+    BackHandler(enabled = keepsSignup) { activity?.moveTaskToBack(true) }
+}
 
 internal fun NavController.showPin(stateBeforeLock: WalletState?) {
     val keptSignup = signupToKeep(screenRoutes(), stateBeforeLock)
