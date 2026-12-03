@@ -1,5 +1,7 @@
 package com.bittr.android.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import com.bittr.android.core.designsystem.BittrPopup
 import com.bittr.android.core.designsystem.BittrSheet
 import com.bittr.android.home.HomeValueViewModel
@@ -301,8 +303,8 @@ fun BittrNavHost(
     // on every change and pop the back stack with it — creating a wallet unlocks it on the
     // Ready page, which would throw the user out of onboarding before the bittr signup. Every
     // later transition navigates explicitly: unlock, the end of onboarding or restore, removal.
-    // The screen lock, from anywhere. A Locked wallet shows only the screens a locked wallet may:
-    // the PIN pad, the signup pages and an article over either ([LockedRoutes]). Anything else on
+    // The screen lock, from anywhere. A Locked wallet shows only the PIN pad and an article over it,
+    // and during onboarding the signup pages ([OnboardingRoutes]). Anything else on
     // the back stack — Home, a sheet over it, an article opened from it — and the user lands on the
     // PIN screen with the back stack cleared rather than inside a wallet that is locked.
     //
@@ -310,9 +312,12 @@ fun BittrNavHost(
     // long enough in the background. And a process Android killed in the background comes back
     // Locked with its back stack restored — Home, say — and no transition to see: a rule keyed on
     // Ready → Locked missed that one and showed the wallet without its PIN. Hence the back stack,
-    // not the transition. The signup pages are exempt because finishing signup or restore passes
-    // through Locked — `setPin` stores the PIN, then `unlock` with it takes a key derivation's
-    // time — and following that threw the user out of onboarding before the Ready page.
+    // not the transition. The signup pages are exempt during onboarding because finishing signup or
+    // restore passes through Locked — `setPin` stores the PIN, then `unlock` with it takes a key
+    // derivation's time — and following that threw the user out of onboarding before the Ready page.
+    //
+    // Once signed in there, a lock asks for the PIN too, with the signup page kept underneath it
+    // ([signupToKeep]) to return to.
     //
     // The jump itself is instant, as iOS's `lockForReauthentication` shows the PIN inside
     // `performWithoutAnimation`: the lock mostly lands while the app is in the background, and a
@@ -328,10 +333,15 @@ fun BittrNavHost(
         // user back to the pad they have just passed.
         @SuppressLint("RestrictedApi")
         val routes = navController.currentBackStack.value.map { it.destination }.filter { it !is NavGraph }.map { it.route }
-        if (needsPin(viewModel.walletState.value, routes)) {
+        if (needsPin(viewModel.walletState.value, routes, viewModel.stateBeforeLock)) {
+            val keptSignup = signupToKeep(routes, viewModel.stateBeforeLock)
             lockJump = true
             navController.navigate(Routes.PIN_UNLOCK) {
-                popUpTo(navController.graph.id) { inclusive = true }
+                if (keptSignup != null) {
+                    popUpTo(keptSignup)
+                } else {
+                    popUpTo(navController.graph.id) { inclusive = true }
+                }
                 launchSingleTop = true
             }
         }
@@ -463,12 +473,18 @@ fun BittrNavHost(
                     popEnterTransition = { if (lockJump) EnterTransition.None else coreSlideIn() },
                     popExitTransition = { if (lockJump) ExitTransition.None else coreSlideOut() },
                 ) {
+                    val activity = LocalActivity.current
+                    val keepsSignup = remember { navController.previousBackStackEntry != null }
+                    val goHome = {
+                        navController.navigate(Routes.HOME) {
+                            popUpTo(navController.graph.id) { inclusive = true }
+                        }
+                    }
+                    // Back must not reach the signup page under the PIN.
+                    BackHandler(enabled = keepsSignup) { activity?.moveTaskToBack(true) }
                     UnlockScreen(
-                        onUnlocked = {
-                            navController.navigate(Routes.HOME) {
-                                popUpTo(Routes.PIN_UNLOCK) { inclusive = true }
-                            }
-                        },
+                        onUnlocked = { if (keepsSignup) navController.popBackStack() else goHome() },
+                        onPinReset = goHome,
                         onOpenArticle = { slug -> navController.navigate(Routes.article(slug)) },
                     )
                 }
@@ -703,10 +719,10 @@ private fun signupPage(route: String?): Int? = when (route) {
 }
 
 /**
- * What a Locked wallet may show: the PIN pad, the signup pages — onboarding passes through Locked
- * on its way to Ready — and an article opened from either. See the screen lock in [BittrNavHost].
+ * What a wallet that onboarding has just locked may show: onboarding passes through Locked on its
+ * way to Ready. See the screen lock in [BittrNavHost].
  */
-private val LockedRoutes = setOf(
+private val OnboardingRoutes = setOf(
     Routes.PIN_UNLOCK,
     Routes.SIGNUP_START,
     Routes.SIGNUP_RESTORE,
@@ -714,14 +730,27 @@ private val LockedRoutes = setOf(
 )
 
 // Without the signup pages, which could replace the seed.
-private val PinMissingRoutes = setOf(Routes.PIN_UNLOCK, Routes.ARTICLE)
+private val PinRoutes = setOf(Routes.PIN_UNLOCK, Routes.ARTICLE)
 
 /** Whether a wallet in [walletState] with [backStackRoutes] on screen has to go to the PIN gate. */
-internal fun needsPin(walletState: WalletState, backStackRoutes: List<String?>): Boolean =
-    when (walletState) {
-        WalletState.Locked -> backStackRoutes.any { it !in LockedRoutes }
-        WalletState.PinMissing -> backStackRoutes.any { it !in PinMissingRoutes }
-        WalletState.Uninitialized, WalletState.Ready -> false
+internal fun needsPin(walletState: WalletState, backStackRoutes: List<String?>, stateBeforeLock: WalletState?): Boolean {
+    if (walletState == WalletState.Uninitialized || walletState == WalletState.Ready) return false
+    if (walletState == WalletState.Locked && stateBeforeLock == WalletState.Uninitialized) {
+        return backStackRoutes.any { it !in OnboardingRoutes }
+    }
+    if (signupToKeep(backStackRoutes, stateBeforeLock) != null) {
+        val abovePage = backStackRoutes.drop(1)
+        return abovePage.firstOrNull() != Routes.PIN_UNLOCK || abovePage.any { it !in PinRoutes }
+    }
+    return backStackRoutes.any { it !in PinRoutes }
+}
+
+// The signup page a re-lock interrupted. One restored after process death has lost its state and isn't kept.
+internal fun signupToKeep(backStackRoutes: List<String?>, stateBeforeLock: WalletState?): String? =
+    backStackRoutes.firstOrNull()?.takeIf {
+        stateBeforeLock == WalletState.Ready &&
+            (it == Routes.SIGNUP_START || it == Routes.SIGNUP_BITTR) &&
+            Routes.SIGNUP_RESTORE !in backStackRoutes
     }
 
 /**

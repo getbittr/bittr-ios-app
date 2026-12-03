@@ -92,6 +92,19 @@ class CreateWalletViewModelTest {
     }
 
     @Test
+    fun `the consent step can't be left while a wallet is being created`() = runTest {
+        val (vm, _) = viewModel()
+        vm.startCreate()
+
+        vm.createWallet()
+        vm.backToStart()
+
+        assertEquals(CreateWalletStep.Confirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
+    }
+
+    @Test
     fun `the whole arc reaches Ready and leaves a locked wallet behind`() = runTest {
         val store = FakeStore()
         val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
