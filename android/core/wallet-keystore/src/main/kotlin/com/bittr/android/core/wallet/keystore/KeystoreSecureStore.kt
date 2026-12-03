@@ -117,7 +117,7 @@ class KeystoreSecureStore(
 
     private fun fileNameFor(key: String): String {
         require(key.matches(SAFE_KEY)) { "Unsupported store key: $key" }
-        return "$key.bin"
+        return "$key$SEALED_SUFFIX"
     }
 
     private fun fileFor(key: String) = File(directory, fileNameFor(key))
@@ -126,7 +126,18 @@ class KeystoreSecureStore(
         (KeyStore.getInstance(PROVIDER).apply { load(null) }
             .getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry)?.secretKey
 
-    private fun orCreateKey(): SecretKey = existingKey() ?: KeyGenerator
+    private fun orCreateKey(): SecretKey = existingKey() ?: createKey()
+
+    private fun createKey(): SecretKey {
+        // A failed lookup also finds no key, and a new one would make the stored values unreadable.
+        if (holdsValues()) throw WalletStorageException("The Keystore key was not found, but values are stored under it")
+        return generateKey()
+    }
+
+    private fun holdsValues(): Boolean =
+        directory.exists() && directory.list()?.none { it.endsWith(SEALED_SUFFIX) } != true
+
+    private fun generateKey(): SecretKey = KeyGenerator
         .getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
         .apply {
             init(
@@ -148,6 +159,7 @@ class KeystoreSecureStore(
         const val DEFAULT_KEY_ALIAS = "co.getbittr.wallet.seed.v1"
         const val DIRECTORY_NAME = "wallet"
 
+        private const val SEALED_SUFFIX = ".bin"
         private const val PROVIDER = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_BITS = 256
