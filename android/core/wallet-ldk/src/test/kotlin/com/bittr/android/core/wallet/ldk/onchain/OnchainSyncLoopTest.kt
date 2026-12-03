@@ -109,6 +109,7 @@ class OnchainSyncLoopTest {
         override fun persist(wallet: String) = Unit
 
         override fun reconnectElectrum() = Unit
+        override fun forgetElectrum() = Unit
     }
 
     /** A [BdkScanRecord] in memory. */

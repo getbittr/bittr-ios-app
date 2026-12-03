@@ -77,6 +77,7 @@ class BdkSyncPort(
     private val connection: (Wallet) -> Connection,
     private val electrum: () -> ElectrumClient,
     private val reconnect: () -> Unit,
+    private val forget: () -> Unit,
 ) : OnchainSyncPort<Wallet, FullScanRequest, SyncRequest, Update> {
 
     override fun currentWallet(): Wallet? = wallet()
@@ -109,6 +110,8 @@ class BdkSyncPort(
     }
 
     override fun reconnectElectrum() = reconnect()
+
+    override fun forgetElectrum() = forget()
 }
 
 /**
@@ -553,6 +556,8 @@ class BdkOnchainWalletHolder(
                     replaceElectrum()
                 }
             },
+            // Without the lock, which a hung connect may hold. The hung call keeps its own handle.
+            forget = { electrum = null },
         ),
         scans = scans,
         closures = closures,

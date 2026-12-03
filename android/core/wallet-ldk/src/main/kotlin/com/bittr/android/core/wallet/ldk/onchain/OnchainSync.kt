@@ -67,6 +67,9 @@ enum class SyncStep {
     /** The wallet was replaced while the network call was in flight. See [OnchainSync]. */
     WalletReplaced,
 
+    // The watchdog gave up on the full scan while the network call was in flight.
+    GivenUp,
+
     /** `applyUpdate` threw. BDK's `CannotConnectException`: the update does not attach to this wallet's chain. */
     ApplyUpdate,
 }
@@ -159,6 +162,9 @@ interface OnchainSyncPort<W : Any, F : Any, S : Any, U : Any> {
 
     /** `self.electrumClient = try ElectrumClient(url:)`: a new connection, after a light sync hung. */
     fun reconnectElectrum()
+
+    // Leaves a client a hung scan may hold, without waiting for it. The next call builds a new one.
+    fun forgetElectrum()
 }
 
 /**
@@ -252,14 +258,18 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
     private val onError: (Throwable, Int) -> Unit = { _, _ -> },
 ) {
 
+    init {
+        scans.onAbandoned = port::forgetElectrum
+    }
+
     /**
      * `didSyncBdkWallet`, with the claim and the watchdog delegated to
      * [ScanCoordinator].
      *
      * Returns what iOS's completion carries: whether the wallet got scanned.
      * A caller that loses the race attaches to the running scan and gets its
-     * answer rather than starting a second one; a caller still waiting at 180
-     * seconds is told `false` while the scan runs on. Both are
+     * answer rather than starting a second one; at 180 seconds the scan is given up
+     * on and everyone waiting is told `false`. Both are
      * [ScanCoordinator]'s behaviour and its tests.
      */
     suspend fun fullScan(): Boolean {
@@ -278,7 +288,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
         val reopen = record?.rebuildRequested == true || port.currentWallet() == null
         if (reopen && !rebuildWallet(generation)) return false
 
-        val outcome = runFullScan()
+        val outcome = runFullScan { scans.isCurrent(generation) }
         when (outcome) {
             is SyncOutcome.Applied -> {
                 // Only count the full scan as done once it has persisted.
@@ -389,7 +399,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
      * the one bit iOS's callers get, and a test that could only see that bit
      * could not tell a persist failure from a connectivity failure.
      */
-    fun runFullScan(): SyncOutcome {
+    fun runFullScan(isCurrent: () -> Boolean = { true }): SyncOutcome {
         val wallet = port.currentWallet()
             ?: return SyncOutcome.NotApplied(SyncStep.NoWallet)
 
@@ -405,6 +415,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
             return SyncOutcome.NotApplied(SyncStep.FetchUpdate, failure)
         }
 
+        if (!isCurrent()) return SyncOutcome.NotApplied(SyncStep.GivenUp)
         return applyAndPersist(wallet, update)
     }
 

@@ -103,6 +103,10 @@ class OnchainSyncTest {
 
         var reconnectFailure: (() -> Exception)? = null
 
+        override fun forgetElectrum() {
+            calls += "forgetElectrum"
+        }
+
         override fun reconnectElectrum() {
             calls += "reconnectElectrum"
             reconnectFailure?.let { throw it() }
@@ -621,5 +625,20 @@ class OnchainSyncTest {
         OnchainSync(port, scans, closures = null, record = null, reopenWallet = null, onError = { _, row -> rows += row }).lightSync()
 
         assertEquals(listOf(OnchainSync.ROW_RECONNECT), rows)
+    }
+
+    @Test
+    fun `a scan given up on applies nothing when it returns`() = runTest {
+        val scans = ScanCoordinator(this, timeoutMillis = 1_000L)
+        val record = FakeRecord()
+        val port = FakeSyncPort()
+        // The watchdog fires during the Electrum call.
+        port.onFetch = { advanceTimeBy(1_500L) }
+
+        assertFalse(sync(port, scans, record).fullScan())
+
+        assertEquals(listOf("startFullScan", "fullScan", "forgetElectrum"), port.calls)
+        assertFalse(record.fullScanStored)
+        assertFalse(scans.hasBeenScanned)
     }
 }

@@ -203,6 +203,7 @@ class OnchainSyncClosureScanTest {
         override fun applyUpdate(wallet: String, update: String) { applyFailure?.let { throw it } }
         override fun persist(wallet: String) = Unit
         override fun reconnectElectrum() = Unit
+        override fun forgetElectrum() = Unit
     }
 
     private fun TestScope.sync(port: SimplePort, store: CountingStore) = OnchainSync(
