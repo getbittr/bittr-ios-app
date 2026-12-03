@@ -17,6 +17,9 @@ class AppForeground @Inject constructor() {
     private val _isActive = MutableStateFlow(false)
     val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
+    // `elapsedRealtime` when the app was last left, or 0. Not on the activity, which Android may rebuild meanwhile.
+    var backgroundedAt: Long = 0L
+
     fun setActive(active: Boolean) {
         _isActive.value = active
     }
