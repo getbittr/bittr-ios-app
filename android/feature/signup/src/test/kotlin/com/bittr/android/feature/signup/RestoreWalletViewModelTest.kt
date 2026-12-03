@@ -175,6 +175,23 @@ class RestoreWalletViewModelTest {
     }
 
     @Test
+    fun `Back does nothing while the PIN is being saved`() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        var finished = false
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+        vm.submitFirstPin("1234")
+
+        vm.submitConfirmationPin("1234") { finished = true }
+        vm.backToPinSet()
+        vm.submitFirstPin("5678")
+
+        assertEquals(RestoreWalletStep.PinConfirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertTrue(finished)
+    }
+
+    @Test
     fun `a mismatched confirmation stays on the pad and does not finish`() =
         runTest(dispatcher) {
             val (vm, _) = viewModel()

@@ -541,6 +541,31 @@ class PinGateFlowTest {
         assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)
     }
 
+    @Test
+    fun `Back does nothing while the new PIN is being saved`() {
+        aWalletWithPin1234()
+        val save = CompletableDeferred<Unit>()
+        val slow = object : WalletService by wallet {
+            override suspend fun resetPin(mnemonic: Mnemonic, pin: String) {
+                save.await()
+                wallet.resetPin(mnemonic, pin)
+            }
+        }
+        var unlocked = false
+        val viewModel = gate(over = slow)
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        provePhraseAndTypePin(viewModel)
+
+        composeRule.runOnUiThread {
+            viewModel.submitConfirmationPin("5678") { unlocked = true }
+            viewModel.backToPinSet()
+        }
+
+        assertEquals(UnlockStep.ResetPinConfirm, viewModel.uiState.value.step)
+        save.complete(Unit)
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+    }
+
     private fun provePhraseAndTypePin(viewModel: UnlockViewModel) {
         composeRule.runOnUiThread { viewModel.submitResetPhrase(flowWords) }
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.step == UnlockStep.ResetPinSet }
