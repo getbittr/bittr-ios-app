@@ -228,6 +228,7 @@ class HomeViewModelCacheTest {
         overview.value = overview.value.copy(hasSynced = true)
         assertFalse(home.uiState.value.conversionFailed)
 
+        livePrice = FiatPrice(65_000.0, "CHF")
         fetch.complete(FiatPrice(65_000.0, "CHF"))
         assertFalse(home.uiState.value.conversionFailed)
     }
@@ -282,6 +283,23 @@ class HomeViewModelCacheTest {
         pendingFetches += fetch
         val home = viewModel()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertEquals(SyncStep.Running, home.uiState.value.conversionFetch)
+
+        fetch.complete(null)
+        assertEquals(SyncStep.Failed, home.uiState.value.conversionFetch)
+    }
+
+    @Test
+    fun `a pull to refresh fetches the rates at once, and the row follows it`() = runTest {
+        livePrice = FiatPrice(65_000.0, "CHF")
+        overview.value = overview.value.copy(hasSynced = true)
+        val home = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertEquals(SyncStep.Done, home.uiState.value.conversionFetch)
+
+        val fetch = CompletableDeferred<FiatPrice?>()
+        pendingFetches += fetch
+        home.refresh()
         assertEquals(SyncStep.Running, home.uiState.value.conversionFetch)
 
         fetch.complete(null)

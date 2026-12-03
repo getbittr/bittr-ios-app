@@ -36,8 +36,8 @@ import kotlinx.coroutines.sync.withLock
  *
  * @property walletHasSynced the port of `CoreViewController.walletHasSynced` — the
  *   single boolean iOS gates Send, Receive, the balance card and the remove-wallet
- *   path on. It becomes true with the wallet's first balance reading after the
- *   on-chain scan (`finalizeSync()`), and it is false for ever in a build with no
+ *   path on. It becomes true with the wallet's first balance reading, which follows the
+ *   on-chain scan, failed or not (`finalizeSync()`), and it is false for ever in a build with no
  *   node, because a wallet with no node genuinely has not synced.
  * @property showSyncSpinner `home.headerSpinner`: a node is running and has not synced
  *   yet. A build with no node shows none — there is nothing to wait for, and a spinner
@@ -58,7 +58,7 @@ data class HomeUiState(
     /** The sync overlay's first row: the conversion-rate fetch. */
     val conversionFetch: SyncStep = SyncStep.Running,
     /**
-     * `headerProblemImage`: the wallet has synced but the last conversion-rate fetch failed, so
+     * `headerProblemImage`, which [syncFailed] shows too: the wallet has synced but the last conversion-rate fetch failed, so
      * the fiat figures may be out of date. Tapping the sync status then explains it.
      */
     val conversionFailed: Boolean = false,
@@ -123,7 +123,7 @@ class HomeViewModel @Inject constructor(
     /**
      * iOS's `couldNotFetchConversion`, set by a failed fetch. iOS clears it only at a reset or the Value
      * screen's load; here any later successful fetch clears it too, as Home refetches far more often.
-     * Null until the first fetch answers.
+     * Null until the fetch at the start or a pull to refresh answers.
      */
     private val conversionFailed = MutableStateFlow<Boolean?>(null)
 
@@ -274,8 +274,10 @@ class HomeViewModel @Inject constructor(
             alert.value = HomeAlert(HomeStrings.CHECK_YOUR_CONNECTION, HomeStrings.TRY_TO_CONNECT)
             return
         }
-        // `resetWallet()` forgets the failure; the fetch after the resync decides again.
-        if (refresher.refresh()) conversionFailed.value = false
+        if (!refresher.refresh()) return
+        // `resetWallet()` forgets the failure, and the rates are fetched again at once.
+        conversionFailed.value = null
+        viewModelScope.launch { fetchPrice() }
     }
 
     private companion object {
