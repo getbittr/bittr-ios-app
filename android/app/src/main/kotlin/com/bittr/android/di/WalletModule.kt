@@ -373,7 +373,7 @@ object WalletModule {
          * sync — which is `provideLightningNodePort`'s rule applied inside the
          * composition as well as outside it.
          */
-        val lightning = SyncReportingNodePort(lightningNodePort(lifecycle), onSynced = overview::nodeSynced)
+        val lightning = SyncReportingNodePort(lightningNodePort(lifecycle), beginSync = overview::beginNodeSync)
         val bittrPeer = BittrPeerConnection(
             lightning = lightning,
             nodeId = environment.lightningNodeId,
@@ -563,8 +563,10 @@ object WalletModule {
             // iOS's `appWillEnterForeground`: a start whose scan failed tries again on each return.
             foregroundReturns = foreground.isActive.drop(1).filter { it }.map { },
             syncNode = {
-                runCatching { overview.trackWalletSync(lightning::syncWallets) }
-                    .onFailure { Log.w(TAG, "Node sync at start failed", it) }
+                if (overview.needsWalletSync) {
+                    runCatching { overview.trackWalletSync(lightning::syncWallets) }
+                        .onFailure { Log.w(TAG, "Node sync at start failed", it) }
+                }
             },
             // Process-lifetime, so a hung light sync never holds up the loop or outlives its scope.
             lightSyncScope = scope,
@@ -784,6 +786,7 @@ object WalletModule {
             // `bdkWalletHasBeenScanned` gate on the regular send.
             onchainSend = object : OnchainSendSupport {
                 override val isReady: Boolean get() = onchainWallet.opened.value && scans.hasBeenScanned
+                override suspend fun awaitScan() = onchainLoop.awaitScan()
                 override fun drainPreview(address: String?, satPerVb: ULong) = onchainWallet.drainPreview(address, satPerVb)
                 override fun transactionVsize(address: String, amountSats: Long, satPerVb: ULong) =
                     onchainWallet.transactionVsize(address, amountSats, satPerVb)

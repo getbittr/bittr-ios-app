@@ -1,12 +1,18 @@
 package com.bittr.android.core.wallet.ldk.onchain
 
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -76,6 +82,7 @@ class OnchainSyncLoopTest {
         var wallet: String? = "wallet"
         var applies = true
         var fullScans = 0
+        var onFullScan: () -> Unit = {}
         var lightSyncs = 0
 
         override fun currentWallet(): String? = wallet
@@ -84,6 +91,7 @@ class OnchainSyncLoopTest {
 
         override fun fullScan(request: String, parameters: FullScanParameters): String {
             fullScans += 1
+            onFullScan()
             if (!applies) throw IllegalStateException("electrum unreachable")
             return "update"
         }
@@ -126,6 +134,7 @@ class OnchainSyncLoopTest {
             balances: WalletBalanceRead? = null,
             foregroundReturns: kotlinx.coroutines.flow.Flow<Unit>? = null,
             syncNode: (() -> Unit)? = null,
+            lightSyncScope: CoroutineScope = scope,
         ) = OnchainSyncLoop(
             wallet = wallet,
             sync = OnchainSync(
@@ -145,7 +154,7 @@ class OnchainSyncLoopTest {
             balances = balances,
             foregroundReturns = foregroundReturns,
             syncNode = syncNode,
-            lightSyncScope = scope,
+            lightSyncScope = lightSyncScope,
             report = { events += it },
         )
     }
@@ -846,6 +855,71 @@ class OnchainSyncLoopTest {
         launch { answer = loop.rebuildNow() }
         runCurrent()
         assertEquals(true, answer)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `a stop does not wait for a hung node sync`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val syncScope = CoroutineScope(Dispatchers.IO)
+        val loop = Fixture(TestScope()).loop(
+            syncNode = {
+                started.countDown()
+                release.await()
+            },
+            lightSyncScope = syncScope,
+        )
+        try {
+            runBlocking {
+                val runner = launch(Dispatchers.IO) { loop.run() }
+                started.await()
+                withTimeout(5_000) { runner.cancelAndJoin() }
+            }
+        } finally {
+            release.countDown()
+            syncScope.cancel()
+        }
+    }
+
+    @Test
+    fun `a return during an attempt that fails tries again at once`() = runTest {
+        val fixture = Fixture(this)
+        val returns = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fixture.port.applies = false
+        fixture.port.onFullScan = { if (fixture.port.fullScans == 1) returns.tryEmit(Unit) }
+        val runner = launch { fixture.loop(foregroundReturns = returns).run() }
+        runCurrent()
+
+        assertEquals(2, fixture.port.fullScans)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `waiting for the scan retries a failed start, and answers with how that went`() = runTest {
+        val fixture = Fixture(this)
+        fixture.port.applies = false
+        val loop = fixture.loop(foregroundReturns = kotlinx.coroutines.flow.MutableSharedFlow())
+        val runner = launch { loop.run() }
+        runCurrent()
+        assertEquals(1, fixture.port.fullScans)
+
+        var answer: Boolean? = null
+        launch { answer = loop.awaitScan() }
+        runCurrent()
+        assertEquals(false, answer)
+        assertEquals(2, fixture.port.fullScans)
+
+        fixture.port.applies = true
+        launch { answer = loop.awaitScan() }
+        runCurrent()
+        assertEquals(true, answer)
+
+        launch { answer = loop.awaitScan() }
+        runCurrent()
+        assertEquals("a scanned wallet isn't scanned again", 3, fixture.port.fullScans)
 
         runner.cancelAndJoin()
     }

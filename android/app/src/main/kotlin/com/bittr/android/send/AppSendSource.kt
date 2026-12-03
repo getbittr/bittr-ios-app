@@ -62,7 +62,10 @@ class AppSendSource(
     override fun onchainReady(): Boolean = onchainSend?.isReady == true
 
     override suspend fun awaitOnchainReady(): Boolean = withTimeoutOrNull(SCAN_WAIT_MS) {
-        while (!onchainReady()) delay(POLL_MS)
+        while (!onchainReady()) {
+            if (onchainSend?.awaitScan() == false) return@withTimeoutOrNull false
+            delay(POLL_MS)
+        }
         true
     } ?: false
 
