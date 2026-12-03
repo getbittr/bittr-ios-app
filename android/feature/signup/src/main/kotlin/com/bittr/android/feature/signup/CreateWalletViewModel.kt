@@ -118,7 +118,8 @@ class CreateWalletViewModel @Inject constructor(
      * the device.
      */
     fun createWallet() {
-        if (_uiState.value.busy) return
+        // A tap may still land while the page slides away after Cancel.
+        if (_uiState.value.busy || _uiState.value.step != CreateWalletStep.Confirm) return
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
