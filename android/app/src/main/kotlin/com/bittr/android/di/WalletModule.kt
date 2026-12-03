@@ -523,6 +523,7 @@ object WalletModule {
                 Log.w(TAG, "Wallet balance read failed", failure)
             },
             onReading = overview::publish,
+            hasBeenScanned = { scans.hasBeenScanned },
         )
 
         /*
