@@ -118,7 +118,10 @@ class OnchainSyncTest {
         var fullScanStored = false
         override var rebuildRequested = false
         override val hasStoredFullScan: Boolean get() = fullScanStored
-        override fun storeFullScanCompletion() { fullScanStored = true }
+        override var databaseCreatedAt: Long? = 1_000L
+        override fun storeFullScanCompletion(scannedDatabaseCreatedAt: Long?) {
+            fullScanStored = scannedDatabaseCreatedAt == databaseCreatedAt
+        }
         override fun clearFullScanCompletion() { fullScanStored = false }
         override fun requestRebuild() { rebuildRequested = true; fullScanStored = false }
         override fun clearRebuildRequest() { rebuildRequested = false }
@@ -562,6 +565,81 @@ class OnchainSyncTest {
 
         assertEquals(LightSyncOutcome.Failed, sync(port, scans).lightSync())
         assertEquals(listOf("reconnectElectrum"), port.calls)
+    }
+
+    private class Clock(var now: Long = 0L)
+
+    /** A hung light sync holds the claim, behind an earlier one that is still blocked. */
+    private fun ScanCoordinator.getLightSyncStuck(clock: Clock) = repeat(2) {
+        claimLightSync()!!
+        clock.now += ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS
+    }
+
+    @Test
+    fun `a stuck light sync fails, and reconnects only before the first scan`() = runTest {
+        val clock = Clock()
+        val scans = ScanCoordinator(this, nowMillis = { clock.now })
+        scans.getLightSyncStuck(clock)
+        val port = FakeSyncPort()
+
+        assertEquals(LightSyncOutcome.Failed, sync(port, scans).lightSync())
+        assertEquals(listOf("reconnectElectrum"), port.calls)
+
+        scans.markPreviouslyScanned()
+        assertEquals(LightSyncOutcome.Failed, sync(port, scans).lightSync())
+        assertEquals(listOf("reconnectElectrum"), port.calls)
+    }
+
+    @Test
+    fun `a rebuild releases a light sync that gets stuck while it waits`() = runTest {
+        val clock = Clock()
+        val scans = ScanCoordinator(this, nowMillis = { clock.now })
+        scans.getLightSyncStuck(clock)
+        clock.now -= 1
+        val record = FakeRecord().apply { rebuildRequested = true }
+        var reopened = false
+
+        val scan = async { sync(FakeSyncPort(), scans, record) { reopened = true; true }.fullScan() }
+        runCurrent()
+        assertFalse("not stuck yet", reopened)
+
+        clock.now += 1
+        advanceTimeBy(OnchainSync.REBUILD_WAIT_MILLIS)
+        runCurrent()
+        assertTrue(scan.await())
+        assertTrue(reopened)
+    }
+
+    @Test
+    fun `a rebuild asked for during another caller's scan runs only when that scan succeeded`() = runTest {
+        for (succeeds in listOf(true, false)) {
+            val scans = ScanCoordinator(this)
+            val record = FakeRecord()
+            val gate = CompletableDeferred<Unit>()
+            var reopens = 0
+            val running = async { scans.fullScan { gate.await(); succeeds } }
+            runCurrent()
+            val waiting = async {
+                sync(FakeSyncPort(), scans, record) { reopens += 1; record.clearRebuildRequest(); true }.fullScan()
+            }
+            runCurrent()
+            record.requestRebuild()
+            gate.complete(Unit)
+
+            running.await()
+            assertEquals(succeeds, waiting.await())
+            assertEquals(if (succeeds) 1 else 0, reopens)
+        }
+    }
+
+    @Test
+    fun `a scan is stored against the database it started with`() = runTest {
+        val record = FakeRecord()
+        val port = FakeSyncPort().apply { onFetch = { record.databaseCreatedAt = 2_000L } }
+
+        assertTrue(sync(port, ScanCoordinator(this), record).fullScan())
+
+        assertFalse(record.fullScanStored)
     }
 
     // --- A scan that outlives a teardown -------------------------------------
