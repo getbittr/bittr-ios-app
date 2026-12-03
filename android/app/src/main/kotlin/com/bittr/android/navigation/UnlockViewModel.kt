@@ -333,6 +333,7 @@ class UnlockViewModel @Inject constructor(
                 // slide down to it against the slide up to Home, which then sits there already. Still
                 // busy, so a second Confirm during the slide does nothing.
                 onDone()
+                startWalletBehindHome()
             } catch (e: WrongSeedException) {
                 // Belt and braces: holdsSeed already said yes. Reaching here means the
                 // stored seed changed under us, so start the proof again.
