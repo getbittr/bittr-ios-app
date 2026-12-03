@@ -43,6 +43,7 @@ fun UnlockScreen(
     onUnlocked: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenArticle: ((String) -> Unit)? = null,
+    onPinReset: () -> Unit = onUnlocked,
     viewModel: UnlockViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -91,7 +92,7 @@ fun UnlockScreen(
         label = "unlockSteps",
         modifier = modifier,
     ) { step ->
-        UnlockStepContent(step, state, viewModel, onUnlocked, onOpenArticle)
+        UnlockStepContent(step, state, viewModel, onUnlocked, onPinReset, onOpenArticle)
     }
 }
 
@@ -101,6 +102,7 @@ private fun UnlockStepContent(
     state: UnlockUiState,
     viewModel: UnlockViewModel,
     onUnlocked: () -> Unit,
+    onPinReset: () -> Unit,
     onOpenArticle: ((String) -> Unit)?,
 ) {
     when (step) {
@@ -144,7 +146,7 @@ private fun UnlockStepContent(
         UnlockStep.ResetPinConfirm -> PinScreen(
             title = SignupStrings.CONFIRM_YOUR_PIN,
             titleTestTag = TestID.Signup.Restore.PinConfirm.topLabel,
-            onSubmit = { pin -> viewModel.submitConfirmationPin(pin, onUnlocked) },
+            onSubmit = { pin -> viewModel.submitConfirmationPin(pin, onPinReset) },
             onBack = viewModel::backToPinSet,
         )
     }

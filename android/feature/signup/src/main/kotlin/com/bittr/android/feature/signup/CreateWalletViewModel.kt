@@ -104,6 +104,8 @@ class CreateWalletViewModel @Inject constructor(
 
     /** Back out of the consent step. Nothing to clear — nothing has been made yet. */
     fun backToStart() {
+        // Restore must stay out of reach while a seed is being created.
+        if (_uiState.value.busy) return
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.Start)
     }
 

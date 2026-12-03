@@ -25,6 +25,9 @@ interface WalletService {
     /** Current wallet state. Cold consumers can read [StateFlow.value] for a snapshot. */
     val state: StateFlow<WalletState>
 
+    // Throws [WalletStorageException] if a wallet is stored, other than an unfinished creation, or the store can't be read.
+    suspend fun ensureNoWalletExists()
+
     /**
      * Generate a new 12-word BIP-39 mnemonic from `SecureRandom` entropy and persist
      * it before returning.
@@ -36,7 +39,8 @@ interface WalletService {
      * unrecoverable. Callers must treat [WalletStorageException] the same way.
      *
      * Setup is not complete until [setPin] has also succeeded; see [WalletState].
-     * Calling this again before then replaces the unfinished seed.
+     * Calling this again before then replaces the unfinished seed. Any other stored
+     * wallet is refused, see [ensureNoWalletExists].
      *
      * @throws WalletStorageException if the seed cannot be written to secure storage.
      */
@@ -61,6 +65,9 @@ interface WalletService {
      * @throws WalletStorageException if the seed cannot be written to secure storage.
      */
     suspend fun restoreWallet(mnemonic: Mnemonic)
+
+    // Removes a restored seed that never got its PIN, when the user leaves the restore flow.
+    suspend fun discardUnfinishedRestore()
 
     /**
      * Set the PIN that gates this wallet, completing setup.

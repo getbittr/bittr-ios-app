@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
  * Everything about the *seed* — the BIP-39 phrase, the PIN verifier, the failed
  * attempt counter, the state machine — stays with [seed], which is
  * `:core:wallet-seed`'s `SeedWalletService` in production and a fake in tests.
- * This class adds five overrides and delegates the other seven, because five
+ * This class adds five overrides and delegates the rest, because five
  * is how many of `WalletService`'s methods have anything to do with a node.
  *
  * ## Why a decorator and not a second implementation
@@ -90,7 +90,13 @@ class NodeBackedWalletService(
      * Held down by [WalletNodeHost.withWalletDown] like [removeWallet], because
      * a quarantine moves the directory a running node has open.
      */
-    override suspend fun createWallet(): Mnemonic = host.withWalletDown(beforeStop = ::requireNoWallet) {
+    override suspend fun createWallet(): Mnemonic = host.withWalletDown(
+        beforeStop = {
+            requireNoWallet()
+            // Before the quarantine, which would hide the stored wallet's Lightning state from this check.
+            seed.ensureNoWalletExists()
+        },
+    ) {
         quarantineNodeState()
         seed.createWallet().also { prepareNodeState(it) }
     }
@@ -107,6 +113,10 @@ class NodeBackedWalletService(
             throw WalletStorageException("A wallet is already on this device")
         }
     }
+
+    override suspend fun ensureNoWalletExists() = seed.ensureNoWalletExists()
+
+    override suspend fun discardUnfinishedRestore() = seed.discardUnfinishedRestore()
 
     override suspend fun setPin(pin: String) = seed.setPin(pin)
 
