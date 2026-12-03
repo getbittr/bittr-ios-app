@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
  * this module and nothing wallet-specific below it.
  *
  * @property hasSynced iOS's `CoreViewController.walletHasSynced`. False until the first
- *   balance reading, which follows the on-chain scan, failed or not, and false for ever in a build with no node.
+ *   balance reading, which follows the node sync, failed or not, and false for ever in a build with no node.
  *   Home gates Send, Receive and the balance card on it.
  * @property nodeStart the node's start — iOS's `SyncType.ldk`. Done with every reading.
  * @property walletSync the node sync at a start or pull to refresh — iOS's `SyncType.wallet`.
