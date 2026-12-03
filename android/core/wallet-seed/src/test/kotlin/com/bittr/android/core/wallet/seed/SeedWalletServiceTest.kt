@@ -375,6 +375,20 @@ class SeedWalletServiceTest {
         assertFalse(service.unlock("1234"))
 
         assertEquals(0, service.failedUnlockAttempts())
+        assertEquals(WalletState.Uninitialized, service.state.value)
+    }
+
+    @Test
+    fun `a PIN record of the wrong size counts as missing`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store, hasLightningState = { false })
+        service.createWallet()
+        service.setPin("1234")
+        store.write(SeedWalletService.KEY_PIN, ByteArray(3))
+
+        assertFalse(service.unlock("1234"))
+        assertEquals(0, service.failedUnlockAttempts())
+        assertEquals(WalletState.PinMissing, service.state.value)
     }
 
     @Test
