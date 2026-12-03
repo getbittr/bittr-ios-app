@@ -220,11 +220,12 @@ bitcoin-kmp, with every iOS check on Boltz's answers and the evil-Boltz cases as
 
 Full log: `android/docs/port-specs/lnurl-decisions.md`.
 
-32. **Decided (Ruben, 2026-09-15) — the new copy is fine:** "The invoice we received doesn't match the requested
-    amount." Android refuses an LNURL-pay invoice for a different amount than was asked; iOS pays it.
+32. **Superseded by iOS PR #137 — an LNURL-pay invoice must be for the exact amount and the service's metadata.**
+    Both apps now refuse any other invoice, with iOS's copy. Section 60 has the differences left.
 
 33. **Decided — LNURL service URLs, callbacks and the Lightning-address push endpoint must be public https.**
-    iOS fetches or posts to any URL. `notification_lnurl.yaml` still ends on `alert.paymentRequestFailed`.
+    Since PR #137, iOS's LNURL services need https too, but may be private hosts. `notification_lnurl.yaml` still
+    ends on `alert.paymentRequestFailed`.
 
 34. **Decided — LNURL-auth uses iOS's own key derivation** (HMAC of the mnemonic, not LUD-05), so an account on a
     site carries over from iOS. Not tested against a live site.
@@ -793,3 +794,17 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   keeps the process running, so a scan usually carries on, and giving up would restart it on every app switch.
 - **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
   The alert is still to be ported.
+
+## 60. Sending, where Android differs from iOS PR #137
+
+**2026-12-03.**
+
+- **Payment links from other apps** (`bitcoin:` and `lightning:`) aren't accepted yet. They have their own ticket.
+- **An LNURL service on a `.onion` address over http is refused.** iOS accepts it. The manifest blocks plain
+  http for the whole app, and the HTTP client never follows a redirect between https and http.
+- **A private or malformed host is refused** with the general LNURL error, as before.
+- **A login link behind `lightning:` and an LNURL behind `lnurl:` are still read**, because the in-app browser hands
+  these over. A login always asks first and never pays.
+- **Choosing the fiat currency without a conversion rate** selects it and then takes it back with iOS's explanation,
+  because Android may have to fetch the rate first.
+- **An invoice with its own amount can be paid without a conversion rate**, also when the fiat currency is selected.

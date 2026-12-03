@@ -405,9 +405,7 @@ private fun ColumnScope.SendPage(
         Entry(
             value = state.amountText,
             placeholder = SendStrings.ENTER_AMOUNT,
-            onValueChange = { text ->
-                controller.onAmountChange(if (state.currency == AmountCurrency.Satoshis) text.filter(Char::isDigit) else text)
-            },
+            onValueChange = controller::onAmountChange,
             keyboardType = if (state.currency == AmountCurrency.Satoshis) KeyboardType.Number else KeyboardType.Decimal,
             imeAction = ImeAction.Done,
             onIme = {
