@@ -294,11 +294,9 @@ class UnlockViewModel @Inject constructor(
     /**
      * Check the twelve typed words against the phrase on the device.
      *
-     * Two gates, and they say different things. [SeedPhraseEntry] decides whether this
-     * is a phrase at all — the same verdicts and the same copy the restore arc shows,
-     * because a mistyped word is a mistyped word on either screen. Only then is it
-     * compared against the stored seed, which is the question this screen actually
-     * asks, and a valid phrase that is not *this wallet's* gets `forgotpin3`.
+     * A blank field gets the restore arc's copy. Anything else that is not *this wallet's*
+     * phrase, a mistyped word included, gets `forgotpin3`, as on iOS: the restore arc's
+     * advice to take a fresh backup is no use to someone who is locked out.
      */
     fun submitResetPhrase(words: List<String>) {
         if (_uiState.value.busy) return
@@ -309,10 +307,7 @@ class UnlockViewModel @Inject constructor(
                 showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
                 return
             }
-            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> {
-                showAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2)
-                return
-            }
+            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> null
         }
 
         _uiState.value = _uiState.value.copy(busy = true)
@@ -330,9 +325,9 @@ class UnlockViewModel @Inject constructor(
         }
     }
 
-    private suspend fun phraseError(mnemonic: Mnemonic): String? = try {
+    private suspend fun phraseError(mnemonic: Mnemonic?): String? = try {
         when {
-            wallet.holdsSeed(mnemonic) -> null
+            mnemonic != null && wallet.holdsSeed(mnemonic) -> null
             wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
             else -> UnlockStrings.NO_WALLET_ON_DEVICE
         }

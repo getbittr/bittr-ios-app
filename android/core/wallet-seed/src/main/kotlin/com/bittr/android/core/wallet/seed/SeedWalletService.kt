@@ -90,6 +90,8 @@ class SeedWalletService(
         try {
             // A PIN left without its seed would lock this one.
             store.removeIfPresent(KEY_PIN)
+            // A leftover count would have the next launch remove this wallet.
+            store.removeIfPresent(KEY_PIN_ATTEMPTS)
             store.write(KEY_PENDING_CREATION, fingerprint(seed))
             store.write(KEY_SEED, seed)
         } catch (e: WalletStorageException) {
