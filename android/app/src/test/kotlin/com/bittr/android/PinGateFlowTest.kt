@@ -31,6 +31,7 @@ import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
 import com.bittr.android.navigation.UnlockScreen
+import com.bittr.android.navigation.UnlockStep
 import com.bittr.android.navigation.UnlockStrings
 import com.bittr.android.navigation.UnlockViewModel
 import com.bittr.android.core.wallet.ldk.lightning.ChannelView
@@ -42,7 +43,6 @@ import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalCoordinator
 import com.bittr.android.removal.WalletRemovalHost
 import kotlinx.coroutines.CompletableDeferred
-import com.bittr.android.navigation.UnlockStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -484,6 +484,8 @@ class PinGateFlowTest {
             .performScrollTo().performClick()
 
         awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithText(SignupStrings.OOPS.lowercase()).assertIsDisplayed()
+        composeRule.onNodeWithText(UnlockStrings.FORGOT_PIN_3).assertIsDisplayed()
         composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
         // Still on the fields, and the old PIN still works.
         composeRule.onNodeWithTag(TestID.Signup.Restore.topLabel).assertExists()
@@ -517,6 +519,37 @@ class PinGateFlowTest {
         store.remove(SeedWalletService.KEY_SEED)
 
         assertEquals(UnlockStrings.NO_WALLET_ON_DEVICE, resetPhraseError(viewModel))
+    }
+
+    @Test
+    fun `the confirm page tells a missing seed and a read error apart`() {
+        aWalletWithPin1234()
+        val viewModel = gate()
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        provePhraseAndTypePin(viewModel)
+
+        store.failReads = true
+        confirmPin(viewModel)
+        assertEquals(SignupStrings.PIN_SAVE_FAIL, viewModel.uiState.value.alert?.message)
+        assertEquals(UnlockStep.ResetPinConfirm, viewModel.uiState.value.step)
+
+        store.failReads = false
+        store.remove(SeedWalletService.KEY_SEED)
+        composeRule.runOnUiThread { viewModel.dismissAlert() }
+        confirmPin(viewModel)
+        assertEquals(UnlockStrings.NO_WALLET_ON_DEVICE, viewModel.uiState.value.alert?.message)
+        assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)
+    }
+
+    private fun provePhraseAndTypePin(viewModel: UnlockViewModel) {
+        composeRule.runOnUiThread { viewModel.submitResetPhrase(flowWords) }
+        composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.step == UnlockStep.ResetPinSet }
+        composeRule.runOnUiThread { viewModel.submitFirstPin("5678") }
+    }
+
+    private fun confirmPin(viewModel: UnlockViewModel) {
+        composeRule.runOnUiThread { viewModel.submitConfirmationPin("5678") {} }
+        composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.alert != null }
     }
 
     private fun resetPhraseError(viewModel: UnlockViewModel): String? {
