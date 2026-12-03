@@ -248,6 +248,18 @@ class CreateWalletViewModelTest {
     }
 
     @Test
+    fun `a wallet already on the device is named, not a retry`() = runTest {
+        val store = FakeStore()
+        store.write(SeedWalletService.KEY_SEED, ByteArray(1))
+        val (vm, _) = viewModel(store)
+
+        vm.createWallet()
+        advanceUntilIdle()
+
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.WALLET_EXISTS), vm.uiState.value.alert)
+    }
+
+    @Test
     fun `taps on the Confirm page after the first do nothing`() = runTest {
         var pinsSet = 0
         val seed = SeedWalletService(FakeStore(), derivation = dispatcher, hasLightningState = { false })

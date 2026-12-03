@@ -2,6 +2,7 @@ package com.bittr.android.core.wallet.seed
 
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.WrongSeedException
@@ -181,16 +182,66 @@ class SeedWalletServiceTest {
     }
 
     @Test
-    fun `a restore left before its PIN is discarded, and a wallet can be created`() = runTest {
+    fun `a restore left before its PIN is discarded`() = runTest {
         val store = FakeStore()
         val service = SeedWalletService(store, hasLightningState = { false })
         service.restoreWallet(SOME_OTHER_PHRASE)
-        assertFails<WalletStorageException> { service.createWallet() }
 
         service.discardUnfinishedRestore()
 
-        assertFalse(store.contains(SeedWalletService.KEY_SEED))
-        service.createWallet()
+        assertEquals(emptySet<String>(), store.values.keys)
+    }
+
+    @Test
+    fun `a restore killed before its PIN goes back to signup and can be replaced`() = runTest {
+        val store = FakeStore()
+        SeedWalletService(store, hasLightningState = { false }).restoreWallet(SOME_OTHER_PHRASE)
+
+        val relaunched = SeedWalletService(store, hasLightningState = { false })
+
+        assertEquals(WalletState.Uninitialized, relaunched.state.value)
+        val created = relaunched.createWallet()
+        assertTrue(relaunched.holdsSeed(created))
+    }
+
+    @Test
+    fun `a restore that cannot be saved leaves nothing behind`() = runTest {
+        val store = FakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED))
+        val service = SeedWalletService(store, hasLightningState = { false })
+
+        assertFails<WalletStorageException> { service.restoreWallet(SOME_OTHER_PHRASE) }
+
+        assertEquals(emptySet<String>(), store.values.keys)
+    }
+
+    @Test
+    fun `a finished wallet is not replaced by a restore`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store, hasLightningState = { false })
+        val mnemonic = service.createWallet()
+        service.setPin("1234")
+
+        assertFails<WalletExistsException> { service.restoreWallet(SOME_OTHER_PHRASE) }
+        assertFails<WalletExistsException> { service.restoreWallet(mnemonic) }
+
+        assertTrue(service.holdsSeed(mnemonic))
+        assertTrue(service.unlock("1234"))
+    }
+
+    @Test
+    fun `a restored seed with Lightning state accepts only its own phrase again`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store, hasLightningState = { true })
+        service.restoreWallet(SOME_OTHER_PHRASE)
+        store.failWritesFor = setOf(SeedWalletService.KEY_SEED, SeedWalletService.KEY_PENDING_CREATION)
+
+        service.restoreWallet(SOME_OTHER_PHRASE)
+        assertFails<WalletExistsException> { service.restoreWallet(Bip39.generate()) }
+        assertFails<WalletExistsException> { service.createWallet() }
+
+        assertTrue(service.holdsSeed(SOME_OTHER_PHRASE))
+        service.setPin("1234")
+        assertTrue(service.unlock("1234"))
     }
 
     @Test
@@ -263,7 +314,7 @@ class SeedWalletServiceTest {
         val store = FakeStore()
         val service = SeedWalletService(store, hasLightningState = { false })
         service.createWallet()
-        service.restoreWallet(SOME_OTHER_PHRASE)
+        store.values[SeedWalletService.KEY_SEED] = SOME_OTHER_PHRASE.phrase.toByteArray()
 
         assertEquals(WalletState.PinMissing, SeedWalletService(store, hasLightningState = { false }).state.value)
     }
@@ -490,8 +541,11 @@ class SeedWalletServiceTest {
         service.createWallet()
         service.setPin("1234")
         repeat(4) { service.unlock("0000") }
+        val attempts = store.values.getValue(SeedWalletService.KEY_PIN_ATTEMPTS)
+        service.removeWallet()
+        store.values[SeedWalletService.KEY_PIN_ATTEMPTS] = attempts
 
-        service.restoreWallet(SOME_OTHER_PHRASE)
+        service.createWallet()
         service.setPin("5678")
 
         assertEquals(0, service.failedUnlockAttempts())

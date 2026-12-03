@@ -43,7 +43,7 @@ class StubWalletService : WalletService {
     var restored: Mnemonic? = null
         private set
 
-    override suspend fun ensureNoWalletExists() = Unit
+    override suspend fun ensureNoWalletExists(restoring: Mnemonic?) = Unit
 
     override suspend fun createWallet(): Mnemonic {
         pin = null
@@ -94,6 +94,8 @@ class StubWalletService : WalletService {
      */
     override suspend fun holdsSeed(mnemonic: Mnemonic): Boolean =
         pin != null && mnemonic == (restored ?: PHRASE)
+
+    override suspend fun hasSeed(): Boolean = pin != null
 
     override suspend fun resetPin(mnemonic: Mnemonic, pin: String) {
         if (!holdsSeed(mnemonic)) {
