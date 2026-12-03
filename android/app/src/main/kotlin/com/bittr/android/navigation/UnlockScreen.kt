@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.bittr.android.core.common.TestID
@@ -51,23 +52,25 @@ fun UnlockScreen(
     LaunchedEffect(Unit) { viewModel.checkLockout() }
 
     state.alert?.let { alert ->
-        BittrAlertDialog(
-            title = alert.title,
-            message = alert.message,
-            confirmLabel = alert.confirmLabel,
-            onConfirm = {
-                // The confirm button is the one that *does* something on the two
-                // alerts that have a second button; on the rest it is just Okay.
-                when (alert) {
-                    is UnlockAlert.Warning, UnlockAlert.ConfirmReset -> viewModel.startPinReset()
-                    else -> viewModel.dismissAlert()
-                }
-            },
-            confirmTestTag = TestID.Alert.buttonAt(if (alert.dismissLabel != null) 1 else 0),
-            dismissLabel = alert.dismissLabel,
-            onDismiss = { viewModel.dismissAlert() },
-            dismissTestTag = TestID.Alert.buttonAt(0),
-        )
+        key(alert) {
+            BittrAlertDialog(
+                title = alert.title,
+                message = alert.message,
+                confirmLabel = alert.confirmLabel,
+                onConfirm = {
+                    when (alert) {
+                        is UnlockAlert.Warning, UnlockAlert.ConfirmReset, UnlockAlert.PinMissing ->
+                            viewModel.startPinReset()
+                        is UnlockAlert.WalletUnreadable -> viewModel.retryPin(onUnlocked)
+                        else -> viewModel.dismissAlert()
+                    }
+                },
+                confirmTestTag = TestID.Alert.buttonAt(if (alert.dismissLabel != null) 1 else 0),
+                dismissLabel = alert.dismissLabel,
+                onDismiss = { viewModel.dismissAlert() },
+                dismissTestTag = TestID.Alert.buttonAt(0),
+            )
+        }
     }
 
     // `startPinReset` → `showSignup` and Cancel → `showPin`: the PIN and the restore page move as

@@ -93,7 +93,10 @@ interface WalletService {
      *
      * @return true when the PIN was correct. A wrong PIN returns false and leaves the
      *   state untouched; it is not an exception, because the user getting it wrong is
-     *   the expected case.
+     *   the expected case. A locked wallet whose PIN is gone returns false as well, and
+     *   becomes [WalletState.PinMissing].
+     * @throws WalletStorageException if the stored PIN cannot be read. Not counted as a
+     *   wrong entry.
      */
     suspend fun unlock(pin: String): Boolean
 
@@ -207,7 +210,7 @@ enum class WalletState {
      */
     Uninitialized,
 
-    // Found at launch without its PIN.
+    // Its PIN was gone at launch, or when one was entered.
     PinMissing,
 
     /** Key material exists but is not unlocked for use. */

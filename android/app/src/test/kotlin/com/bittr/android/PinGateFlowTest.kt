@@ -36,6 +36,7 @@ import com.bittr.android.core.wallet.ldk.lightning.ChannelView
 import com.bittr.android.core.wallet.ldk.lightning.WalletNodeReading
 import com.bittr.android.removal.RemovalFlagStore
 import com.bittr.android.removal.RemovalNode
+import com.bittr.android.removal.RemovalStrings
 import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalCoordinator
 import com.bittr.android.removal.WalletRemovalHost
@@ -54,9 +55,10 @@ import org.robolectric.annotation.Config
 private class GateStore : SecureStore {
     private val values = mutableMapOf<String, ByteArray>()
     var failWrites = false
+    var failReads = false
     var failReadsFor = emptySet<String>()
     override fun read(key: String): ByteArray? {
-        if (key in failReadsFor) throw WalletStorageException("Injected failure for $key")
+        if (failReads || key in failReadsFor) throw WalletStorageException("Injected failure for $key")
         return values[key]
     }
     override fun write(key: String, value: ByteArray) {
@@ -365,6 +367,47 @@ class PinGateFlowTest {
             composeRule.onAllNodesWithText(UnlockStrings.SEED_UNREADABLE).fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(composeRule.onAllNodesWithTag(TestID.Signup.Restore.PinSet.topLabel).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `a PIN that cannot be read is tried again, and not counted`() {
+        aWalletWithPin1234()
+        var unlocked = false
+        gate(onUnlocked = { unlocked = true })
+
+        store.failReads = true
+        enterPin(CORRECT_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithText(UnlockStrings.WALLET_UNREADABLE_2).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(UnlockStrings.WALLET_UNREADABLE_2).assertIsDisplayed()
+        assertFalse(unlocked)
+
+        store.failReads = false
+        assertEquals(0, runBlocking { wallet.failedUnlockAttempts() })
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+    }
+
+    @Test
+    fun `a PIN that is gone at the pad leads to the phrase, without Cancel`() {
+        aWalletWithPin1234()
+        var unlocked = false
+        gate(onUnlocked = { unlocked = true })
+        store.remove(SeedWalletService.KEY_PIN)
+
+        enterPin(CORRECT_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithText(RemovalStrings.PIN_MISSING_2).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+
+        awaitTag(TestID.Signup.Restore.topLabel)
+        assertTrue(composeRule.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty())
+        resetPinWithThePhrase()
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+        assertEquals(WalletState.Ready, wallet.state.value)
     }
 
     @Test

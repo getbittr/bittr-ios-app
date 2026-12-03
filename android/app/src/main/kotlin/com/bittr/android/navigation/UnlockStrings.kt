@@ -33,6 +33,14 @@ internal object UnlockStrings {
             "keeps your wallet and your funds.\n\nNever delete the app from your phone, as " +
             "this can also lead to loss of funds."
 
+    // `keychainunavailabletitle` / `keychainunavailable`.
+    const val WALLET_UNREADABLE = "Couldn't access your wallet"
+    const val WALLET_UNREADABLE_2 =
+        "We couldn't securely read your wallet just now. This can happen right after unlocking your " +
+            "device or when the phone is busy — your wallet and funds are safe.\n\nPlease tap Try again. " +
+            "Do not delete the app from your phone."
+    const val TRY_AGAIN = "Try again"
+
     // The lockout.
     const val RESTORE_WALLET = "Restore wallet"
     const val PIN_LOCK =

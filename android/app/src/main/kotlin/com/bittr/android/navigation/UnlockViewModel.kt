@@ -13,6 +13,7 @@ import com.bittr.android.core.wallet.seed.SeedPhraseEntry
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
 import com.bittr.android.removal.RemovalOrigin
+import com.bittr.android.removal.RemovalStrings
 import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -84,6 +85,19 @@ sealed interface UnlockAlert {
         override val confirmLabel = UnlockStrings.RESET
     }
 
+    // Not an object: a retry that fails again needs a new card.
+    class WalletUnreadable : UnlockAlert {
+        override val title = UnlockStrings.WALLET_UNREADABLE
+        override val message = UnlockStrings.WALLET_UNREADABLE_2
+        override val confirmLabel = UnlockStrings.TRY_AGAIN
+    }
+
+    data object PinMissing : UnlockAlert {
+        override val title = RemovalStrings.PIN_MISSING
+        override val message = RemovalStrings.PIN_MISSING_2
+        override val confirmLabel = UnlockStrings.OKAY
+    }
+
     /** Anything that is just something to read: a wrong phrase, a failed write. */
     data class Message(override val title: String, override val message: String) : UnlockAlert {
         override val confirmLabel = UnlockStrings.OKAY
@@ -134,7 +148,8 @@ class UnlockViewModel @Inject constructor(
     private val removal: WalletRemovalCoordinator,
 ) : ViewModel() {
 
-    val pinIsMissing: Boolean = wallet.state.value == WalletState.PinMissing
+    var pinIsMissing: Boolean = wallet.state.value == WalletState.PinMissing
+        private set
 
     private val _uiState = MutableStateFlow(
         UnlockUiState(step = if (pinIsMissing) UnlockStep.ResetPhrase else UnlockStep.Pin),
@@ -143,6 +158,7 @@ class UnlockViewModel @Inject constructor(
 
     private var provenSeed: Mnemonic? = null
     private var firstPin: String? = null
+    private var unreadPin: String? = null
 
     /**
      * `CoreViewController.checkWalletRemoval` — run when the gate appears.
@@ -182,13 +198,32 @@ class UnlockViewModel @Inject constructor(
                 return@launch
             }
 
-            if (wallet.unlock(pin)) {
+            val accepted = try {
+                wallet.unlock(pin)
+            } catch (e: WalletStorageException) {
+                // A PIN that can't be read is not a wrong PIN.
+                unreadPin = pin
+                _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
+                return@launch
+            }
+
+            if (accepted) {
                 // Still busy: the accepted PIN stays on the pad while it slides away to Home, so
                 // Confirm stays live, and a second tap would unlock again behind the slide — a
                 // second Home on the back stack and a second node start. The pad's ViewModel is
                 // cleared with its screen; a later lock builds a new one.
                 onUnlocked()
                 startWalletBehindHome()
+                return@launch
+            }
+
+            if (wallet.state.value == WalletState.PinMissing) {
+                pinIsMissing = true
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
+                    alert = UnlockAlert.PinMissing,
+                    rejections = _uiState.value.rejections + 1,
+                )
                 return@launch
             }
 
@@ -207,6 +242,13 @@ class UnlockViewModel @Inject constructor(
                 rejections = _uiState.value.rejections + 1,
             )
         }
+    }
+
+    fun retryPin(onUnlocked: () -> Unit) {
+        val pin = unreadPin ?: return
+        unreadPin = null
+        dismissAlert()
+        submitPin(pin, onUnlocked)
     }
 
     /**
