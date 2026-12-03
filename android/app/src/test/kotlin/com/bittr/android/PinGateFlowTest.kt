@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,11 +31,13 @@ import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
 import com.bittr.android.navigation.UnlockScreen
+import com.bittr.android.navigation.UnlockStrings
 import com.bittr.android.navigation.UnlockViewModel
 import com.bittr.android.core.wallet.ldk.lightning.ChannelView
 import com.bittr.android.core.wallet.ldk.lightning.WalletNodeReading
 import com.bittr.android.removal.RemovalFlagStore
 import com.bittr.android.removal.RemovalNode
+import com.bittr.android.removal.RemovalStrings
 import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalCoordinator
 import com.bittr.android.removal.WalletRemovalHost
@@ -53,7 +56,11 @@ import org.robolectric.annotation.Config
 private class GateStore : SecureStore {
     private val values = mutableMapOf<String, ByteArray>()
     var failWrites = false
-    override fun read(key: String): ByteArray? = values[key]
+    var failReads = false
+    override fun read(key: String): ByteArray? {
+        if (failReads) throw WalletStorageException("Injected failure for $key")
+        return values[key]
+    }
     override fun write(key: String, value: ByteArray) {
         if (failWrites) throw WalletStorageException("Injected failure for $key")
         values[key] = value
@@ -342,6 +349,69 @@ class PinGateFlowTest {
     }
 
     @Test
+    fun `a PIN that cannot be read is tried again, and not counted`() {
+        aWalletWithPin1234()
+        var unlocked = false
+        gate(onUnlocked = { unlocked = true })
+
+        store.failReads = true
+        enterPin(CORRECT_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithText(UnlockStrings.WALLET_UNREADABLE_2).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("4 digits entered")
+        assertNoCloseButton()
+
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(UnlockStrings.WALLET_UNREADABLE_2).assertIsDisplayed()
+        assertFalse(unlocked)
+
+        store.failReads = false
+        assertEquals(0, runBlocking { wallet.failedUnlockAttempts() })
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+    }
+
+    @Test
+    fun `a retried PIN that turns out wrong counts once`() {
+        aWalletWithPin1234()
+        gate()
+
+        store.failReads = true
+        enterPin(WRONG_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+        store.failReads = false
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.onAllNodesWithText(UnlockStrings.INCORRECT_PIN_2, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, runBlocking { wallet.failedUnlockAttempts() })
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("0 digits entered")
+    }
+
+    @Test
+    fun `a PIN that is gone at the pad leads to the phrase, without Cancel`() {
+        aWalletWithPin1234()
+        var unlocked = false
+        gate(onUnlocked = { unlocked = true })
+        store.remove(SeedWalletService.KEY_PIN)
+
+        enterPin(CORRECT_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithText(RemovalStrings.PIN_MISSING_2).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("0 digits entered")
+        assertNoCloseButton()
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+
+        awaitTag(TestID.Signup.Restore.topLabel)
+        assertTrue(composeRule.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty())
+        resetPinWithThePhrase()
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+        assertEquals(WalletState.Ready, wallet.state.value)
+    }
+
+    @Test
     fun `a rotation does not repeat the missing PIN, reopening the app does`() {
         aWalletWithPin1234()
         store.remove(SeedWalletService.KEY_PIN)
@@ -598,6 +668,9 @@ class PinGateFlowTest {
         awaitTag(TestID.Signup.Restore.PinConfirm.topLabel)
         enterPin(CORRECT_PIN)
     }
+
+    private fun assertNoCloseButton() =
+        assertTrue(composeRule.onAllNodesWithContentDescription("Close").fetchSemanticsNodes().isEmpty())
 
     private fun typePhrase(words: List<String>) {
         fieldTags.forEachIndexed { index, tag ->
