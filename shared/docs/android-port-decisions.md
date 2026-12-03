@@ -798,8 +798,9 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 
 **2026-12-03.**
 
-- **A light sync that hangs at the start is given up on after two minutes**, and the next one takes it over on a new
-  connection. If that one hangs too, the wallet is scanned in full. iOS waits for a return to the foreground.
+- **A light sync at the start is waited on for two minutes**, and then the next one takes it over on a new connection.
+  A slow one that still succeeds counts. After three attempts at most, the wallet is scanned in full. iOS waits for a
+  return to the foreground.
 - **A loaded wallet isn't checked against the current seed.** The sync loop opens and closes the wallet, and a stop waits
   for the loop to end, so a removed seed's wallet can't stay open.
 - **Send and Swap needed no change.** They wait for the attempt that is running, and only start one after a failed one.

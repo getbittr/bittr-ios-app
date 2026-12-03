@@ -420,7 +420,8 @@ class OnchainSyncLoop(
      *
      * The light sync runs in [lightSyncScope] and is awaited, so a stop is not held up by
      * an Electrum call that hangs: the await is cancelled, and the call is left to end. One
-     * that hangs is not awaited past the claim limit, so the next can take it over.
+     * that hangs is not awaited past the claim limit, so the next can take it over. A slow one
+     * that still succeeds counts, and after [LOADED_WALLET_ATTEMPTS] timeouts it scans in full.
      *
      * @return whether the wallet counts as scanned. False starts no timer: the start is
      *   retried on the next return to the foreground (see [retryUntilScanned]).
@@ -429,11 +430,19 @@ class OnchainSyncLoop(
     private suspend fun bringUpToDate(ticks: Job): Boolean {
         if (record?.hasStoredFullScan == true) {
             // A previously scanned wallet only counts as scanned once a light sync brings it up to date.
+            val synced = CompletableDeferred<Unit>()
+            var timeouts = 0
             while (true) {
-                val lightSync = lightSyncScope.async(ticks) { sync.lightSync() }
+                val lightSync = lightSyncScope.async(ticks) {
+                    sync.lightSync().also { if (it == LightSyncOutcome.Synced) synced.complete(Unit) }
+                }
                 val outcome = select {
+                    synced.onAwait { LightSyncOutcome.Synced }
                     lightSync.onAwait { it }
-                    onTimeout(ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS) { LightSyncOutcome.SkippedForLightSync }
+                    onTimeout(ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS) {
+                        timeouts += 1
+                        if (timeouts < LOADED_WALLET_ATTEMPTS) LightSyncOutcome.SkippedForLightSync else LightSyncOutcome.Failed
+                    }
                 }
                 when (outcome) {
                     LightSyncOutcome.Synced -> {
@@ -557,6 +566,9 @@ class OnchainSyncLoop(
 
         /** `lightSyncLoadedBDKWallet`'s `asyncAfter(deadline: .now() + 2)` after a skip. */
         const val LOADED_WALLET_RETRY_MILLIS: Long = 2_000L
+
+        // Three, as the third reconnects when the first two are both still blocked.
+        const val LOADED_WALLET_ATTEMPTS: Int = 3
 
         /** Appears in `WalletNodeHost.onRunnerStopped` reports and nowhere a user can see. */
         const val NAME: String = "onchain-sync"
