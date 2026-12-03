@@ -166,7 +166,7 @@ class RestoreWalletViewModel @Inject constructor(
                 wallet.setPin(pin)
                 wallet.unlock(pin)
                 // Restore3 stays on as the arc leaves, as `hideSignup` slides it away to Home.
-                // [finish] here would step the pages back to the phrase while the arc is still
+                // Resetting the step here would move the pages back to the phrase while the arc is still
                 // on screen, sliding them across under the slide up to Home. Still busy, so a
                 // second Confirm during the slide does nothing.
                 firstPin = null

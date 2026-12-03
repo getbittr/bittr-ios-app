@@ -206,6 +206,7 @@ class CreateWalletViewModel @Inject constructor(
      * finished writing down.
      */
     fun submitConfirmationPin(pin: String) {
+        if (_uiState.value.busy) return
         val expected = firstPin
         if (expected == null) {
             backToPinSet()
@@ -218,6 +219,7 @@ class CreateWalletViewModel @Inject constructor(
             )
             return
         }
+        _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
                 wallet.setPin(pin)
@@ -227,6 +229,7 @@ class CreateWalletViewModel @Inject constructor(
                 wallet.unlock(pin)
                 firstPin = null
                 _uiState.value = _uiState.value.copy(
+                    busy = false,
                     step = CreateWalletStep.Ready,
                     // The words have served their purpose; drop the reference here
                     // rather than carrying them into the Ready screen.
@@ -241,6 +244,7 @@ class CreateWalletViewModel @Inject constructor(
                 launch { wallet.start() }
             } catch (e: WalletStorageException) {
                 _uiState.value = _uiState.value.copy(
+                    busy = false,
                     alert = SignupAlert(SignupStrings.ERROR, SignupStrings.PIN_SAVE_FAIL),
                 )
             }

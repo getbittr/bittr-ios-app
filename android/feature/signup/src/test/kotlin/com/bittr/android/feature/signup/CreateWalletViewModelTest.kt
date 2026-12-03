@@ -2,6 +2,7 @@ package com.bittr.android.feature.signup
 
 import com.bittr.android.core.common.TestID
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedChallenge
@@ -244,6 +245,32 @@ class CreateWalletViewModelTest {
         assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
         assertNull(vm.uiState.value.mnemonic)
         assertEquals(SignupStrings.MNEMONIC_SAVE_FAIL, vm.uiState.value.alert?.message)
+    }
+
+    @Test
+    fun `a second tap on Confirm does not set the PIN again`() = runTest {
+        var pinsSet = 0
+        val seed = SeedWalletService(FakeStore(), derivation = dispatcher, hasLightningState = { false })
+        val wallet = object : WalletService by seed {
+            override suspend fun setPin(pin: String) {
+                pinsSet++
+                seed.setPin(pin)
+            }
+        }
+        val vm = CreateWalletViewModel(wallet)
+        vm.createWallet()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        vm.submitConfirmationPin("4821")
+        vm.submitConfirmationPin("4821")
+        advanceUntilIdle()
+
+        assertEquals(1, pinsSet)
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+        assertFalse(vm.uiState.value.busy)
     }
 
     @Test
