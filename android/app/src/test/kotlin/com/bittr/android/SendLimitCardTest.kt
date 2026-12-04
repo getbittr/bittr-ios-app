@@ -49,6 +49,6 @@ class SendLimitCardTest {
         composeRule.onNodeWithTag(TestID.Question.channelView).assertDoesNotExist()
         composeRule.onNodeWithTag(TestID.Header.titleLabel).assert(hasText("why can't i receive instant payments?"))
         composeRule.onNodeWithTag(TestID.Question.answerLabel)
-            .assert(hasText("You don't currently have a lightning connection.", substring = true))
+            .assert(hasText("You don't have a lightning connection.", substring = true))
     }
 }

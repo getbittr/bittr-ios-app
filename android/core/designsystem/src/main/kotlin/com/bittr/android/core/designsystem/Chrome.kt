@@ -387,10 +387,9 @@ enum class BittrNavTab { Wallet, Academy, Settings }
 
 /**
  * The selection's slide between Wallet and Academy, and the pages' above it — shared so the two
- * move as one. iOS's `menuButtonTapped` is a plain 0.3 s ease-in-out; this is a spring with a
- * little bounce, as the other page slides in the app have (Tom, 2026-09-29): 0.5 s at damping 0.75.
+ * move as one. iOS's `menuButtonTapped`: the Settings sheet's spring, 0.6 s at damping 0.7.
  */
-val MenuSlideSpec: AnimationSpec<Float> = iosSpring(0.5f, 0.75f)
+val MenuSlideSpec: AnimationSpec<Float> = iosSpring(0.6f, 0.7f)
 
 private val MenuGap = 10.dp
 
