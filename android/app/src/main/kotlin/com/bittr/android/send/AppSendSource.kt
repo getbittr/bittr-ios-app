@@ -77,6 +77,8 @@ class AppSendSource(
 
     override fun hasLightningChannel(): Boolean = overview.overview.value.channelCount > 0
 
+    override fun hasActiveChannel(): Boolean = overview.overview.value.activeChannel != null
+
     override suspend fun feeEstimates(): FeeEstimates? = fees.fetch()
 
     override suspend fun drainQuote(address: String?, satPerVb: Long): DrainQuote? = io {

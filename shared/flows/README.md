@@ -219,7 +219,8 @@ shared/flows/
                           Device-details row: dark-mode toggle, language,
                           currency (EUR↔CHF, verified on Home), device token,
                           public key, Bittr peer / pending payout, and
-                          Lightning connections (QuestionViewController).
+                          Lightning connections (an alert without a ready
+                          connection, else QuestionViewController).
   diagnostics/     One-off device checks. NOT in suite.yaml and NOT part of the
                    parity scoreboard: each one is meaningful only on a specific
                    simulator, so running it in suite order on the canonical

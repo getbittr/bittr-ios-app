@@ -960,7 +960,7 @@ private val PULL_THRESHOLD = 120.dp
 private const val LINE_HEIGHT_RATIO = 1.2f
 
 /** The three SF Symbols on the action plates. */
-private enum class ActionIcon { Send, Receive, Buy }
+internal enum class ActionIcon { Send, Receive, Buy }
 
 /**
  * One of the three plates in the card — `sendView` / `receiveView` / `buyView`: `white0.7orblue2`
@@ -1005,7 +1005,7 @@ private val ActionShape = RoundedCornerShape(8.dp)
  * in [color] with its arrow or stripe cut out of it, showing the plate beneath.
  */
 @Composable
-private fun ActionSymbol(icon: ActionIcon, color: Color) {
+internal fun ActionSymbol(icon: ActionIcon, color: Color) {
     Canvas(
         modifier = Modifier
             .size(20.dp)

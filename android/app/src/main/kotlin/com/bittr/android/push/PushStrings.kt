@@ -4,8 +4,8 @@ package com.bittr.android.push
 internal object PushStrings {
 
     // Loading cards.
-    const val SYNCING_WALLET_3 = "syncing wallet"
-    const val RECEIVING_PAYMENT = "receiving payment"
+    const val SYNCING_WALLET_3 = "Syncing wallet"
+    const val RECEIVING_PAYMENT = "Receiving payment"
 
     // Titles.
     const val INCOMING_PAYMENT = "Incoming payment"
@@ -18,18 +18,18 @@ internal object PushStrings {
 
     // Messages.
     const val NEW_BITTR_PAYMENT =
-        "You're receiving a new payment! Tap Okay to receive it now and continue what you're doing after."
+        "You're receiving a new payment! Tap <b>Okay</b> to receive it now and continue what you're doing after."
     const val BITTR_PAYOUT_FAIL = "The notification did not contain the data needed to complete your payout."
     const val BITTR_PAYOUT_FAIL_2 =
         "Something went wrong processing the notification we sent to you.\n\nPlease wait for your wallet " +
-            "to sync, and try again. Or go to Settings > Device details, and try again from there."
+            "to sync, and try again. Or go to <b>Settings > Device details</b>, and try again from there."
     const val HTLC_NO_HELD =
         "There's no incoming Lightning payment waiting for you anymore. Lightning payments need the app " +
             "open within a few minutes to go through, so this one likely expired — please ask the sender " +
             "to try again."
     const val BITTR_NOTIFICATION_FAIL =
         "Something went wrong processing the notification we sent to you. Please contact " +
-            "support@getbittr.com if you have any questions."
+            "<b>support@getbittr.com</b> if you have any questions."
     const val HTLC_EXPIRED_BODY =
         "When someone tries to pay you via Lightning, we send you a notification. You have about 5 " +
             "minutes to open the app so the payment can go through.\n\nWith Lightning, both you and the " +
@@ -42,7 +42,7 @@ internal object PushStrings {
             "out to your regular balance. Would you like to receive this payment regularly (within 4-24 " +
             "hours) or swap and receive instantly?"
     const val ONCHAIN_PAYOUT_SCHEDULED_2 =
-        "Your payment has been scheduled for on-chain delivery within 4-24 hours. You'll receive a " +
+        "Your payment has been scheduled for on-chain delivery within <b>4-24 hours</b>. You'll receive a " +
             "notification when it's completed."
     const val ONCHAIN_PAYOUT_FAIL = "Failed to schedule on-chain payment: <message>"
     const val WALLET_NOT_SYNCED = "Wallet has not been synced."

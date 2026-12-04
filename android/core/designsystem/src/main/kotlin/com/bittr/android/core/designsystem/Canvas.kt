@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -998,6 +999,16 @@ fun BittrStepHeading(
 @Composable
 fun BittrBody(
     text: String,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Center,
+    muted: Boolean = false,
+    bold: Boolean = false,
+) = BittrBody(AnnotatedString(text), modifier, textAlign, muted, bold)
+
+/** [BittrBody] with its own bold spans, as iOS's `attributed()` sets them. */
+@Composable
+fun BittrBody(
+    text: AnnotatedString,
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Center,
     muted: Boolean = false,
