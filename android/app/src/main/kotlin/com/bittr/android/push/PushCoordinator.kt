@@ -60,8 +60,8 @@ data class PushUiState(
  * started it. Unlocking with a push pending shows `loading.syncingWallet`
  * (`lowerPinView`), and the first finished sync re-dispatches it (`finalizeSync`), which
  * then skips the "you're receiving a payment" alert and goes straight to the payout.
- * An incoming HTLC never asks, locked or not: it goes straight to `loading.receivingPayment`, but
- * only while the app is in front, and once connected to bittr's node.
+ * An incoming HTLC never asks, locked or not: it goes straight to `loading.receivingPayment`, and
+ * bittr is told once the app is connected to its node.
  * Information, expired and unknown pushes open their card at once, locked or not.
  *
  * The loading card is only drawn while unlocked, so it never blocks the PIN pad, and one
@@ -83,8 +83,6 @@ class PushCoordinator(
     private val overview: StateFlow<WalletOverview>,
     // iOS `walletIsBeingRemoved`: no payout starts while the wallet is being erased.
     private val walletIsBeingRemoved: StateFlow<Boolean>,
-    // iOS `applicationState == .active`: bittr is told about an incoming payment only while the app is in front.
-    private val appIsActive: StateFlow<Boolean> = MutableStateFlow(true),
     private val signer: BittrRequestSigner,
     private val node: PushNode,
     private val http: HttpClient,
@@ -131,8 +129,8 @@ class PushCoordinator(
     private var handlingHtlc = false
 
     /**
-     * An incoming HTLC waiting for unlock and sync, or for the app to come to the front. Its own
-     * slot rather than [pending], so it never takes the place of a payout whose alert is still up.
+     * An incoming HTLC waiting for unlock and sync. Its own slot rather than [pending], so it never
+     * takes the place of a payout whose alert is still up.
      */
     private var htlcWaiting = false
 
@@ -181,10 +179,6 @@ class PushCoordinator(
                     wasSignedIn = nowSignedIn
                     wasSynced = nowSynced
                 }
-        }
-        scope.launch {
-            // iOS `appDidBecomeActive`. A lock that came up meanwhile leaves it to the unlock and sync.
-            appIsActive.collect { active -> if (active && htlcWaiting && signedIn && synced) handleHtlc() }
         }
     }
 
@@ -615,11 +609,8 @@ class PushCoordinator(
                 log("Incoming HTLC already being handled; ignoring duplicate trigger.")
                 htlcWaiting = false
             }
-            !appIsActive.value -> {
-                log("App not active; incoming HTLC waits until it is.")
-                htlcWaiting = true
-            }
             else -> {
+                // Also in the background, unlike iOS: the foreground service's node can take the payment (section 64).
                 handlingHtlc = true
                 triggerHtlcReady()
             }
