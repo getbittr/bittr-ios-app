@@ -57,6 +57,7 @@ class TransactionConfirmationsTest {
     private val unlocks = MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
     private val confirmedPayouts = mutableListOf<String>()
     private var pauseGate: CompletableDeferred<Unit>? = null
+    private var waitingPayout: String? = null
 
     private val confirmations = TransactionConfirmations(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -72,6 +73,7 @@ class TransactionConfirmationsTest {
         clockMillis = { now },
         unlocked = unlocks,
         onPayoutConfirmed = { confirmedPayouts += it },
+        waitingPayout = { waitingPayout },
     )
 
     init {
@@ -331,6 +333,16 @@ class TransactionConfirmationsTest {
             opened,
         )
         assertNull("the payment's check is the one that clears it", payouts.awaiting(now))
+    }
+
+    @Test
+    fun `a new channel confirmed before its payout is requested answers the waiting payout`() {
+        waitingPayout = "notification-14"
+        lookup.confirms += "funding-14"
+        nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-14", "funding-14"))
+
+        assertEquals(listOf("notification-14"), confirmedPayouts)
+        assertEquals("notification-14", lookup.descriptions["funding-14"])
     }
 
     @Test
