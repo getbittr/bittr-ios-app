@@ -89,6 +89,11 @@ internal fun problemAlert(state: HomeUiState): HomeAlert? {
     return HomeAlert(title = HomeStrings.OOPS, message = problems.joinToString("\n\n"))
 }
 
+internal fun problemLabel(state: HomeUiState): String? = listOfNotNull(
+    HomeStrings.CONVERSION_UNAVAILABLE.takeIf { state.conversionFailed },
+    HomeStrings.WALLET_SYNC_FAILED.takeIf { state.syncFailed },
+).joinToString(", ").ifEmpty { null }
+
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     walletService: WalletService,
