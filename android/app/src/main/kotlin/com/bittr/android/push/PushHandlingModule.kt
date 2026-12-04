@@ -1,5 +1,6 @@
 package com.bittr.android.push
 
+import com.bittr.android.AppForeground
 import com.bittr.android.core.wallet.TransactionDescriptionStore
 import com.bittr.android.core.wallet.ldk.adapter.Bolt11Decoder
 import com.bittr.android.core.network.BittrCustomerStore
@@ -81,6 +82,7 @@ object PushHandlingModule {
         customers: BittrCustomerStore,
         descriptions: TransactionDescriptionStore,
         removal: WalletRemovalCoordinator,
+        foreground: AppForeground,
     ): PushCoordinator = PushCoordinator(
         // Main, like every iOS handler (`DispatchQueue.main`): one thread owns the
         // pending push and the dedup record. Node and network work hops to IO.
@@ -89,6 +91,7 @@ object PushHandlingModule {
         walletState = wallet.state,
         overview = overview.overview,
         walletIsBeingRemoved = removal.walletIsBeingRemoved,
+        appIsActive = foreground.isActive,
         signer = signer,
         node = node,
         http = http,

@@ -60,7 +60,8 @@ data class PushUiState(
  * started it. Unlocking with a push pending shows `loading.syncingWallet`
  * (`lowerPinView`), and the first finished sync re-dispatches it (`finalizeSync`), which
  * then skips the "you're receiving a payment" alert and goes straight to the payout.
- * An incoming HTLC never asks, locked or not: it goes straight to `loading.receivingPayment`.
+ * An incoming HTLC never asks, locked or not: it goes straight to `loading.receivingPayment`, but
+ * only while the app is in front, and once connected to bittr's node.
  * Information, expired and unknown pushes open their card at once, locked or not.
  *
  * The loading card is only drawn while unlocked, so it never blocks the PIN pad, and one
@@ -82,6 +83,8 @@ class PushCoordinator(
     private val overview: StateFlow<WalletOverview>,
     // iOS `walletIsBeingRemoved`: no payout starts while the wallet is being erased.
     private val walletIsBeingRemoved: StateFlow<Boolean>,
+    // iOS `applicationState == .active`: bittr is told about an incoming payment only while the app is in front.
+    private val appIsActive: StateFlow<Boolean> = MutableStateFlow(true),
     private val signer: BittrRequestSigner,
     private val node: PushNode,
     private val http: HttpClient,
@@ -128,8 +131,8 @@ class PushCoordinator(
     private var handlingHtlc = false
 
     /**
-     * An incoming HTLC waiting for unlock and sync. Its own slot rather than [pending], so it never
-     * takes the place of a payout whose alert is still up.
+     * An incoming HTLC waiting for unlock and sync, or for the app to come to the front. Its own
+     * slot rather than [pending], so it never takes the place of a payout whose alert is still up.
      */
     private var htlcWaiting = false
 
@@ -178,6 +181,10 @@ class PushCoordinator(
                     wasSignedIn = nowSignedIn
                     wasSynced = nowSynced
                 }
+        }
+        scope.launch {
+            // iOS `appDidBecomeActive`. A lock that came up meanwhile leaves it to the unlock and sync.
+            appIsActive.collect { active -> if (active && htlcWaiting && signedIn && synced) handleHtlc() }
         }
     }
 
@@ -604,7 +611,14 @@ class PushCoordinator(
                 htlcWaiting = true
                 showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
             }
-            handlingHtlc -> log("Incoming HTLC already being handled; ignoring duplicate trigger.")
+            handlingHtlc -> {
+                log("Incoming HTLC already being handled; ignoring duplicate trigger.")
+                htlcWaiting = false
+            }
+            !appIsActive.value -> {
+                log("App not active; incoming HTLC waits until it is.")
+                htlcWaiting = true
+            }
             else -> {
                 handlingHtlc = true
                 triggerHtlcReady()
@@ -634,7 +648,17 @@ class PushCoordinator(
             hideLoading()
             handlingHtlc = false
         }
-        problem?.let(::incomingPaymentAlert)
+        when (problem) {
+            null -> Unit
+            PushStrings.COULDNT_CONNECT -> alert(
+                TestID.Alert.incomingPayment,
+                PushStrings.INCOMING_PAYMENT,
+                problem,
+                close(),
+                PushAlertButton(PushStrings.TRY_AGAIN, dismisses = false) { handleHtlc() },
+            )
+            else -> incomingPaymentAlert(problem)
+        }
     }
 
     /** Tells bittr to send the held payment: what to tell the user, or null once it is on its way. */
@@ -642,9 +666,8 @@ class PushCoordinator(
         val depositCode = withContext(io) { depositCodes.firstDepositCode() }?.takeIf { it.isNotEmpty() }
             ?: return PushStrings.BITTR_PAYOUT_FAIL
         val pubkey = withContext(io) { signer.pubkey() } ?: return PushStrings.BITTR_PAYOUT_FAIL_2
-        // bittr forwards the held payment over the peer connection, so have it up before saying
-        // we're ready. Best effort: bittr's answer decides what the user sees.
-        node.ensureConnectedToBittr()
+        // bittr can only release the payment over a live peer connection.
+        if (!node.ensureConnectedToBittr()) return PushStrings.COULDNT_CONNECT
         val timestamp = clockMillis() / 1_000
         val outcome = withContext(io) {
             val signature = signer.sign(HtlcReady.message(depositCode, timestamp))
