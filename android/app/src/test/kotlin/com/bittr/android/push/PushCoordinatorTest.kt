@@ -39,9 +39,10 @@ class PushCoordinatorTest {
     private var reply = HttpResponse(200, """{"success":false,"error":"no_held_htlc"}""")
     private var replyHeld: CompletableDeferred<Unit>? = null
     private var signingThrows = false
+    private var pubkey: String? = "02pub"
 
     private val signer = object : BittrRequestSigner {
-        override suspend fun pubkey(): String? = "02pub"
+        override suspend fun pubkey(): String? = pubkey
         override suspend fun sign(message: String): String? {
             check(!signingThrows) { "keystore unavailable" }
             return "sig:$message"
@@ -91,6 +92,7 @@ class PushCoordinatorTest {
     }
 
     private val finishedPayouts = mutableListOf<String>()
+    private val tracker = BittrPayoutTracker()
     private val payoutInvoices = mutableListOf<Pair<String, String>>()
 
     @Test
@@ -172,8 +174,12 @@ class PushCoordinatorTest {
             answerSucceeds
         },
         payoutSwap = null,
+        payoutTracker = tracker,
         onPayoutFinished = { finishedPayouts += it },
-        onPayoutInvoice = { invoice, notificationId -> payoutInvoices += invoice to notificationId },
+        onPayoutInvoice = { invoice, notificationId ->
+            payoutInvoices += invoice to notificationId
+            "HASH-$invoice"
+        },
         clockMillis = { now },
         pause = {},
         log = {},
@@ -658,5 +664,87 @@ class PushCoordinatorTest {
         unlockAndSync()
         assertTrue(requests.isEmpty())
         assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `a payout's invoice is remembered by its payment hash, also once it stops being expected`() {
+        unlockAndSync()
+        reply = HttpResponse(200, """{"success":false,"error":"Still processing.","error_code":"PAYMENT_PROCESSING"}""")
+        coordinator.handlePendingPayout("n1", 1_000)
+        assertNull(tracker.awaiting(now))
+        assertEquals("n1", tracker.payoutFor("hash-lnbcrt1000", now))
+    }
+
+    @Test
+    fun `a payout whose payment bittr confirmed is not requested again at the next sync`() {
+        unlockAndSync()
+        reply = HttpResponse(502, "")
+        coordinator.handlePendingPayout("n1", 1_000)
+        val tryAgain = state.alert!!.buttons[1]
+
+        coordinator.payoutConfirmed("n1")
+        overview.value = overview.value.copy(hasSynced = false)
+        overview.value = overview.value.copy(hasSynced = true)
+        coordinator.onAlertButton(tryAgain)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun `the channel-full buttons do nothing once the wallet is reset`() {
+        unlockAndSync()
+        reply = HttpResponse(
+            200,
+            """{"success":false,"error":"Channel full.","error_code":"CHANNEL_FULL","suggested_swap_amount":"60000"}""",
+        )
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        val (onchain, swap) = state.alert!!.buttons
+
+        coordinator.reset()
+        reply = HttpResponse(200, """{"success":true}""")
+        coordinator.onAlertButton(swap)
+        assertNull("no swap, and no swap-unavailable alert", state.alert)
+        coordinator.onAlertButton(onchain)
+        assertTrue(requests.none { "/payout/onchain" in it.url })
+        assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `a wallet reset drops a held card, and the next wallet's payouts ask again`() {
+        reply = HttpResponse(200, """{"success":true,"pre_image":"pre"}""")
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        unlockAndSync()
+        assertEquals(TestID.Loading.receivingPayment, state.loading?.testTag)
+
+        walletState.value = WalletState.Locked
+        coordinator.reset()
+        unlockAndSync()
+        assertNull(state.loading)
+        held.complete(Unit)
+
+        now += 11_000
+        coordinator.receive(PushEnvelope.LightningPayout("n2", 1_000))
+        assertEquals("the new wallet asks before paying out", PushStrings.NEW_BITTR_PAYMENT, state.alert?.message)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun `try again after a missing public key requests the payout with the receiving card`() {
+        unlockAndSync()
+        pubkey = null
+        coordinator.handlePendingPayout("n1", 1_000)
+        val failed = state.alert!!
+        assertEquals(PushStrings.BITTR_PAYOUT_FAIL_2, failed.message)
+        assertNull(state.loading)
+
+        pubkey = "02pub"
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.onAlertButton(failed.buttons[1])
+        assertEquals(TestID.Loading.receivingPayment, state.loading?.testTag)
+        held.complete(Unit)
+        assertEquals(1, requests.size)
     }
 }

@@ -97,10 +97,7 @@ object PushHandlingModule {
         payoutTracker = payoutTracker,
         onPayoutFinished = customers::addProcessedPayout,
         onPayoutInvoice = { invoice, notificationId ->
-            Bolt11Decoder.decode(invoice)?.paymentHashHex?.let { paymentHash ->
-                descriptions.store(paymentHash, notificationId)
-                payoutTracker.rememberInvoice(paymentHash, notificationId)
-            }
+            Bolt11Decoder.decode(invoice)?.paymentHashHex?.also { descriptions.store(it, notificationId) }
         },
     )
 }
