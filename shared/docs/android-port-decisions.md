@@ -857,3 +857,14 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   counts as blocked. Android's lock makes the removal wait for that start and then stop the node it brought up.
 - **LDK state is quarantined, not deleted.** iOS deletes its documents but keeps `foreign_ldk_state`. Android already
   moved the Lightning state into quarantine on erase, so nothing changed there.
+
+## 64. Incoming payments, where Android differs from iOS PR #145
+
+**2026-12-04.**
+
+- **bittr is told in the background too.** iOS tells bittr only while the app is in front, after the user has tapped
+  the push's banner. Android shows no notification for this push, so waiting would let the payment expire unnoticed,
+  and its foreground service keeps the node connected while the unlocked app is in the background. So Android tells
+  bittr at once, as long as it is signed in, synced and connected to bittr's node.
+- **Already on Android before this PR:** the waiting payment's own flag, telling bittr at once with no alert, the wait
+  for unlock and sync, and clearing the flag on an expired push and on a wallet reset.
