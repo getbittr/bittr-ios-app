@@ -179,11 +179,15 @@ class NodeLifecycle(
      * alternative is a published reference to something in an unknown state.
      * The object is closed either way, so the native resources go back even when
      * the orderly stop failed.
+     *
+     * [whileStopped] gets the node once it has stopped and before it is closed, or null when none was
+     * running; not after a stop that threw.
      */
-    suspend fun stop() {
-        val running = synchronized(lock) { node.also { node = null } } ?: return
+    suspend fun stop(whileStopped: suspend (ManagedNode?) -> Unit = {}) {
+        val running = synchronized(lock) { node.also { node = null } } ?: return whileStopped(null)
         try {
             running.stop()
+            whileStopped(running)
         } finally {
             runCatching { running.close() }
         }
