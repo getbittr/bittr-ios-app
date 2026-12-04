@@ -21,8 +21,11 @@ fun interface DepositCodeSource {
  */
 interface SwapPushHandler {
 
-    /** A swap screen or status card is already open, so the push is ignored. */
+    /** A swap screen or status card is already open, so the push leaves it as it is. */
     fun swapScreenOpen(): Boolean
+
+    /** `alertAboutSwapUpdate`: the alert's message about another swap than the one on screen, or null. */
+    suspend fun anotherSwapUpdate(push: PushEnvelope.Swap): String?
 
     /** `handleSwapNotificationImmediately`: open the latest swap's status, if the app is active. */
     suspend fun onSwapPush(push: PushEnvelope.Swap)
