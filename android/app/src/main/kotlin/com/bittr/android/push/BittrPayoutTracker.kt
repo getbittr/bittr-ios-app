@@ -10,7 +10,8 @@ import javax.inject.Singleton
  * summary) from any other incoming payment.
  *
  * Set just before `POST /payout/lightning`, because bittr can pay the invoice before its answer
- * arrives; cleared when the call fails or once the payment has been checked with bittr. It expires
+ * arrives; cleared when bittr answers anything but paid, or once the payment has been checked with bittr. Kept
+ * after a paid answer, so a channel the payout opens gets its description too (decision 5d). It expires
  * after [WINDOW_MILLIS], so a payout that never paid doesn't turn a later payment into a payout.
  *
  * Each payout invoice made in this process is also remembered by its payment hash (iOS's
@@ -39,12 +40,10 @@ class BittrPayoutTracker @Inject constructor() {
     fun awaiting(nowMillis: Long): String? =
         expected?.takeIf { nowMillis - it.sinceMillis <= WINDOW_MILLIS }?.notificationId
 
-    /** The payout a payment with [paymentHash] belongs to: its invoice's, or else the one expected. */
     fun payoutFor(paymentHash: String, nowMillis: Long): String? = invoices[paymentHash.lowercase()] ?: awaiting(nowMillis)
 
-    fun stopExpecting(notificationId: String? = null) {
-        val current = expected ?: return
-        if (notificationId == null || current.notificationId == notificationId) expected = null
+    fun stopExpecting(notificationId: String) {
+        if (expected?.notificationId == notificationId) expected = null
     }
 
     fun clear() {

@@ -87,8 +87,7 @@ object RemovedWalletResetModule {
             homeCache::clear,
             customers::clearAccount,
             profits::reset,
-            // The payout iOS tracks as `lightningNotification`, its invoices, the push waiting or loading,
-            // and which rows were already opened or wait for the PIN.
+            // The expected payout and its invoices, the waiting push, and the opened or waiting rows.
             payouts::clear,
             push::reset,
             confirmations::reset,
