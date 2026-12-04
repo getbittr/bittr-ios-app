@@ -19,8 +19,8 @@ import kotlinx.coroutines.withContext
  * A `swap_notification` push — iOS `handleSwapNotificationFromBackground` /
  * `handleSwapNotificationImmediately`. The push coordinator handles sign-in and sync; this opens
  * the latest swap's status screen, and only while the app is on screen. Over an open swap screen
- * it only words the alert about another swap. It never claims or
- * refunds: iOS does that from the swap screens, not from a push.
+ * it only words the alert about another swap. It never claims or refunds: iOS does that from the
+ * swap screens, not from a push.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -39,11 +39,12 @@ object SwapPushHooksModule {
             val pushedId = push.swapId ?: return null
             val status = push.status ?: return null
             val pushed = withContext(Dispatchers.IO) { store.loadForPushedId(pushedId) } ?: return null
-            if (pushed.boltzId == null || pushed.boltzId == launches.swapOnScreen()) return null
+            val boltzId = pushed.boltzId ?: return null
+            if (launches.showsSwap(boltzId)) return null
             val needsClaim = pushed.direction == SwapDirection.LightningToOnchain &&
                 (status == "transaction.mempool" || status == "transaction.confirmed")
             val needsRefund = pushed.direction == SwapDirection.OnchainToLightning && BoltzStatus.needsRefund(status)
-            val message = PushStrings.plain(PushStrings.EARLIER_SWAP_STATUS)
+            val message = PushStrings.EARLIER_SWAP_STATUS
                 .replace("<amount>", SwapAmounts.group(pushed.satoshisAmount))
                 .replace("<status>", BoltzStatus.userFriendly(status, pushed.direction))
             return if (needsClaim || needsRefund) "$message ${PushStrings.EARLIER_SWAP_ACTION}" else message

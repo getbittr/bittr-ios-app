@@ -82,9 +82,6 @@ internal object PushStrings {
     const val RECEIVE_ONCHAIN = "Receive on-chain"
     const val SWAP_AND_RECEIVE_INSTANTLY = "Swap & Instant Receive"
 
-    /** iOS renders the `<b>` in these as bold; the alerts here are plain text. */
-    fun plain(text: String): String = text.replace("<b>", "").replace("</b>", "")
-
     /** Millisatoshis as whole satoshis with spaces between thousands, as `addSpaces()` writes them. */
     fun groupedSats(amountMsats: Long): String =
         (amountMsats / 1000).toString().reversed().chunked(3).joinToString(" ").reversed()
