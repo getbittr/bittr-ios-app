@@ -475,7 +475,10 @@ class WalletRemovalCoordinator(
             } else {
                 setBusy(false)
                 show(RemovalStrings.REMOVE_WALLET, RemovalStrings.REMOVAL_FAILED, RemovalButton(RemovalStrings.OKAY))
-                scope.launch { withContext(io) { runCatching { node.startAndSync() } } }
+                scope.launch {
+                    val restarted = withContext(io) { runCatching { node.startAndSync() }.getOrDefault(false) }
+                    if (!restarted) log("the node did not come back after a blocked removal")
+                }
             }
             return
         } catch (failure: Exception) {
