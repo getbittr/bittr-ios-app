@@ -260,7 +260,7 @@ class PushCoordinator(
     // ---- Swap status (`HandlePaymentNotification.swift:602-650`). ----
 
     /**
-     * `handleSwapNotificationFromBackground`: ignored while a swap screen is open; locked, the
+     * `handleSwapNotificationFromBackground`: an alert over an open swap screen; locked, the
      * user is asked to sign in and the push is kept; syncing, it waits; synced, the latest swap's
      * status opens. Nothing here claims or refunds.
      */
@@ -275,7 +275,12 @@ class PushCoordinator(
             return
         }
         if (handler.swapScreenOpen()) {
-            log("A swap screen is already open; ignoring the swap push.")
+            log("A swap screen is already open; only alerting about the update.")
+            if (pending === push) pending = null
+            scope.launch {
+                val message = handler.anotherSwapUpdate(push) ?: return@launch
+                alert(null, PushStrings.EARLIER_SWAP_UPDATE, message, okay())
+            }
             return
         }
         when {

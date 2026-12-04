@@ -207,7 +207,8 @@ bitcoin-kmp, with every iOS check on Boltz's answers and the evil-Boltz cases as
     boots `aosp_atd` (lightest, fastest); flows that need a real token (swaps, the signup's token step) need a
     `google_apis` leg there too.
 
-30. **Decided (Ruben, 2026-09-15) — swap pushes behave as on iOS:** ignored while a swap screen is open;
+30. **Decided (Ruben, 2026-09-15) — swap pushes behave as on iOS:** while a swap screen is open, an alert about
+    another swap and nothing else (section 67, iOS #148);
     locked → "Your swap status has been updated / please sign in" and the push is kept; syncing → loading card;
     synced → open the latest swap's status, only while the app is on screen. A push never claims or refunds.
 
@@ -892,3 +893,23 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   the PIN screen over the signup page, which then isn't drawn, so its buttons can't be reached.
 - **The swap screen waits too.** Android opened the payout swap screen over the PIN screen, as iOS did; both choices on
   the channel-full alert now wait until the user is signed in and synced, as on iOS.
+
+## 67. Swap screens, where Android differs from iOS PR #148
+
+**2026-12-04.**
+
+- **Proceed already paid the right swap.** Android's fees alert carries the swap it priced, and the payment and the lockup
+  go to that swap. A push never changed the swap on a screen: its handler ignored the push while a swap screen was up.
+  The unused path that would have changed it is gone. What's new is iOS's alert about another swap.
+- **A completed swap already updated Home and Move.** Android refreshes the wallet before it looks up the completed
+  swap's transaction, so both legs are matched before the transaction screen opens.
+- **The fee estimate.** A lightning-to-onchain swap's file already held it. An onchain-to-lightning swap's file got it
+  only once its payment was sent; it's now saved at the fee step, as on iOS. The status screen opened from a transaction
+  already showed the file's figures.
+- **A claim on a confirmed lockup, or one in the mempool,** is skipped once a claim for that swap has been broadcast,
+  remembered across restarts, where iOS remembers it per status screen.
+- **A waiting push is cleared only if it is this swap push.** iOS clears whatever push was waiting when a swap screen
+  is up, a payout's too; Android keeps that payout waiting.
+- **No fallback to the real fees.** iOS's status screen shows the real fees for a swap file without an estimate.
+  Android's swap files always hold one before a transaction can lead to them: a lightning-to-onchain swap's from its
+  creation, an onchain-to-lightning swap's from the fee step.

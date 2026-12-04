@@ -94,7 +94,7 @@ class SwapCoordinatorTest {
         var submarineAddressOverride: String? = null
         lateinit var funding: Transaction
         var broadcast: Transaction? = null
-        /** What `GET /swap/{id}` reports. The mempool status carries the lockup, as Boltz's does. */
+        /** What `GET /swap/{id}` reports. The mempool and confirmed statuses carry the lockup, as Boltz's do. */
         var status = "transaction.mempool"
         /** The node refuses the broadcast: a claim cut off after Boltz was handed the preimage. */
         var failBroadcast = false
@@ -108,8 +108,8 @@ class SwapCoordinatorTest {
                 path == "/swap/reverse" -> reverse(body!!)
                 path == "/swap/submarine" -> submarine(body!!)
                 path.startsWith("/swap/reverse/") && path.endsWith("/claim") -> claim(body!!)
-                path.startsWith("/swap/") && status == "transaction.mempool" ->
-                    ok("""{"status":"transaction.mempool","transaction":{"hex":"${Transaction.write(funding).toHex()}"}}""")
+                path.startsWith("/swap/") && (status == "transaction.mempool" || status == "transaction.confirmed") ->
+                    ok("""{"status":"$status","transaction":{"hex":"${Transaction.write(funding).toHex()}"}}""")
                 path.startsWith("/swap/") -> ok("""{"status":"$status"}""")
                 path == "/chain/BTC/transaction" && failBroadcast -> HttpResponse(400, """{"error":"broadcast failed"}""")
                 path == "/chain/BTC/transaction" -> {
@@ -281,6 +281,38 @@ class SwapCoordinatorTest {
     }
 
     @Test
+    fun `a status screen claims a swap whose lockup has confirmed, without a refresh`() = runTest {
+        val boltz = FakeBoltz()
+        val store = FileSwapStore(Files.createTempDirectory("swaps").toFile())
+        boltz.failBroadcast = true
+        claimedOnce(boltz, store)
+        assertNull(store.claimedTransactionId("rev1"))
+
+        boltz.failBroadcast = false
+        boltz.status = "transaction.confirmed"
+        val relaunched = coordinator(boltz, FakeWallet(), store = store)
+        assertNotNull(relaunched.statusOf("rev1"))
+        advanceUntilIdle()
+        assertNotNull(boltz.broadcast)
+        assertEquals(claimTxId, store.claimedTransactionId("rev1"))
+    }
+
+    @Test
+    fun `a confirmed lockup is not claimed again once its claim was broadcast`() = runTest {
+        val boltz = FakeBoltz()
+        val store = FileSwapStore(Files.createTempDirectory("swaps").toFile())
+        claimedOnce(boltz, store)
+        assertEquals(claimTxId, store.claimedTransactionId("rev1"))
+
+        boltz.broadcast = null
+        boltz.status = "transaction.confirmed"
+        val relaunched = coordinator(boltz, FakeWallet(), store = store)
+        assertNotNull(relaunched.statusOf("rev1"))
+        advanceUntilIdle()
+        assertNull(boltz.broadcast)
+    }
+
+    @Test
     fun `without a push token the swap stops at the notifications alert`() = runTest {
         val refused = coordinator(FakeBoltz(), FakeWallet(), Gate(token = null))
             .prepare(SwapRequest(SwapDirection.OnchainToLightning, 75_000, maxOnchainToLightning = 150_000)) as SwapPreparation.Refused
@@ -296,12 +328,15 @@ class SwapCoordinatorTest {
     }
 
     @Test
-    fun `an onchain to lightning swap is priced from the transaction size`() = runTest {
-        val ready = coordinator(FakeBoltz(), FakeWallet())
+    fun `an onchain to lightning swap is priced from the transaction size, and the estimate saved`() = runTest {
+        val store = FileSwapStore(Files.createTempDirectory("swaps").toFile())
+        val ready = coordinator(FakeBoltz(), FakeWallet(), store = store)
             .prepare(SwapRequest(SwapDirection.OnchainToLightning, 75_000, maxOnchainToLightning = 150_000)) as SwapPreparation.Ready
         assertEquals(2L * 141L, ready.swap.onchainFees)
         assertEquals(100L, ready.swap.lightningFees)
         assertEquals(false, ready.drain)
+        assertEquals(2L * 141L, store.load("sub1")?.onchainFees)
+        assertEquals(100L, store.load("sub1")?.lightningFees)
     }
 
     @Test
