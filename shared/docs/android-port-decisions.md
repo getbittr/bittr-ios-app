@@ -843,3 +843,15 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   the app became active. Android keeps no push to replay (62).
 - **No crashes to fix.** iOS's payout node calls force-unwrapped the node. Android's already return nothing, or throw
   an error the payout handles, when there is no node.
+
+## 66. Alerts at the lock, where Android differs from iOS PR #147
+
+**2026-12-04.**
+
+- **The removal alerts close at the lock too.** iOS draws them on the main screen with the push alerts, so one call
+  closes both. Android draws them separately, so each coordinator closes its own. A lockout or Forgot PIN alert, which
+  belongs on the PIN screen, stays.
+- **The transfer pages needed nothing.** On iOS their alerts could open Home past the PIN. On Android the lock puts
+  the PIN screen over the signup page, which then isn't drawn, so its buttons can't be reached.
+- **The swap screen waits too.** Android opened the payout swap screen over the PIN screen, as iOS did; both choices on
+  the channel-full alert now wait until the user is signed in and synced, as on iOS.

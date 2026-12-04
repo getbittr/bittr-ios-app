@@ -143,6 +143,9 @@ class PushCoordinator(
 
     private var loading: PushLoading? = null
 
+    // iOS `deferredPresentation`: a channel-full choice made over the PIN pad, carried out once signed in and synced.
+    private var afterSignIn: (() -> Unit)? = null
+
     private val signedIn: Boolean get() = walletState.value == WalletState.Ready
     private val synced: Boolean get() = overview.value.hasSynced
 
@@ -157,13 +160,18 @@ class PushCoordinator(
                     val htlc = htlcWaiting
                     if (wasSignedIn && !nowSignedIn && loading?.testTag == TestID.Loading.syncingWallet) loading = null
                     if (nowSignedIn != wasSignedIn) publishLoading()
-                    if (wasSignedIn && !nowSignedIn) closeQuestion()
+                    if (wasSignedIn && !nowSignedIn) {
+                        // iOS `lockForReauthentication`: nothing left on screen can be tapped past the PIN pad.
+                        closeQuestion()
+                        _uiState.update { it.copy(alert = null) }
+                    }
                     if ((waiting != null || htlc) && nowSignedIn && !wasSignedIn && !nowSynced) {
                         // lowerPinView: a push will be handled once the wallet has synced.
                         showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
                     }
                     if (nowSignedIn && nowSynced && !(wasSignedIn && wasSynced)) {
                         // finalizeSync: payout, HTLC, swap and LNURL pushes are replayed.
+                        afterSignIn?.also { afterSignIn = null }?.invoke()
                         if (htlc) handleHtlc()
                         if (waiting != null) dispatch(waiting)
                     }
@@ -468,22 +476,35 @@ class PushCoordinator(
             PushStrings.INSUFFICIENT_FUNDS,
             "${outcome.message}\n\n$recommendation",
             PushAlertButton(PushStrings.RECEIVE_ONCHAIN, dismisses = false) { receiveOnchain(notificationId) },
-            PushAlertButton(PushStrings.SWAP_AND_RECEIVE_INSTANTLY, dismisses = false) {
-                if (channelFullPayout != notificationId) return@PushAlertButton
-                if (payoutSwap?.startSwapForPayout(notificationId, suggested) != true) {
-                    alert(
-                        null,
-                        PushStrings.INSUFFICIENT_FUNDS,
-                        PushStrings.SWAP_UNAVAILABLE,
-                        PushAlertButton(PushStrings.RECEIVE_ONCHAIN, dismisses = false) { receiveOnchain(notificationId) },
-                    )
-                }
-            },
+            PushAlertButton(PushStrings.SWAP_AND_RECEIVE_INSTANTLY, dismisses = false) { swapForPayout(notificationId, suggested) },
         )
+    }
+
+    /** `swapAndPayForNotification`. */
+    private fun swapForPayout(notificationId: String, suggested: Long) {
+        if (!signedIn) {
+            log("Swap for a payout while locked; waiting for the PIN.")
+            afterSignIn = { swapForPayout(notificationId, suggested) }
+            return
+        }
+        if (channelFullPayout != notificationId) return
+        if (payoutSwap?.startSwapForPayout(notificationId, suggested) != true) {
+            alert(
+                null,
+                PushStrings.INSUFFICIENT_FUNDS,
+                PushStrings.SWAP_UNAVAILABLE,
+                PushAlertButton(PushStrings.RECEIVE_ONCHAIN, dismisses = false) { receiveOnchain(notificationId) },
+            )
+        }
     }
 
     /** `receiveOnchainForNotification`. */
     private fun receiveOnchain(notificationId: String) {
+        if (!signedIn) {
+            log("Receive on-chain while locked; waiting for the PIN.")
+            afterSignIn = { receiveOnchain(notificationId) }
+            return
+        }
         if (channelFullPayout != notificationId) {
             log("This payout is no longer waiting; ignoring old button.")
             return
