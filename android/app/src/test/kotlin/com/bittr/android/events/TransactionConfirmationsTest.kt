@@ -53,6 +53,7 @@ class TransactionConfirmationsTest {
         }
     }
     private val payouts = BittrPayoutTracker()
+    private val unlocks = MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
 
     private val confirmations = TransactionConfirmations(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -66,6 +67,7 @@ class TransactionConfirmationsTest {
         bittr = lookup,
         payouts = payouts,
         clockMillis = { now },
+        unlocked = unlocks,
     )
 
     init {
@@ -133,6 +135,53 @@ class TransactionConfirmationsTest {
         nodeEvents.tryEmit(NodeEvent.PaymentFailed("hash4", PaymentFailureReasonView.RouteNotFound))
         assertTrue(opened.isEmpty())
         assertNull(confirmations.paymentFailure.value)
+    }
+
+    @Test
+    fun `a transaction asked for while locked opens after the unlock, once`() {
+        showable = false
+        publish(lightningRow("preimage14", "hash14"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash14", 1))
+        unlocks.tryEmit(false)
+        assertTrue(opened.isEmpty())
+
+        showable = true
+        unlocks.tryEmit(true)
+        unlocks.tryEmit(true)
+        assertEquals(listOf("preimage14"), openedIds)
+    }
+
+    @Test
+    fun `a transaction waiting behind the PIN is dropped with the wallet`() {
+        showable = false
+        publish(lightningRow("preimage15", "hash15"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash15", 1))
+        confirmations.reset()
+
+        showable = true
+        unlocks.tryEmit(true)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun `a payout's payment is recognised by its invoice when no payout is expected any more`() {
+        payouts.rememberInvoice("HASH16", "notification-16")
+        lookup.confirms += "preimage16"
+        publish(lightningRow("preimage16", "hash16"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash16", 1_000_000))
+        assertEquals(listOf(TransactionRequest("preimage16", confetti = true)), opened)
+        assertEquals("notification-16", lookup.descriptions["hash16"])
+    }
+
+    @Test
+    fun `a payout's payment takes its own payout's id, and leaves a later payout expected`() {
+        payouts.rememberInvoice("hash17", "notification-17")
+        payouts.expect("notification-18", now)
+        lookup.confirms += "preimage17"
+        publish(lightningRow("preimage17", "hash17"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash17", 1_000_000))
+        assertEquals("notification-17", lookup.descriptions["hash17"])
+        assertEquals("notification-18", payouts.awaiting(now))
     }
 
     @Test
