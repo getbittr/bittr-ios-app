@@ -59,6 +59,11 @@ internal object PushStrings {
     const val SWAP_STATUS_UPDATE = "Your swap status has been updated"
     const val PLEASE_SIGN_IN = "Please sign in and wait a moment to receive your payment."
 
+    // Another swap's push over a swap screen (`earlierswapupdate`, `earlierswapstatus`, `earlierswapaction`).
+    const val EARLIER_SWAP_UPDATE = "Update on an earlier swap"
+    const val EARLIER_SWAP_STATUS = "Your swap of <b><amount> sats</b> has a new status: <b><status></b>."
+    const val EARLIER_SWAP_ACTION = "Once you're done here, please open that swap from its transaction, so we can complete it."
+
     // Lightning address (`paymentrequest`, `paymentrequest2`, `paymentrequest3`, `generatinginvoice`).
     const val PAYMENT_REQUEST = "Payment Request"
     const val PAYMENT_REQUEST_SIGN_IN = "Someone wants to pay you <b><amount> satoshis</b>! Please sign in to accept the payment."

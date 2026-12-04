@@ -70,9 +70,6 @@ data class SwapStatusState(
 sealed interface SwapEvent {
     data class Alert(val boltzId: String?, val alert: SwapAlert) : SwapEvent
     data class OpenTransaction(val transactionId: String) : SwapEvent
-
-    /** A push arrived for a swap: show its status. */
-    data class ShowSwap(val boltzId: String) : SwapEvent
 }
 
 private class SwapClaimException(message: String) : Exception(message)
@@ -98,7 +95,7 @@ class SwapCoordinator(
     private val random: SecureRandom = SecureRandom(),
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val now: () -> Date = { Date() },
-) : SwapPushHandler {
+) {
 
     private val trackers = ConcurrentHashMap<String, Tracker>()
     private val _events = MutableSharedFlow<SwapEvent>(extraBufferCapacity = 16)
@@ -251,16 +248,6 @@ class SwapCoordinator(
     /** The swap file, for "Download details". */
     fun swapFile(boltzId: String): File? = store.fileFor(boltzId)
 
-    override suspend fun onSwapPush(swapId: String?, status: String?) {
-        val id = swapId ?: return
-        val swap = store.loadForPushedId(id) ?: store.load(id) ?: return
-        val boltzId = swap.boltzId ?: return
-        val tracker = trackerFor(swap)
-        _events.tryEmit(SwapEvent.ShowSwap(boltzId))
-        tracker.checkNow(fromRefresh = false)
-        if (!tracker.state.value.complete) tracker.subscribe()
-    }
-
     // ---- Creating a swap. ----
 
     /** `SwapManager.onchainToLightning`. */
@@ -326,6 +313,8 @@ class SwapCoordinator(
             lightningFees = created.expectedAmount - amount
         }
         swap = swap.copy(feeHigh = rate, onchainFees = onchainFees, lightningFees = lightningFees)
+        // The estimate, which the status screen shows once the swap has completed.
+        store.save(swap)
         return SwapPreparation.Ready(swap, drain)
     }
 
@@ -597,7 +586,8 @@ class SwapCoordinator(
                     update { it.copy(spinning = false) }
                     if (current.direction == SwapDirection.OnchainToLightning) refund()
                 }
-                lightningToOnchain && update.status == "transaction.mempool" && update.transactionHex != null -> claim(update.transactionHex)
+                lightningToOnchain && store.claimedTransactionId(id) == null && update.transactionHex != null &&
+                    (update.status == "transaction.mempool" || update.status == "transaction.confirmed") -> claim(update.transactionHex)
                 // Skipped only for a swap whose claim is known to have been broadcast. `invoice.settled`
                 // is no such proof: claimTransaction hands Boltz the preimage before it broadcasts, so
                 // a claim cut off between the two ends on that status too, with Boltz paid and the

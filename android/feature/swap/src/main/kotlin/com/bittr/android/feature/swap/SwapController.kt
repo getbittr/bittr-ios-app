@@ -106,6 +106,10 @@ class SwapController(
     private var maxLightningToOnchain: Long? = null
     private var limitJob: Job? = null
     private var statusJob: Job? = null
+    private var preparedSwap: String? = null
+
+    /** iOS `swapIsOnScreen`: the swap this screen shows, from its fees alert on. */
+    fun swapOnScreen(): String? = _state.value.status?.swap?.boltzId ?: preparedSwap
     private var started = false
 
     fun start() {
@@ -230,6 +234,7 @@ class SwapController(
         when (preparation) {
             is SwapPreparation.Refused -> show(preparation.alert.toUi())
             is SwapPreparation.Ready -> {
+                preparedSwap = preparation.swap.boltzId
                 val message = coordinator.feesMessage(preparation.swap, fiat.currencyCode(), fiat.pricePerBitcoin())
                 show(
                     SwapUiAlert(
@@ -237,7 +242,10 @@ class SwapController(
                         message,
                         listOf(
                             // `cancelSwapFromFeesAlert` → `clearPendingSwapData`.
-                            SwapUiButton(SwapCopy.CANCEL) { _state.update { it.copy(alert = null, amountText = "") } },
+                            SwapUiButton(SwapCopy.CANCEL) {
+                                preparedSwap = null
+                                _state.update { it.copy(alert = null, amountText = "") }
+                            },
                             SwapUiButton(SwapCopy.PROCEED) {
                                 dismissAlert()
                                 coordinator.proceed(preparation)?.let(::watch)
@@ -261,7 +269,6 @@ class SwapController(
                 if (event.boltzId == null || current == null || event.boltzId == current) show(event.alert.toUi())
             }
             is SwapEvent.OpenTransaction -> _effects.trySend(SwapUiEffect.OpenTransaction(event.transactionId))
-            is SwapEvent.ShowSwap -> if (_state.value.status?.swap?.boltzId != event.boltzId) coordinator.statusOf(event.boltzId)?.let(::watch)
         }
     }
 
