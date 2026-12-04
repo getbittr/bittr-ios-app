@@ -832,6 +832,16 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **A loading card held at the lock comes back as soon as the PIN is accepted**, while the PIN pad slides away. iOS
   waits until Home is in view.
 
+## 64. Incoming payments, where Android differs from iOS PR #145
+
+**2026-12-04.**
+
+- **"In front" means the activity is started.** iOS checks `applicationState == .active`, which is also false while
+  Control Center or a system alert covers the app. Android tells bittr once the activity is visible (`onStart`), the
+  app's existing foreground signal.
+- **Already on Android before this PR:** the waiting payment's own flag, telling bittr at once with no alert, the wait
+  for unlock and sync, and clearing the flag on an expired push and on a wallet reset.
+
 ## 65. Payout retries, where Android differs from iOS PR #146
 
 **2026-12-04.**
