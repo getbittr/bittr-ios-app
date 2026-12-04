@@ -88,6 +88,7 @@ class WalletRemovalCoordinatorTest {
     private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
     private val node = FakeNode()
     private val flag = Flag()
+    private val logged = mutableListOf<String>()
 
     // The erase finds a channel on the stopped node this many times, and runs [onBlocked] each time.
     private var blockedErases = 0
@@ -111,6 +112,7 @@ class WalletRemovalCoordinatorTest {
         node = node,
         flag = flag,
         io = Dispatchers.Unconfined,
+        log = { logged += it },
     )
 
     init {
@@ -360,6 +362,19 @@ class WalletRemovalCoordinatorTest {
         assertEquals(1, node.startCalls)
         assertTrue(seedIsThere)
         assertFalse(removal.handOff.value)
+    }
+
+    @Test
+    fun `a node that does not come back after a blocked removal is logged`() {
+        blockedErases = 1
+        onBlocked = { node.starts = false }
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+
+        assertEquals(RemovalStrings.REMOVAL_FAILED, alert?.message)
+        assertTrue(logged.any { "did not come back" in it })
+        assertTrue(seedIsThere)
     }
 
     @Test
