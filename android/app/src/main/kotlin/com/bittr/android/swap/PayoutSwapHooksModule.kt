@@ -44,10 +44,20 @@ class SwapLaunchRequests @Inject constructor() {
     private val _swapScreenOpen = MutableStateFlow(false)
     val swapScreenOpen: StateFlow<Boolean> = _swapScreenOpen.asStateFlow()
 
+    private var onScreen: () -> String? = { null }
+
+    fun swapOnScreen(): String? = onScreen()
+
     fun post(request: SwapLaunchRequest): Boolean = _requests.tryEmit(request)
 
-    fun setSwapScreenOpen(open: Boolean) {
-        _swapScreenOpen.value = open
+    fun swapScreenOpened(swapOnScreen: () -> String?) {
+        onScreen = swapOnScreen
+        _swapScreenOpen.value = true
+    }
+
+    fun swapScreenClosed() {
+        onScreen = { null }
+        _swapScreenOpen.value = false
     }
 }
 

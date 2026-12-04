@@ -757,3 +757,18 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   dialogs while they are open.
 - **Raising the minimum to Android 13 instead** was considered and declined (Tom): in October 2026 about a
   third of active Android devices ran something older.
+
+## 67. Swap screens, where Android differs from iOS PR #148
+
+**2026-12-04.**
+
+- **Proceed already paid the right swap.** Android's fees alert carries the swap it priced, and the payment and the lockup
+  go to that swap. A push never changed the swap on a screen: its handler ignored the push while a swap screen was up.
+  The unused path that would have changed it is gone. What's new is iOS's alert about another swap.
+- **A completed swap already updated Home and Move.** Android refreshes the wallet before it looks up the completed
+  swap's transaction, so both legs are matched before the transaction screen opens.
+- **The fee estimate.** A lightning-to-onchain swap's file already held it. An onchain-to-lightning swap's file got it
+  only once its payment was sent; it's now saved at the fee step, as on iOS. The status screen opened from a transaction
+  already showed the file's figures.
+- **A claim on a confirmed lockup** is skipped once a claim for that swap has been broadcast, remembered across restarts,
+  where iOS remembers it per status screen.

@@ -115,9 +115,11 @@ class PushCoordinatorTest {
     private var answerSucceeds = true
 
     private var swapScreenOpen = false
+    private var anotherSwapMessage: String? = null
     private val swapPushesOpened = mutableListOf<PushEnvelope.Swap>()
     private val swapHandler = object : SwapPushHandler {
         override fun swapScreenOpen() = swapScreenOpen
+        override suspend fun anotherSwapUpdate(push: PushEnvelope.Swap) = anotherSwapMessage
         override suspend fun onSwapPush(push: PushEnvelope.Swap) {
             swapPushesOpened += push
         }
@@ -140,12 +142,25 @@ class PushCoordinatorTest {
     }
 
     @Test
-    fun `a swap push is ignored while a swap screen is open`() {
+    fun `a push about the swap on screen leaves it as it is`() {
         unlockAndSync()
         swapScreenOpen = true
         coordinator.receive(PushEnvelope.Swap("hashed-id", "invoice.settled"))
         assertTrue(swapPushesOpened.isEmpty())
         assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `a push about another swap over a swap screen only alerts`() {
+        unlockAndSync()
+        swapScreenOpen = true
+        anotherSwapMessage = "Your swap of 50 000 sats has a new status: Claiming."
+        coordinator.receive(PushEnvelope.Swap("hashed-id", "transaction.confirmed"))
+        assertTrue(swapPushesOpened.isEmpty())
+        val alert = state.alert!!
+        assertEquals(PushStrings.EARLIER_SWAP_UPDATE, alert.title)
+        assertEquals(anotherSwapMessage, alert.message)
+        assertEquals(listOf(PushStrings.OKAY), alert.buttons.map { it.label })
     }
 
     @Test
