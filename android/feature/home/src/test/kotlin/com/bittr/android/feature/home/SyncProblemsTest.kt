@@ -18,6 +18,16 @@ class SyncProblemsTest {
     }
 
     @Test
+    fun `the warning icon names every problem it stands for`() {
+        assertNull(problemLabel(HomeUiState()))
+        assertEquals(HomeStrings.WALLET_SYNC_FAILED, problemLabel(HomeUiState(syncFailed = true)))
+        assertEquals(
+            HomeStrings.CONVERSION_UNAVAILABLE + ", " + HomeStrings.WALLET_SYNC_FAILED,
+            problemLabel(HomeUiState(conversionFailed = true, syncFailed = true)),
+        )
+    }
+
+    @Test
     fun `final calculations start once the wallet sync has ended, failed or not`() {
         fun final(step: SyncStep) = syncProgress(HomeUiState(walletSync = step)).final
         assertEquals(SyncStep.Waiting, final(SyncStep.Waiting))

@@ -276,7 +276,7 @@ internal fun HomeScreen(
                     HomeHeader(
                         showSyncSpinner = state.showSyncSpinner,
                         showProblem = state.conversionFailed || state.syncFailed,
-                        problemLabel = HomeStrings.CONVERSION_UNAVAILABLE.takeIf { state.conversionFailed },
+                        problemLabel = problemLabel(state),
                         balanceSats = state.balanceSats,
                         balanceFiat = state.balanceFiat,
                         onMap = onMap,
