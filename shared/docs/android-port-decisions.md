@@ -913,3 +913,11 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **No fallback to the real fees.** iOS's status screen shows the real fees for a swap file without an estimate.
   Android's swap files always hold one before a transaction can lead to them: a lightning-to-onchain swap's from its
   creation, an onchain-to-lightning swap's from the fee step.
+
+## 68. Send, where Android differs from iOS PR #150
+
+**2026-12-04.**
+
+- **"You can send" was never refreshed too early.** Android refreshes it from the stored balances, so iOS's ordering
+  bug didn't exist. It did skip the refresh while the confirm page was up and never caught up after Back; now it does.
+  iOS refreshes the hidden label at once, Android at Back, which looks the same.
