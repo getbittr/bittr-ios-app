@@ -78,8 +78,8 @@ internal fun NavGraphBuilder.swapArea(navController: NavHostController) {
         val controller = swap.controller(launch)
         // A swap push leaves a showing swap screen as it is (iOS `swapScreenIsVisible`).
         DisposableEffect(launches, controller) {
-            launches.swapScreenOpened(controller::swapOnScreen)
-            onDispose { launches.swapScreenClosed() }
+            launches.swapScreenOpened(entry.id, controller::swapOnScreen)
+            onDispose { launches.swapScreenClosed(entry.id) }
         }
         SwapRoute(
             coordinator = swap.coordinator,

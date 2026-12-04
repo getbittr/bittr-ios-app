@@ -103,11 +103,13 @@ class SwapController(
     private var maxLightningToOnchain: Long? = null
     private var limitJob: Job? = null
     private var statusJob: Job? = null
+    private var started = false
+
+    // iOS `thisSwap`: a new one at every Next, kept after Cancel.
     private var preparedSwap: String? = null
 
     /** iOS `swapIsOnScreen`: the swap this screen shows, from its fees alert on. */
     fun swapOnScreen(): String? = _state.value.status?.swap?.boltzId ?: preparedSwap
-    private var started = false
 
     fun start() {
         if (started) return
@@ -160,6 +162,7 @@ class SwapController(
         val amount = snapshot.amountText.toLongOrNull()
         if (amount == null || amount <= 0) return okay(SwapCopy.SWAP_FUNDS, SwapCopy.ENTER_AMOUNT_OF_SATOSHIS)
         _state.update { it.copy(nextLoading = true) }
+        preparedSwap = null
         scope.launch {
             handle(coordinator.prepare(SwapRequest(snapshot.direction, amount, maxOnchainToLightning, maxLightningToOnchain)))
         }
@@ -213,6 +216,7 @@ class SwapController(
     /** `handlePendingLightningInvoice` / `handlePendingOnchainPayment`: straight into the swap. */
     private fun startSuggested(direction: SwapDirection, amount: Long, request: (Long) -> SwapRequest) {
         _state.update { it.copy(direction = direction, amountText = if (amount > 0) amount.toString() else "", nextLoading = true) }
+        preparedSwap = null
         refreshLimit()
         scope.launch {
             if (direction == SwapDirection.OnchainToLightning && !coordinator.onchainReady() && !coordinator.awaitOnchainReady()) {
@@ -236,10 +240,7 @@ class SwapController(
                         message,
                         listOf(
                             // `cancelSwapFromFeesAlert` → `clearPendingSwapData`.
-                            SwapUiButton(SwapCopy.CANCEL) {
-                                preparedSwap = null
-                                _state.update { it.copy(alert = null, amountText = "") }
-                            },
+                            SwapUiButton(SwapCopy.CANCEL) { _state.update { it.copy(alert = null, amountText = "") } },
                             SwapUiButton(SwapCopy.PROCEED) {
                                 dismissAlert()
                                 coordinator.proceed(preparation)?.let(::watch)
