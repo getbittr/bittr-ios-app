@@ -505,9 +505,9 @@ private fun ColumnScope.SendPage(
 /**
  * `ConfirmSendViewController`'s card, as its scene is: the heading in Gilroy-Regular 16 30 from the
  * top and 40 in; 15 under it and 20 in, the address and amount rows (`whiteorblue3`, 8 corners), 10
- * apart — the title in yellow Gilroy-Bold 16 and the value against the trailing edge in Bold 16,
- * the address or invoice monospaced in left-aligned groups of four, the amount's fiat under it in
- * Regular 15. Then Lightning's estimated-fees row, or 30 under the rows the fee rate's line and its
+ * apart — the title in yellow Gilroy-Bold 16; the address or invoice 10 below its title, monospaced
+ * in left-aligned groups of four, as on Receive; the amount against the trailing edge in Bold 16,
+ * its fiat under it in Regular 15. Then Lightning's estimated-fees row, or 30 under the rows the fee rate's line and its
  * three tiles; the back and Send buttons 35 under those, centred, 20 from the bottom.
  */
 @Composable
@@ -523,7 +523,7 @@ private fun ColumnScope.ConfirmPage(confirm: ConfirmState, controller: SendContr
             .padding(horizontal = 20.dp),
     )
     Gap(15.dp)
-    ConfirmRow(if (confirm.mode == SendMode.Onchain) SendStrings.ADDRESS else SendStrings.INVOICE) {
+    ConfirmAddressRow(if (confirm.mode == SendMode.Onchain) SendStrings.ADDRESS else SendStrings.INVOICE) {
         val addressLabel = Modifier.testTag(TestID.Send.Confirm.addressLabel)
         if (confirm.displayedAddress == confirm.addressOrInvoice) {
             // An address is shown whole, so it can be checked before sending, and an invoice is shortened to three lines.
@@ -541,7 +541,6 @@ private fun ColumnScope.ConfirmPage(confirm: ConfirmState, controller: SendContr
                 confirm.displayedAddress,
                 style = ConfirmValue,
                 color = ink,
-                textAlign = TextAlign.End,
                 maxLines = 4,
                 modifier = addressLabel,
             )
@@ -720,6 +719,20 @@ private fun ConfirmRow(title: String, value: @Composable () -> Unit) {
                 .weight(1f)
                 .padding(start = 15.dp),
         ) { value() }
+    }
+}
+
+@Composable
+private fun ConfirmAddressRow(title: String, value: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, PlateShape)
+            .padding(start = 15.dp, end = 15.dp, top = 16.dp, bottom = 13.dp),
+    ) {
+        Text(title, style = ConfirmValue, color = BittrTheme.colors.brandFixed)
+        Gap(10.dp)
+        value()
     }
 }
 
