@@ -28,7 +28,6 @@ class PushCoordinatorTest {
 
     private val walletState = MutableStateFlow(WalletState.Locked)
     private val overview = MutableStateFlow(WalletOverview(hasNode = true))
-    private val appIsActive = MutableStateFlow(true)
     private var now = 1_000_000L
     private var depositCode: String? = null
     private var connected = true
@@ -162,7 +161,6 @@ class PushCoordinatorTest {
         io = Dispatchers.Unconfined,
         walletState = walletState,
         overview = overview,
-        appIsActive = appIsActive,
         signer = signer,
         node = node,
         http = http,
@@ -347,38 +345,6 @@ class PushCoordinatorTest {
         assertTrue(request.jsonBody!!, "\"signature\":\"sig:htlc_ready:DEP1:$timestamp\"" in request.jsonBody!!)
         assertEquals(PushStrings.HTLC_NO_HELD, state.alert?.message)
         assertNull(state.loading)
-    }
-
-    @Test
-    fun `an HTLC push in the background waits until the app is back in front`() {
-        unlockAndSync()
-        depositCode = "DEP1"
-        reply = HttpResponse(200, """{"success":true,"action":"resumed"}""")
-        appIsActive.value = false
-        coordinator.receive(PushEnvelope.HtlcIncoming)
-        assertTrue(requests.isEmpty())
-
-        appIsActive.value = true
-        assertEquals(1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
-        appIsActive.value = false
-        appIsActive.value = true
-        assertEquals("told once", 1, requests.size)
-    }
-
-    @Test
-    fun `an HTLC push in the background, with the PIN lock up on return, waits for the unlock`() {
-        unlockAndSync()
-        depositCode = "DEP1"
-        reply = HttpResponse(200, """{"success":true,"action":"resumed"}""")
-        appIsActive.value = false
-        coordinator.receive(PushEnvelope.HtlcIncoming)
-
-        walletState.value = WalletState.Locked
-        appIsActive.value = true
-        assertTrue(requests.isEmpty())
-
-        walletState.value = WalletState.Ready
-        assertEquals(1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
     }
 
     @Test
