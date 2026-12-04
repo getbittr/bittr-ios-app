@@ -47,6 +47,7 @@ internal object HomeStrings {
         "We couldn't sync your wallet, so the balance and transactions shown may be outdated.\n\n" +
             "Pull down on the home screen to try again."
     const val CONVERSION_UNAVAILABLE = "Conversion rates unavailable"
+    const val WALLET_SYNC_FAILED = "Wallet sync failed"
 
     // The transaction screen — `TransactionVCLanguage.swift`.
     /** `transaction`. */
