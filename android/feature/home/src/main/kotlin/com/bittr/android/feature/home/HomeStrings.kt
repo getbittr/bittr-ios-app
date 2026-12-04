@@ -85,7 +85,10 @@ internal object HomeStrings {
     const val PROFIT = "Profit"
     /** `transferfee1` — the first payout, into a new lightning connection. */
     const val TRANSFER_FEE_1 =
-        "This is the first payout into your new lightning connection. For the setup of the connection, bittr incurs a one-time fee of 10 000 satoshis.\n\nThis fee covers the mining fees for opening and closing the connection, plus the reservation of funds on our side of the connection.\n\nFor any future payouts into this connection, there will be no additional mining fees."
+        "This is the first payout into your new lightning connection. For the setup of the connection, bittr incurs a " +
+            "one-time fee of <b>10 000 satoshis</b>.\n\nThis fee covers the mining fees for opening and closing the " +
+            "connection, plus the reservation of funds on our side of the connection.\n\nFor any future payouts into " +
+            "this connection, there will be no additional mining fees."
     /** `transferfee2`. */
     const val TRANSFER_FEE_2 =
         "You have paid the mining fees for opening and closing a lightning connection in advance. While you are connected, there will be no additional mining fees."
@@ -94,9 +97,9 @@ internal object HomeStrings {
         "This fee does not go to bittr, but directly to the bitcoin miners. Due to the decentralized nature of the bitcoin network, miners have to be incentivized (partially with transaction fees) to keep the network secure."
     /** `bittrfee1`. */
     const val BITTR_FEE_1 =
-        "Bittr does not charge subscription fees or take a cut in your gains. We charge a fixed fee of 1.5% on incoming funds."
+        "Bittr does not charge subscription fees or take a cut in your gains. We charge a fixed fee of <b>1.5%</b> on incoming funds."
     /** `surcharge1`. */
-    const val SURCHARGE_1 = "Bittr charges a € 1,00 surcharge for payments below € 100,00."
+    const val SURCHARGE_1 = "Bittr charges a <b>€ 1,00 surcharge</b> for payments <b>below € 100,00</b>."
 
     // `checkInternetConnection()` — before a pull-to-refresh.
     /** `checkyourconnection` / `trytoconnect`. */
@@ -122,15 +125,16 @@ internal object HomeStrings {
     const val LIGHTNING_CONNECTIONS = "lightning connections"
     /** `lightningexplanation1`. */
     const val LIGHTNING_EXPLANATION_1 =
-        "To send and receive instant bitcoin payments, you need to have at least one lightning connection.\n\n" +
-            "To open a connection with bittr, buy bitcoin worth up to 100 CHF/EUR to receive a lightning connection. " +
+        "To send and receive instant bitcoin payments, you need to have a <b>lightning connection</b>.\n\n" +
+            "To open a connection with bittr, buy bitcoin worth <b>between 20 and 100 CHF/EUR</b>. " +
             "Check your wallet's Buy section or getbittr.com for all information."
     const val INSTANT_PAYMENTS = "Instant payments"
     /** `questionvc13`. */
     const val QUESTION_VC_13 =
-        "Your bittr wallet consists of a bitcoin wallet (for regular payments) and a bitcoin lightning connection " +
-            "(for instant payments).\n\nYou don't currently have a lightning connection.\n\nTo open a connection with " +
-            "bittr, buy bitcoin worth between 20 and 100 €. Check your wallet's Buy section or getbittr.com for all information."
+        "Your bittr wallet consists of a <b>bitcoin wallet</b> (for regular payments) and a <b>bitcoin lightning " +
+            "connection</b> (for instant payments).\n\n<b>You don't have a lightning connection.</b>\n\nTo open a " +
+            "connection with bittr, buy bitcoin worth <b>between 20 and 100 CHF/EUR</b>. Check your wallet's Buy " +
+            "section or getbittr.com for all information."
     const val CONNECTION_CLOSED = "Connection closed"
     const val PENDING_CLOSURE =
         "Your lightning connection was recently closed. These funds (<pendingfunds> satoshis) will be deposited into your regular wallet."
