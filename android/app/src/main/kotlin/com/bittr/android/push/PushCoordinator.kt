@@ -71,7 +71,8 @@ data class PushUiState(
  * ### One payout at a time, and each once
  *
  * A payout request ignores every trigger while it runs, and a payout bittr has answered (paid,
- * processing, already processed, or sent on-chain) is never requested again in this process. Each
+ * already processed, or sent on-chain) is never requested again in this process. One bittr is still
+ * paying stops waiting, so nothing resends it, but a new push for it is handled. Each
  * payout button carries its own payout, and does nothing once that payout is no longer the one waiting,
  * or, on the channel-full alert, once the wallet it was for is gone.
  */
@@ -80,6 +81,8 @@ class PushCoordinator(
     private val io: CoroutineDispatcher,
     private val walletState: StateFlow<WalletState>,
     private val overview: StateFlow<WalletOverview>,
+    // iOS `walletIsBeingRemoved`: no payout starts while the wallet is being erased.
+    private val walletIsBeingRemoved: StateFlow<Boolean>,
     private val signer: BittrRequestSigner,
     private val node: PushNode,
     private val http: HttpClient,
@@ -222,11 +225,11 @@ class PushCoordinator(
         }
     }
 
-    // iOS `checkPaymentWithBittr`: bittr confirmed this payout's payment, so it no longer waits.
+    fun waitingPayout(): String? = (pending as? PushEnvelope.LightningPayout)?.notificationId
+
+    // iOS `checkPaymentWithBittr`: bittr confirmed this payout's payment or new channel, so it's answered.
     fun payoutConfirmed(notificationId: String) {
-        scope.launch {
-            if ((pending as? PushEnvelope.LightningPayout)?.notificationId == notificationId) pending = null
-        }
+        scope.launch { rememberAnsweredPayout(notificationId) }
     }
 
     private fun dispatch(envelope: PushEnvelope) {
@@ -290,6 +293,10 @@ class PushCoordinator(
 
     private fun handlePayout(push: PushEnvelope.LightningPayout) {
         if (payoutIsAlreadyRunning()) return
+        if (walletIsBeingRemoved.value) {
+            log("Wallet is being removed; ignoring payout.")
+            return
+        }
         if (push.notificationId in answeredPayouts) {
             log("bittr has already answered this payout; ignoring replay.")
             return
@@ -322,6 +329,10 @@ class PushCoordinator(
 
     private fun rememberAnsweredPayout(notificationId: String) {
         answeredPayouts += notificationId
+        stopWaitingForPayout(notificationId)
+    }
+
+    private fun stopWaitingForPayout(notificationId: String) {
         if ((pending as? PushEnvelope.LightningPayout)?.notificationId == notificationId) pending = null
     }
 
@@ -330,7 +341,7 @@ class PushCoordinator(
         showLoading(TestID.Loading.receivingPayment, PushStrings.RECEIVING_PAYMENT)
         launchPayout {
             pause(1_000)
-            facilitatePayout()
+            if (payoutIsStillWaiting(notificationId)) facilitatePayout() else hideLoading()
         }
     }
 
@@ -346,6 +357,11 @@ class PushCoordinator(
     }
 
     private suspend fun facilitatePayout() {
+        if (walletIsBeingRemoved.value) {
+            log("Wallet is being removed; not starting payout.")
+            hideLoading()
+            return
+        }
         val push = pending as? PushEnvelope.LightningPayout
         val notificationId = push?.notificationId
         val amountMsat = push?.amountMsats ?: 0L
@@ -403,15 +419,15 @@ class PushCoordinator(
                 LightningPayout.parse(response)
             } catch (e: Exception) {
                 log("POST payout/lightning (notification $notificationId) failed: ${e.javaClass.simpleName}: ${e.message}")
-                LightningPayout.Outcome.Error(LightningPayout.COULD_NOT_CONNECT)
+                LightningPayout.Outcome.Unclear
             }
         }
         log("Payout outcome: ${outcome::class.simpleName}")
         val alreadyProcessed = outcome is LightningPayout.Outcome.Error && ALREADY_PROCESSED in outcome.message.lowercase()
         if (outcome is LightningPayout.Outcome.Paid || alreadyProcessed) onPayoutFinished(notificationId)
-        if (outcome is LightningPayout.Outcome.Paid || outcome is LightningPayout.Outcome.Processing || alreadyProcessed) {
-            rememberAnsweredPayout(notificationId)
-        }
+        if (outcome is LightningPayout.Outcome.Paid || alreadyProcessed) rememberAnsweredPayout(notificationId)
+        // Nothing resends it by itself, but bittr can still ask again.
+        if (outcome is LightningPayout.Outcome.Processing) stopWaitingForPayout(notificationId)
         // A processing payout's payment is still recognised by its invoice.
         if (outcome !is LightningPayout.Outcome.Paid) payoutTracker.stopExpecting(notificationId)
         hideLoading()
@@ -420,6 +436,10 @@ class PushCoordinator(
             is LightningPayout.Outcome.Paid -> Unit
             is LightningPayout.Outcome.ChannelFull -> channelFull(outcome, notificationId)
             is LightningPayout.Outcome.Processing -> alert(null, PushStrings.BITTR_PAYOUT, outcome.message, close())
+            // Silent if the payout has arrived meanwhile.
+            LightningPayout.Outcome.Unclear -> if (payoutIsStillWaiting(notificationId)) {
+                alert(null, PushStrings.BITTR_PAYOUT, PushStrings.BITTR_PAYOUT_RETRY, close(), retryPayout(notificationId))
+            }
             is LightningPayout.Outcome.TooLarge -> {
                 alert(null, PushStrings.BITTR_PAYOUT, outcome.message, close())
                 pending = null
