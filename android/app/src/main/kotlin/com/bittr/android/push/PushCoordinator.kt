@@ -224,6 +224,8 @@ class PushCoordinator(
         }
     }
 
+    fun waitingPayout(): String? = (pending as? PushEnvelope.LightningPayout)?.notificationId
+
     // iOS `checkPaymentWithBittr`: bittr confirmed this payout's payment or new channel, so it's answered.
     fun payoutConfirmed(notificationId: String) {
         scope.launch { rememberAnsweredPayout(notificationId) }
