@@ -868,3 +868,15 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   bittr at once, as long as it is signed in, synced and connected to bittr's node.
 - **Already on Android before this PR:** the waiting payment's own flag, telling bittr at once with no alert, the wait
   for unlock and sync, and clearing the flag on an expired push and on a wallet reset.
+
+## 65. Payout retries, where Android differs from iOS PR #146
+
+**2026-12-04.**
+
+- **No pending-payout check to hold off during a removal.** iOS checks for a pending payout after every sync and skips
+  it while the wallet is being removed. Android checks only from Device details, and that payout is held off like any
+  other.
+- **Nothing to mark as handled for a pending payout.** iOS cached it as an unhandled push, which was replayed whenever
+  the app became active. Android keeps no push to replay (62).
+- **No crashes to fix.** iOS's payout node calls force-unwrapped the node. Android's already return nothing, or throw
+  an error the payout handles, when there is no node.

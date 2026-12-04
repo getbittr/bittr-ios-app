@@ -28,6 +28,9 @@ class PushCoordinatorTest {
 
     private val walletState = MutableStateFlow(WalletState.Locked)
     private val overview = MutableStateFlow(WalletOverview(hasNode = true))
+    private val walletIsBeingRemoved = MutableStateFlow(false)
+    private var httpThrows = false
+    private var onPause: suspend () -> Unit = {}
     private var now = 1_000_000L
     private var depositCode: String? = null
     private var connected = true
@@ -87,6 +90,7 @@ class PushCoordinatorTest {
         override suspend fun execute(request: HttpRequest): HttpResponse {
             requests += request
             replyHeld?.await()
+            if (httpThrows) throw java.io.IOException("connection reset")
             return reply
         }
     }
@@ -163,6 +167,7 @@ class PushCoordinatorTest {
         io = Dispatchers.Unconfined,
         walletState = walletState,
         overview = overview,
+        walletIsBeingRemoved = walletIsBeingRemoved,
         signer = signer,
         node = node,
         http = http,
@@ -181,7 +186,7 @@ class PushCoordinatorTest {
             "HASH-$invoice"
         },
         clockMillis = { now },
-        pause = {},
+        pause = { onPause() },
         log = {},
     )
 
@@ -517,17 +522,75 @@ class PushCoordinatorTest {
     }
 
     @Test
-    fun `a transport failure keeps the payout and offers try again`() {
+    fun `an error status keeps the payout and offers try again`() {
         unlockAndSync()
         reply = HttpResponse(502, "")
         coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
         coordinator.onAlertButton(state.alert!!.buttons.single())
+        assertEquals(PushStrings.BITTR_PAYOUT_RETRY, state.alert!!.message)
         assertEquals(listOf(PushStrings.CLOSE, PushStrings.TRY_AGAIN), state.alert!!.buttons.map { it.label })
 
         reply = HttpResponse(200, """{"success":true,"pre_image":"pre"}""")
         coordinator.onAlertButton(state.alert!!.buttons[1])
         assertEquals(2, requests.size)
         assertNull(state.alert)
+    }
+
+    @Test
+    fun `a lost connection or an unreadable answer offers try again too`() {
+        unlockAndSync()
+        httpThrows = true
+        coordinator.handlePendingPayout("n1", 1_000)
+        assertEquals(PushStrings.BITTR_PAYOUT_RETRY, state.alert!!.message)
+
+        httpThrows = false
+        reply = HttpResponse(200, "<html>")
+        coordinator.onAlertButton(state.alert!!.buttons[1])
+        assertEquals(PushStrings.BITTR_PAYOUT_RETRY, state.alert!!.message)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `an unclear answer once the payout has arrived shows nothing`() {
+        unlockAndSync()
+        reply = HttpResponse(502, "")
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.handlePendingPayout("n1", 1_000)
+        coordinator.payoutConfirmed("n1")
+        held.complete(Unit)
+
+        assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `a payout confirmed during the okay's delay is not requested`() {
+        unlockAndSync()
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val delay = CompletableDeferred<Unit>()
+        onPause = { delay.await() }
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        coordinator.payoutConfirmed("n1")
+        delay.complete(Unit)
+
+        assertTrue(requests.isEmpty())
+        assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `no payout starts while the wallet is being removed`() {
+        unlockAndSync()
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val okay = state.alert!!.buttons.single()
+
+        walletIsBeingRemoved.value = true
+        coordinator.onAlertButton(okay)
+        now += 11_000
+        coordinator.receive(PushEnvelope.LightningPayout("n2", 2_000))
+        coordinator.handlePendingPayout("n3", 3_000)
+
+        assertTrue(requests.isEmpty())
+        assertEquals(PushUiState(), state)
     }
 
     @Test
@@ -579,17 +642,20 @@ class PushCoordinatorTest {
     }
 
     @Test
-    fun `a payout bittr is still processing is not requested again at the next unlock or from Device details`() {
+    fun `a payout bittr is still processing is not resent by itself, but bittr can ask for it again`() {
         unlockAndSync()
         reply = HttpResponse(200, """{"success":false,"error":"Still processing.","error_code":"PAYMENT_PROCESSING"}""")
         coordinator.handlePendingPayout("n1", 1_000)
         assertEquals(1, requests.size)
+        assertEquals(listOf(PushStrings.CLOSE), state.alert!!.buttons.map { it.label })
         coordinator.onAlertButton(state.alert!!.buttons.single())
 
         walletState.value = WalletState.Locked
         unlockAndSync()
-        coordinator.handlePendingPayout("n1", 1_000)
         assertEquals(1, requests.size)
+
+        coordinator.handlePendingPayout("n1", 1_000)
+        assertEquals(2, requests.size)
     }
 
     @Test

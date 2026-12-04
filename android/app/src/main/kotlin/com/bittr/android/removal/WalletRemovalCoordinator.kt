@@ -135,6 +135,11 @@ class WalletRemovalCoordinator(
     /** True once the wallet is gone and the app has to leave for signup. See [consumeHandOff]. */
     val handOff: StateFlow<Boolean> = _handOff.asStateFlow()
 
+    private val _walletIsBeingRemoved = MutableStateFlow(false)
+
+    // iOS `walletIsBeingRemoved`: from the erase's start until it ends, so no payout reaches the stopping node.
+    val walletIsBeingRemoved: StateFlow<Boolean> = _walletIsBeingRemoved.asStateFlow()
+
     /** iOS's `resettingPin`. */
     private var resettingPin = false
 
@@ -457,6 +462,15 @@ class WalletRemovalCoordinator(
      * removal carries on behind the spinner once it has synced.
      */
     private suspend fun performWalletReset() {
+        _walletIsBeingRemoved.value = true
+        try {
+            eraseWallet()
+        } finally {
+            _walletIsBeingRemoved.value = false
+        }
+    }
+
+    private suspend fun eraseWallet() {
         setBusy(true)
         val wasResettingPin = resettingPin
         val wasLockout = lockout
