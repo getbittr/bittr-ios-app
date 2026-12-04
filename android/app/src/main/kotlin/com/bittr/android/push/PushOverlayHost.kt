@@ -42,6 +42,7 @@ import com.bittr.android.core.designsystem.BittrCanvas
 import com.bittr.android.core.designsystem.BittrCard
 import com.bittr.android.core.designsystem.BittrInlineAlert
 import com.bittr.android.core.designsystem.BittrModalHeader
+import com.bittr.android.core.designsystem.bittrMarkup
 import com.bittr.android.core.designsystem.dismissOnPullDown
 import com.bittr.android.core.designsystem.BittrTheme
 import com.bittr.android.core.designsystem.BittrTokens
@@ -115,7 +116,7 @@ private fun PushQuestionCard(question: PushQuestion, onDown: () -> Unit) {
             // `yelloworblue2`.
             BittrCard(modifier = Modifier.testTag(TestID.Question.yellowCard), fill = BittrTheme.colors.levelCard) {
                 BittrBody(
-                    text = question.answer,
+                    text = bittrMarkup(question.answer),
                     textAlign = TextAlign.Start,
                     modifier = Modifier
                         .fillMaxWidth()

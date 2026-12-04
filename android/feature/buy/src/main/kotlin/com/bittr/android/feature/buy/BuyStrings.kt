@@ -31,7 +31,7 @@ object BuyStrings {
     const val YOUR_CODE = "Your code"
     const val LIGHTNING = "Lightning"
     const val LIGHTNING_EXPLANATION =
-        "Purchases up to 100 EUR/CHF go into your Lightning connection. Spend and receive instantly, with very low fees.\n\n" +
+        "Purchases <b>up to 100 CHF/EUR</b> go into your <b>lightning connection</b>. Send and receive instantly, with very low fees.\n\n" +
             "Turn this off to receive your bittr purchases on-chain instead, in the regular part of your wallet."
     const val UPDATE_DETAILS = "Update details"
     const val UPDATE_DETAILS_2 = "Your partner details have changed. The above details have been updated."
@@ -40,7 +40,7 @@ object BuyStrings {
     const val PAYMENT_MODE_UPDATE_ERROR = "Couldn't update payout mode"
     const val LIGHTNING_NEEDS_NOTIFICATIONS =
         "Lightning payouts are delivered via push notifications, so you must allow notifications to switch to lightning.\n\n" +
-            "On your device, go to Settings > Notifications > bittr to authorize our notifications, then try again."
+            "On your device, go to <b>Settings > Notifications > bittr</b> to authorize our notifications, then try again."
 
     // Signup7, from Buy.
     const val FIRST_BITCOIN = "Get your first bitcoin, hassle-free, here with one of our partners."
@@ -88,7 +88,7 @@ object BuyStrings {
             "Without them, your purchases are paid into the regular (on-chain) part of your wallet instead."
     const val RECEIVE_NOTIFICATIONS_3 =
         "To receive instant bitcoin payments, you must allow notifications.\n\n" +
-            "On your device, go to Settings > Notifications > bittr to authorize our notifications.\n\n" +
+            "On your device, go to <b>Settings > Notifications > bittr</b> to authorize our notifications.\n\n" +
             "You're free to continue without notifications, but then all your purchases will be paid into the regular " +
             "(on-chain) part of your wallet."
     const val VERIFICATION_FAIL = "Please enter the correct verification code."
