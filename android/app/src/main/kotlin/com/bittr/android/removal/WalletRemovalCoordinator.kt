@@ -1,6 +1,7 @@
 package com.bittr.android.removal
 
 import com.bittr.android.core.wallet.PinLockout
+import com.bittr.android.core.wallet.WalletRemovalBlockedException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.ldk.lightning.ChannelView
@@ -95,7 +96,8 @@ interface RemovalFlagStore {
  * channel monitors that sweep those funds, and a recovery phrase cannot rebuild them — for a
  * force-closed channel that is a permanent loss. Every uncertain case (no node, a failed read)
  * refuses. Only a cooperative close is ever started without the user asking; a force close is
- * the user's choice.
+ * the user's choice, also when bittr's node can't be reached. The erase itself checks once more on
+ * the stopped node; a channel found there erases nothing and brings the node back.
  *
  * ### The three ways in
  *
@@ -358,14 +360,7 @@ class WalletRemovalCoordinator(
 
         val connected = withContext(io) { node.isPeerConnected() || node.connectPeer() }
         if (!connected) {
-            if (lockout) {
-                closeFailed()
-            } else {
-                // iOS's `closeChannelConfirmed`: a bittr node that cannot be reached means
-                // something is wrong on its side, so the manual removal force-closes straight
-                // away rather than asking (decision 12).
-                forceCloseChannel()
-            }
+            closeFailed()
             return
         }
 
@@ -415,8 +410,7 @@ class WalletRemovalCoordinator(
 
     /**
      * The cooperative close could not happen — no connection to the bittr node, or the close
-     * call failed. Locked out, the user can only retry. Signed in, they are offered a force close
-     * (iOS force-closes straight away when the peer will not connect; see the decisions log).
+     * call failed. Locked out, the user can only retry. Signed in, they are offered a force close.
      */
     private fun closeFailed() {
         setBusy(false)
@@ -459,6 +453,8 @@ class WalletRemovalCoordinator(
     /**
      * `performWalletReset()`. [WalletService.removeWallet] takes the node down before erasing,
      * and on failure the removal state is put back so the user is not stranded outside both flows.
+     * Blocked by a channel on the stopped node, the node comes back, and a lockout or Forgot PIN
+     * removal carries on behind the spinner once it has synced.
      */
     private suspend fun performWalletReset() {
         setBusy(true)
@@ -470,6 +466,18 @@ class WalletRemovalCoordinator(
             withContext(io) { wallet.removeWallet() }
         } catch (cancellation: CancellationException) {
             throw cancellation
+        } catch (blocked: WalletRemovalBlockedException) {
+            log("blocked: a channel or its funds appeared on the stopped node")
+            resettingPin = wasResettingPin
+            lockout = wasLockout
+            if (wasResettingPin || wasLockout) {
+                startInBackground()
+            } else {
+                setBusy(false)
+                show(RemovalStrings.REMOVE_WALLET, RemovalStrings.REMOVAL_FAILED, RemovalButton(RemovalStrings.OKAY))
+                scope.launch { withContext(io) { runCatching { node.startAndSync() } } }
+            }
+            return
         } catch (failure: Exception) {
             log("the erase itself failed: ${failure.javaClass.simpleName}: ${failure.message}")
             resettingPin = wasResettingPin

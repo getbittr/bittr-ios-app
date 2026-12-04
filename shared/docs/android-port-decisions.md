@@ -118,6 +118,8 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
     removal force-closes straight away, as iOS does** ("if the peer is not reachable something must be wrong").
     A close call that fails with the peer connected still asks via `closechannel6`/`closechannel7`, also as iOS.
     The 10-wrong-PIN lockout never force-closes.
+    **Superseded by iOS PR #143 (2026-12-04):** an unreachable bittr node now asks via `closechannel6`/`closechannel7`
+    too, as iOS does; see 63.
 
 13. **Decided — the lockout shows `pinlock` first and works behind it (iOS order),** and never force-closes:
     locked out, an open channel is closed cooperatively and the only button is "Try again" until the funds
@@ -793,3 +795,16 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   keeps the process running, so a scan usually carries on, and giving up would restart it on every app switch.
 - **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
   The alert is still to be ported.
+
+## 63. Wallet removal, where Android differs from iOS PR #143
+
+**2026-12-04.** Decision 12 is superseded: an unreachable bittr node asks before a force close, as iOS does.
+
+- **The last check reads the stopped node before it is released.** iOS keeps its stopped `Node` object and reads it
+  afterwards. Android's lifecycle closes a node as it drops it, so the check runs between the stop and the close, under
+  the lock that every node start takes. No node can start between the check and the erase, as with iOS's
+  `claimWalletRemoval`.
+- **A start already in flight is waited for, not refused.** iOS's claim fails while a start is running and the removal
+  counts as blocked. Android's lock makes the removal wait for that start and then stop the node it brought up.
+- **LDK state is quarantined, not deleted.** iOS deletes its documents but keeps `foreign_ldk_state`. Android already
+  moved the Lightning state into quarantine on erase, so nothing changed there.

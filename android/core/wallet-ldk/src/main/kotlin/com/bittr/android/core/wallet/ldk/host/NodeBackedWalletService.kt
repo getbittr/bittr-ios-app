@@ -2,8 +2,10 @@ package com.bittr.android.core.wallet.ldk.host
 
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.WalletExistsException
+import com.bittr.android.core.wallet.WalletRemovalBlockedException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -66,10 +68,10 @@ class NodeBackedWalletService(
     private val prepareNodeState: suspend (Mnemonic) -> Unit = {},
     /**
      * Whether erasing now could cost channel funds — `WipeSafety.channelsFullyClosedAndSwept`
-     * over a fresh reading in production. Defaulted to yes for the same reason [wipeNodeState]
-     * is a no-op.
+     * over a reading of the stopped node (null when none was running) in production. Defaulted
+     * to yes for the same reason [wipeNodeState] is a no-op.
      */
-    private val wipeIsSafe: suspend () -> Boolean = { true },
+    private val wipeIsSafe: suspend (stopped: ManagedNode?) -> Boolean = { true },
 ) : WalletService {
 
     override val state: StateFlow<WalletState> get() = seed.state
@@ -187,12 +189,13 @@ class NodeBackedWalletService(
      *
      * **It refuses rather than closes.** Closing channels is the removal
      * coordinator's, which asks the user. Here [wipeIsSafe] is asked under the
-     * host's lock with the node still up, immediately before it stops, and an
-     * unsafe answer throws with nothing erased: a payout channel opened after
-     * the coordinator's own check still stops the erase.
+     * host's lock once the node has stopped, as iOS's `performWalletReset` does,
+     * and an unsafe answer throws [WalletRemovalBlockedException] with nothing
+     * erased and the node left down: a payout channel opened after the
+     * coordinator's own check still stops the erase, and none can open after it.
      */
     override suspend fun removeWallet() = host.withWalletDown(
-        beforeStop = { check(wipeIsSafe()) { "A Lightning channel is open or its funds are still settling" } },
+        whileStopped = { stopped -> if (!wipeIsSafe(stopped)) throw WalletRemovalBlockedException() },
     ) {
         wipeNodeState()
         seed.removeWallet()
