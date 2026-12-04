@@ -157,6 +157,18 @@ class WalletRemovalCoordinator(
 
     private var launchCheck: Job? = null
 
+    init {
+        scope.launch {
+            var wasReady = wallet.state.value == WalletState.Ready
+            wallet.state.collect { state ->
+                val ready = state == WalletState.Ready
+                // iOS `lockForReauthentication`: a removal alert left up must not be tapped past the PIN pad.
+                if (wasReady && !ready && !lockout && !resettingPin) _uiState.value = _uiState.value.copy(alert = null)
+                wasReady = ready
+            }
+        }
+    }
+
     /**
      * `CoreViewController.checkWalletRemoval` — once per process, at launch.
      *

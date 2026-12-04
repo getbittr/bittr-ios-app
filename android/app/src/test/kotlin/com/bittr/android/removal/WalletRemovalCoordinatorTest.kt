@@ -432,6 +432,17 @@ class WalletRemovalCoordinatorTest {
     }
 
     @Test
+    fun `the lock closes a settings removal alert, so it can't be tapped past the PIN pad`() {
+        runBlocking { wallet.unlock("1234") }
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        assertEquals(RemovalStrings.REMOVE_WALLET, alert?.title)
+
+        wallet.lock()
+        assertNull(alert)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
     fun `forgot PIN with no channel asks once and erases`() {
         removal.removeWalletTapped(RemovalOrigin.ForgotPin)
         assertEquals(RemovalStrings.REMOVE_WALLET_1, alert?.message)
