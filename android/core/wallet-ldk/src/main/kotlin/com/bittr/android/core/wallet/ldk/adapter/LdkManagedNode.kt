@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.adapter
 
+import com.bittr.android.core.wallet.ldk.lightning.WalletNodeReading
 import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import com.bittr.android.core.wallet.ldk.node.ManagedNodeFactory
 import com.bittr.android.core.wallet.ldk.node.MnemonicUnavailableException
@@ -88,6 +89,9 @@ class LdkManagedNode(
  * stop being true.
  */
 internal fun ManagedNode?.ldkNode(): Node? = (this as? LdkManagedNode)?.node
+
+// A reading of this node even once it has stopped, which is when a wallet removal takes its last one.
+fun ManagedNode?.readWalletState(): WalletNodeReading? = LdkNodeSurface { ldkNode() }.readWalletState()
 
 /**
  * Builds a node from a plan and the device's mnemonic — iOS's `didStartLDK()`
