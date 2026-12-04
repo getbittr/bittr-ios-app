@@ -24,6 +24,7 @@ import com.bittr.android.core.wallet.ldk.adapter.lightningNodePort
 import com.bittr.android.core.wallet.ldk.bip.Bip84Account
 import com.bittr.android.core.wallet.ldk.bip.RegistrationSigner
 import com.bittr.android.core.wallet.ldk.adapter.nodeOnchainPort
+import com.bittr.android.core.wallet.ldk.adapter.readWalletState
 import com.bittr.android.core.wallet.ldk.cache.CachedBdkScanRecord
 import com.bittr.android.core.wallet.ldk.cache.CachedChannelClosureStore
 import com.bittr.android.core.wallet.ldk.cache.CachedOnchainAddressStore
@@ -722,11 +723,11 @@ object WalletModule {
                     Log.w(TAG, "Quarantined earlier node state in ${directory.name}")
                 }
             },
-            // The last word on the removal's hard rule, read with the node still up. No wallet
+            // The last word on the removal's hard rule, read from the stopped node. No wallet
             // means no channel to lose; a node that cannot answer is not safe.
-            wipeIsSafe = {
+            wipeIsSafe = { stopped ->
                 seed.state.value == WalletState.Uninitialized ||
-                    lightning.readWalletState()
+                    stopped.readWalletState()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
             // Restore keeps the state whose discriminator matches the phrase and quarantines the rest
