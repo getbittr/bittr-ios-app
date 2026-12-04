@@ -180,6 +180,7 @@ class SendController(
     private var bitcoinQr = ""
     private var fees: FeeEstimates? = null
     private var availableJob: Job? = null
+    private var balancesMovedWhileConfirming = false
     private var readinessJob: Job? = null
     private var started = false
 
@@ -207,7 +208,7 @@ class SendController(
         refreshAvailable(quiet = true)
         scope.launch {
             source.walletUpdates.drop(1).collect {
-                if (_state.value.confirm == null) refreshAvailable(quiet = true)
+                if (_state.value.confirm == null) refreshAvailable(quiet = true) else balancesMovedWhileConfirming = true
             }
         }
     }
@@ -394,7 +395,14 @@ class SendController(
     // ---- The confirm page. ----
 
     /** `backButtonTapped`. */
-    fun onBack() = _state.update { it.copy(confirm = null) }
+    fun onBack() {
+        _state.update { it.copy(confirm = null) }
+        // iOS refreshes the label behind its confirm page too.
+        if (balancesMovedWhileConfirming) {
+            balancesMovedWhileConfirming = false
+            refreshAvailable(quiet = true)
+        }
+    }
 
     /** `feeButtonTapped` → `switchToFee`. */
     fun onFee(tier: FeeTier) {

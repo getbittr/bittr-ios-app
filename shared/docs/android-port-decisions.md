@@ -772,3 +772,11 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **Choosing the fiat currency without a conversion rate** selects it and then takes it back with iOS's explanation,
   because Android may have to fetch the rate first.
 - **An invoice with its own amount can be paid without a conversion rate**, also when the fiat currency is selected.
+
+## 68. Send, where Android differs from iOS PR #150
+
+**2026-12-04.**
+
+- **"You can send" was never refreshed too early.** Android refreshes it from the stored balances, so iOS's ordering
+  bug didn't exist. It did skip the refresh while the confirm page was up and never caught up after Back; now it does.
+  iOS refreshes the hidden label at once, Android at Back, which looks the same.
