@@ -537,6 +537,23 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `an error from bittr that says try again keeps the payout, and any other drops it`() {
+        unlockAndSync()
+        reply = HttpResponse(200, """{"success":false,"error":"Busy. Please try again."}""")
+        coordinator.handlePendingPayout("n1", 1_000)
+        assertEquals("Busy. Please try again.", state.alert!!.message)
+        assertEquals(listOf(PushStrings.CLOSE, PushStrings.TRY_AGAIN), state.alert!!.buttons.map { it.label })
+        assertEquals("n1", coordinator.waitingPayout())
+
+        reply = HttpResponse(200, """{"success":false,"error":"Unknown deposit."}""")
+        coordinator.onAlertButton(state.alert!!.buttons[1])
+        assertEquals("Unknown deposit.", state.alert!!.message)
+        assertEquals(listOf(PushStrings.CLOSE), state.alert!!.buttons.map { it.label })
+        assertNull(coordinator.waitingPayout())
+        assertEquals(2, requests.size)
+    }
+
+    @Test
     fun `a lost connection or an unreadable answer offers try again too`() {
         unlockAndSync()
         httpThrows = true

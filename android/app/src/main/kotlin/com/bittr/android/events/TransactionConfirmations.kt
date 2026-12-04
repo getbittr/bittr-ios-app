@@ -135,6 +135,8 @@ class TransactionConfirmations(
     private val swapPayment: (String) -> Boolean = { false },
     private val unlocked: Flow<Boolean> = emptyFlow(),
     private val onPayoutConfirmed: (notificationId: String) -> Unit = {},
+    // iOS `lightningNotification`: the payout a push is waiting to request, which a new channel may already have delivered.
+    private val waitingPayout: () -> String? = { null },
 ) {
 
     private val _requests = MutableSharedFlow<TransactionRequest>(extraBufferCapacity = REQUEST_BUFFER)
@@ -293,7 +295,7 @@ class TransactionConfirmations(
                 // can also send its payment over it, and that payment is checked against this same
                 // expected payout — cleared first, it opened without bittr's summary or description.
                 // The payment's own check clears it; with no payment, it lapses after its window.
-                payouts.awaiting(clockMillis())?.let { notificationId ->
+                (payouts.awaiting(clockMillis()) ?: waitingPayout())?.let { notificationId ->
                     bittr.storeDescription(fundingTxId, notificationId)
                     onPayoutConfirmed(notificationId)
                 }
@@ -433,6 +435,7 @@ object TransactionConfirmationsModule {
         swapPayment = swaps::onPaymentReceived,
         unlocked = wallet.state.map { it == WalletState.Ready },
         onPayoutConfirmed = push::payoutConfirmed,
+        waitingPayout = push::waitingPayout,
     )
 }
 
