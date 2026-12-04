@@ -727,7 +727,7 @@ object WalletModule {
             // means no channel to lose; a node that cannot answer is not safe.
             wipeIsSafe = { stopped ->
                 seed.state.value == WalletState.Uninitialized ||
-                    stopped.readWalletState()
+                    runCatching { stopped.readWalletState() }.getOrNull()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
             // Restore keeps the state whose discriminator matches the phrase and quarantines the rest
