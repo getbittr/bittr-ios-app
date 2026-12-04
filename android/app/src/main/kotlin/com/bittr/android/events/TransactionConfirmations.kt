@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -102,14 +103,16 @@ interface BittrLookup {
  *
  * `.paymentFailed` raises iOS's `paymentfailed` alert with the reason.
  *
- * Nothing opens while the wallet is locked or during the 10-wrong-PIN removal, and a transaction
- * is asked for once: Send's own result and the node's event name the same payment.
+ * Nothing opens while the wallet is locked or during the 10-wrong-PIN removal: a transaction asked for
+ * then waits until the wallet is unlocked, and is dropped with the wallet. A transaction is asked for
+ * once: Send's own result and the node's event name the same payment.
  *
  * @param raw the node's overview, where a Lightning row still has its payment hash.
  * @param history the matched overview the transaction screen reads (descriptions and swaps applied).
  * @param refresh sync and take a reading, so a just-completed payment reaches [raw].
  * @param swapPayment hands a received payment to the swap it completes, if it is one; true when it
  *   was, and the swap opens its own transaction.
+ * @param unlocked whether the wallet is unlocked; each unlock opens what waited behind the PIN pad.
  */
 class TransactionConfirmations(
     private val scope: CoroutineScope,
@@ -125,6 +128,7 @@ class TransactionConfirmations(
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = { runCatching { Log.i(TAG, it) } },
     private val swapPayment: (String) -> Boolean = { false },
+    private val unlocked: Flow<Boolean> = emptyFlow(),
 ) {
 
     private val _requests = MutableSharedFlow<TransactionRequest>(extraBufferCapacity = 8)
@@ -138,6 +142,8 @@ class TransactionConfirmations(
     val paymentFailure: StateFlow<PaymentFailureAlert?> = _paymentFailure.asStateFlow()
 
     private val asked = ArrayDeque<String>()
+
+    private val waiting = ArrayDeque<TransactionRequest>()
 
     private val _transactionScreenOpen = MutableStateFlow(false)
 
@@ -168,6 +174,14 @@ class TransactionConfirmations(
             }
         }
         scope.launch { swapCompletions.collect { request(TransactionRequest(it)) } }
+        scope.launch {
+            unlocked.collect { isUnlocked ->
+                if (!isUnlocked) return@collect
+                val held = waiting.toList()
+                waiting.clear()
+                held.forEach(::request)
+            }
+        }
     }
 
     fun dismissPaymentFailure() {
@@ -181,6 +195,7 @@ class TransactionConfirmations(
     fun reset() {
         scope.launch {
             asked.clear()
+            waiting.clear()
             _paymentFailure.value = null
         }
     }
@@ -226,7 +241,7 @@ class TransactionConfirmations(
         // Read as the payment arrives, not after the row is found: the payout is expected before its
         // payment can come in (the push handler expects it, then asks bittr to pay), and the wait for
         // the row is the window in which anything else could act on it.
-        val notificationId = payouts.awaiting(clockMillis())
+        val notificationId = payouts.payoutFor(paymentHash, clockMillis())
         val lookup = findRow(paymentHash)
         val found = lookup as? Lookup.Row
         log("Payment received: ${lookup::class.simpleName}, payout expected: ${notificationId != null}")
@@ -236,7 +251,7 @@ class TransactionConfirmations(
             return
         }
         // Checked once, whatever bittr answers: the next payment is not this payout.
-        payouts.clear()
+        payouts.stopExpecting(notificationId)
         checkWithBittr(
             txId = found.id,
             inHistory = true,
@@ -319,7 +334,12 @@ class TransactionConfirmations(
     }
 
     private fun request(request: TransactionRequest) {
-        if (!canShow() || request.id in asked) return
+        if (request.id in asked) return
+        if (!canShow()) {
+            if (waiting.none { it.id == request.id }) waiting.addLast(request)
+            while (waiting.size > REMEMBERED) waiting.removeFirst()
+            return
+        }
         asked.addLast(request.id)
         while (asked.size > REMEMBERED) asked.removeFirst()
         _requests.tryEmit(request)
@@ -388,6 +408,7 @@ object TransactionConfirmationsModule {
         bittr = bittr,
         payouts = payouts,
         swapPayment = swaps::onPaymentReceived,
+        unlocked = wallet.state.map { it == WalletState.Ready },
     )
 }
 

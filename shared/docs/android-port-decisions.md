@@ -819,3 +819,18 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **A loaded wallet isn't checked against the current seed.** The sync loop opens and closes the wallet, and a stop waits
   for the loop to end, so a removed seed's wallet can't stay open.
 - **Send and Swap needed no change.** They wait for the attempt that is running, and only start one after a failed one.
+
+## 62. Payouts and transaction screens, where Android differs from iOS PR #140
+
+**2026-12-04.**
+
+- **Nothing marks a saved push as handled once bittr answers it.** Android keeps no push to replay at launch; it only
+  remembers the payout ids bittr answered, for the process, as iOS does. Paid and already processed payouts are also
+  kept across launches, as before (8b).
+- **A transaction screen asked for while locked opens right after the PIN**, over whatever screen is showing. iOS waits
+  until Home is in view. Android already opened transactions from any screen (5c).
+- **A payment received while a transaction screen is open opens on top of it**, and Back returns to the first. iOS
+  waits until the first closes. This was already so on Android.
+- **No check that a held loading card would cover an alert.** Android always draws push alerts above the loading card.
+- **A wallet reset also drops an incoming payment that waited for the unlock.** Alerts stay up, as on iOS; their buttons
+  do nothing once their payout is gone. Decision 19 still holds within one wallet.
