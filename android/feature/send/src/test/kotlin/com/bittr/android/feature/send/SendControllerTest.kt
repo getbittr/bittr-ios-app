@@ -83,6 +83,8 @@ class SendControllerTest {
         var lightning = lightningBalance
         override fun lightningSendableSats() = lightning
         override fun hasLightningChannel() = hasChannel
+        var activeChannel = true
+        override fun hasActiveChannel() = activeChannel
         override suspend fun feeEstimates(): FeeEstimates {
             underWay("fees")
             return FeeEstimates(fastest = 10.0, hour = 5.0, economy = 1.0)
@@ -157,6 +159,26 @@ class SendControllerTest {
         val withoutChannel = SendController(FakeSource(hasChannel = false), this)
         withoutChannel.start()
         assertEquals(SendMode.Onchain, withoutChannel.state.value.mode)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `Instant's question mark explains in an alert while no connection is ready`() = runTest {
+        val source = FakeSource()
+        val controller = SendController(source, this)
+        controller.start()
+        val effects = mutableListOf<SendEffect>()
+        val collecting = launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
+
+        controller.onAvailableQuestion()
+        assertEquals(listOf<SendEffect>(SendEffect.OpenLightningQuestion), effects)
+        assertEquals(null, controller.state.value.alert)
+
+        source.activeChannel = false
+        controller.onAvailableQuestion()
+        assertEquals(SendStrings.QUESTION_VC_13, controller.state.value.alert?.message)
+        assertEquals(1, effects.size)
+        collecting.cancel()
         advanceUntilIdle()
     }
 

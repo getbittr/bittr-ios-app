@@ -299,7 +299,11 @@ class SendController(
     /** `availableQuestionTapped`. */
     fun onAvailableQuestion() {
         if (_state.value.mode == SendMode.Lightning) {
-            _effects.trySend(SendEffect.OpenLightningQuestion)
+            if (source.hasActiveChannel()) {
+                _effects.trySend(SendEffect.OpenLightningQuestion)
+            } else {
+                raise(okay(SendStrings.SEND_BITCOIN, SendStrings.QUESTION_VC_13))
+            }
         } else {
             raise(okay(SendStrings.SEND_BITCOIN, SendStrings.MAXIMUM_ONCHAIN))
         }
@@ -544,7 +548,7 @@ class SendController(
     private fun checkOnchain() {
         val snapshot = _state.value
         val address = snapshot.toText.trim()
-        if (address.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_BITCOIN_ADDRESS))
+        if (address.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_BITCOIN_ADDRESS_2))
 
         val parsed = DestinationParser.parse(address, source.network)
         if (SendMath.isLnurl(address) || parsed is Destination.Lightning || parsed is Destination.Lnurl) {

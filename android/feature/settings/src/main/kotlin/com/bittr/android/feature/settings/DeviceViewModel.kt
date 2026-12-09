@@ -80,9 +80,12 @@ class DeviceViewModel @Inject constructor(
     val openPicker: StateFlow<DevicePicker?> = picker.asStateFlow()
     val currentAlert: StateFlow<DeviceAlert?> = alert.asStateFlow()
 
+    private var hasActiveChannel = overview.overview.value.activeChannel != null
+
     init {
         viewModelScope.launch {
             overview.overview.collect { wallet ->
+                hasActiveChannel = wallet.activeChannel != null
                 _uiState.update {
                     it.copy(
                         channelCount = if (wallet.hasSynced) wallet.channelCount.toString() else SettingsStrings.SYNCING,
@@ -122,6 +125,15 @@ class DeviceViewModel @Inject constructor(
      */
     fun selectEnglish() {
         picker.value = null
+    }
+
+    /** `lightningChannelsTapped`: without a ready connection, the explanation as an alert. */
+    fun lightningConnectionsTapped(openQuestion: () -> Unit) {
+        if (hasActiveChannel) {
+            openQuestion()
+        } else {
+            alert.value = DeviceAlert(SettingsStrings.LIGHTNING_CONNECTIONS_TITLE, SettingsStrings.LIGHTNING_EXPLANATION)
+        }
     }
 
     /** `getPublicKey()`: the key with [Copy, Close], or `syncingwallet2` while there is no node. */

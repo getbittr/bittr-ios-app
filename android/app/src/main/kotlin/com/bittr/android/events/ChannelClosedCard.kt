@@ -26,8 +26,9 @@ object ChannelClosedCard {
     /** `closedlightningchannel2`, before `<reason>` is filled in. */
     private const val ANSWER =
         "Your lightning connection has been closed.<reason>\n\nAny funds that were in this connection are " +
-            "deposited into your bitcoin wallet.\n\nTo open a new connection with bittr, buy bitcoin worth up " +
-            "to 100 CHF/EUR. Check your wallet's Buy section or getbittr.com for all information."
+            "deposited into your bitcoin wallet.\n\nTo open a new connection with bittr, buy bitcoin worth " +
+            "<b>between 20 and 100 CHF/EUR</b>. Check your wallet's <b>Buy</b> section or <b>getbittr.com</b> for all " +
+            "information."
 
     /** `closedlightningchannel3`. */
     private const val NOTIFIED = " We've been notified that "

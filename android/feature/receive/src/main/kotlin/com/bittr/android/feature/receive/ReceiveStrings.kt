@@ -43,9 +43,8 @@ internal object ReceiveStrings {
 
     /** `alertmessageonchain`. */
     const val ALERT_MESSAGE_ONCHAIN =
-        "Share an address, to receive transactions into your wallet.\n\n" +
-            "Tap Refresh to reveal additional addresses to your wallet.\n\n" +
-            "The best practice is to do so only once the previous address has been used."
+        "Share an address to receive transactions into your wallet.\n\n" +
+            "Tap <b>Renew</b> to reveal additional addresses to your wallet."
 
     /** `alertmessagelightning`. */
     const val ALERT_MESSAGE_LIGHTNING =

@@ -35,7 +35,7 @@ internal object SettingsStrings {
      */
     const val DEVICE_TOKEN_UNAVAILABLE =
         "To receive instant bitcoin payments, you must allow notifications.\n\n" +
-            "On your device, go to Settings > Notifications > bittr to authorize our " +
+            "On your device, go to <b>Settings > Notifications > bittr</b> to authorize our " +
             "notifications.\n\nYou're free to continue without notifications, but then all " +
             "your purchases will be paid into the regular (on-chain) part of your wallet."
     const val PUBLIC_KEY = "Public key"
@@ -70,16 +70,14 @@ internal object SettingsStrings {
      * The question card behind the Lightning-connections row.
      *
      * `checkChannels()` launches `QuestionViewController` with the header
-     * `lightningchannels` and the body `lightningexplanation1`. With no active channel
-     * the card shows exactly this text and no chart — which is the state every build
-     * without a node is in, so it is the whole of what is ported here.
+     * `lightningchannels` and the body `lightningexplanation1`, or with no active channel
+     * shows the same two in an alert.
      */
     const val LIGHTNING_CONNECTIONS_TITLE = "lightning connections"
     const val LIGHTNING_EXPLANATION =
-        "To send and receive instant bitcoin payments, you need to have at least one " +
-            "lightning connection.\n\nTo open a connection with bittr, buy bitcoin worth up " +
-            "to 100 CHF/EUR to receive a lightning connection. Check your wallet's Buy " +
-            "section or getbittr.com for all information."
+        "To send and receive instant bitcoin payments, you need to have a <b>lightning connection</b>.\n\n" +
+            "To open a connection with bittr, buy bitcoin worth <b>between 20 and 100 CHF/EUR</b>. " +
+            "Check your wallet's Buy section or getbittr.com for all information."
 
     // The channel chart, when there is an active channel. `questionvc7`, `total`, `reserve`;
     // the two titles are `Main.storyboard`'s labels.
@@ -98,10 +96,10 @@ internal object SettingsStrings {
     const val LIMIT_LIGHTNING = "why a limit for instant payments?"
     const val QUESTION_VC_12 = "why can't I receive instant payments?"
     const val QUESTION_VC_13 =
-        "Your bittr wallet consists of a bitcoin wallet (for regular payments) and a bitcoin lightning connection " +
-            "(for instant payments).\n\nYou don't currently have a lightning connection.\n\nTo open a connection " +
-            "with bittr, buy bitcoin worth between 20 and 100 €. Check your wallet's Buy section or getbittr.com " +
-            "for all information."
+        "Your bittr wallet consists of a <b>bitcoin wallet</b> (for regular payments) and a <b>bitcoin lightning " +
+            "connection</b> (for instant payments).\n\n<b>You don't have a lightning connection.</b>\n\nTo open a " +
+            "connection with bittr, buy bitcoin worth <b>between 20 and 100 CHF/EUR</b>. Check your wallet's Buy " +
+            "section or getbittr.com for all information."
 
     // The guard in front of every node-backed row. `syncingwallet` / `syncingwallet2`.
     const val SYNCING_WALLET = "Syncing wallet"

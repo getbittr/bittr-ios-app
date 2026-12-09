@@ -52,7 +52,6 @@ import com.bittr.android.core.designsystem.CanvasSpacer
 import com.bittr.android.core.designsystem.dismissOnPullDown
 import com.bittr.android.core.designsystem.iosShadow
 import com.bittr.android.core.designsystem.rememberFillIcon
-import com.bittr.android.core.designsystem.rememberStrokeIcon
 import com.bittr.android.core.wallet.FiatPrice
 import com.bittr.android.core.wallet.FiatPriceSource
 import com.bittr.android.core.wallet.WalletOverview
@@ -100,6 +99,7 @@ internal data class MoveBalances(
     val pendingClosureSats: Long,
     val lightningSats: Long,
     val channelCount: Int,
+    val hasActiveChannel: Boolean,
 )
 
 internal fun moveBalances(wallet: WalletOverview, price: FiatPrice?): MoveBalances {
@@ -116,6 +116,7 @@ internal fun moveBalances(wallet: WalletOverview, price: FiatPrice?): MoveBalanc
         pendingClosureSats = wallet.pendingClosureSatoshis,
         lightningSats = wallet.satoshisLightning,
         channelCount = wallet.channelCount,
+        hasActiveChannel = wallet.activeChannel != null,
     )
 }
 
@@ -167,7 +168,7 @@ fun MoveScreen(
                     )
                 }
             }
-            balances.channelCount == 0 -> okay(HomeStrings.LIGHTNING_CONNECTIONS, HomeStrings.LIGHTNING_EXPLANATION_1)
+            !balances.hasActiveChannel -> okay(HomeStrings.LIGHTNING_CONNECTIONS, HomeStrings.LIGHTNING_EXPLANATION_1)
             else -> onLightningQuestion()
         }
     }
@@ -392,9 +393,9 @@ private fun SwapCircle(onClick: () -> Unit) {
 }
 
 /**
- * `leftCard` / `rightCard`: 48 tall, `white0.7orblue2` with 8 corners and the iOS shadow; the
- * yellow `arrow.up.square` / `arrow.down.square` 17 in, the Gilroy-Bold 15 label 9 after it and
- * 20 from the end.
+ * `leftCard` / `rightCard`: 48 tall, `white0.7orblue2` with 8 corners and the iOS shadow; Home's
+ * yellow `arrow.up.square.fill` / `arrow.down.square.fill`, 20, 17 in, and the Gilroy-Bold 15 label
+ * 9 after it, together centred 1 left of the plate's middle.
  */
 @Composable
 private fun ActionPlate(label: String, up: Boolean, onClick: () -> Unit) {
@@ -407,13 +408,9 @@ private fun ActionPlate(label: String, up: Boolean, onClick: () -> Unit) {
             .clip(ActionPlateShape)
             .background(colors.scrim2)
             .clickable(onClick = onClick)
-            .padding(start = 17.dp, end = 20.dp),
+            .padding(start = 17.dp, end = 19.dp),
     ) {
-        Image(
-            rememberStrokeIcon(if (up) SQUARE_ARROW_UP else SQUARE_ARROW_DOWN, colors.brandFixed, strokeWidth = 1.5f),
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-        )
+        ActionSymbol(if (up) ActionIcon.Send else ActionIcon.Receive, colors.brandFixed)
         Text(
             label,
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 15.sp),
@@ -424,8 +421,3 @@ private fun ActionPlate(label: String, up: Boolean, onClick: () -> Unit) {
         )
     }
 }
-
-/** `arrow.up.square` / `arrow.down.square` in a 24 viewport: a rounded square with the arrow in it. */
-private const val SQUARE = "M5.5 3.5h13a2 2 0 012 2v13a2 2 0 01-2 2h-13a2 2 0 01-2-2v-13a2 2 0 012-2z"
-private const val SQUARE_ARROW_UP = "$SQUARE M12 16.5V7.5M8 11.5l4-4 4 4"
-private const val SQUARE_ARROW_DOWN = "$SQUARE M12 7.5v9M8 12.5l4 4 4-4"
