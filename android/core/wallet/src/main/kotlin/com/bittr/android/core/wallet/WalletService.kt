@@ -25,6 +25,9 @@ interface WalletService {
     /** Current wallet state. Cold consumers can read [StateFlow.value] for a snapshot. */
     val state: StateFlow<WalletState>
 
+    // Throws [WalletStorageException] if a wallet is stored, other than an unfinished creation, or the store can't be read.
+    suspend fun ensureNoWalletExists()
+
     /**
      * Generate a new 12-word BIP-39 mnemonic from `SecureRandom` entropy and persist
      * it before returning.
@@ -36,9 +39,11 @@ interface WalletService {
      * unrecoverable. Callers must treat [WalletStorageException] the same way.
      *
      * Setup is not complete until [setPin] has also succeeded; see [WalletState].
-     * Calling this again before then replaces the unfinished seed.
+     * Calling this again before then replaces the unfinished seed. Any other stored
+     * wallet is refused, see [ensureNoWalletExists].
      *
-     * @throws WalletStorageException if the seed cannot be written to secure storage.
+     * @throws WalletStorageException if a wallet is already stored, or the seed cannot be
+     *   written to secure storage.
      */
     suspend fun createWallet(): Mnemonic
 
@@ -53,14 +58,17 @@ interface WalletService {
      * and told to the user in words they can act on. An implementation that silently
      * re-checked and threw would turn that into a storage error.
      *
-     * Restoring replaces whatever unfinished seed is on the device, matching
-     * [createWallet]. It does not replace a *finished* wallet: the arc is only
+     * Restoring replaces whatever unfinished seed is on the device, without
+     * [createWallet]'s check of what is stored. It does not replace a *finished* wallet: the arc is only
      * reachable from signup, so there is nothing to overwrite. Wiping a funded wallet
      * is `removeWalletButton`'s job and it asks first — see BIT-7.
      *
      * @throws WalletStorageException if the seed cannot be written to secure storage.
      */
     suspend fun restoreWallet(mnemonic: Mnemonic)
+
+    // Removes a restored seed that never got its PIN, when the user leaves the restore flow.
+    suspend fun discardUnfinishedRestore()
 
     /**
      * Set the PIN that gates this wallet, completing setup.
