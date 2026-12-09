@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bittr.android.core.common.TestID
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedChallenge
@@ -117,7 +118,8 @@ class CreateWalletViewModel @Inject constructor(
      * the device.
      */
     fun createWallet() {
-        if (_uiState.value.busy) return
+        // A tap may still land while the page slides away after Cancel.
+        if (_uiState.value.busy || _uiState.value.step != CreateWalletStep.Confirm) return
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
@@ -134,7 +136,7 @@ class CreateWalletViewModel @Inject constructor(
                     mnemonic = null,
                     alert = SignupAlert(
                         SignupStrings.ERROR,
-                        SignupStrings.MNEMONIC_SAVE_FAIL,
+                        if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
                     ),
                 )
             }

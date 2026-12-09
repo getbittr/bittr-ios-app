@@ -73,7 +73,7 @@ import com.bittr.android.feature.academy.BittrArticles
  *
  * **Restore is never dimmed.** [VerifyScreen] dims Confirm until all three fields have
  * something in them; here the button stays live on an incomplete phrase so the
- * `incompletephrase` alert is reachable, which is iOS's behaviour and the only way the
+ * `incompletephrase2` alert is reachable, which is iOS's behaviour and the only way the
  * user is told *which* of the twelve they missed is a thing they can be told at all.
  *
  * **No autofill, no autocorrect, no capitalisation.** A keyboard that turns `attack`

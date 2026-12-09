@@ -294,11 +294,9 @@ class UnlockViewModel @Inject constructor(
     /**
      * Check the twelve typed words against the phrase on the device.
      *
-     * Two gates, and they say different things. [SeedPhraseEntry] decides whether this
-     * is a phrase at all — the same verdicts and the same copy the restore arc shows,
-     * because a mistyped word is a mistyped word on either screen. Only then is it
-     * compared against the stored seed, which is the question this screen actually
-     * asks, and a valid phrase that is not *this wallet's* gets `forgotpin3`.
+     * A blank field gets the restore arc's copy. Anything else that is not *this wallet's*
+     * phrase, a mistyped word included, gets `forgotpin3`, as on iOS: the restore arc's
+     * advice to take a fresh backup is no use to someone who is locked out.
      */
     fun submitResetPhrase(words: List<String>) {
         if (_uiState.value.busy) return
@@ -306,24 +304,19 @@ class UnlockViewModel @Inject constructor(
         val mnemonic = when (val entry = SeedPhraseEntry.check(words)) {
             is PhraseEntry.Accepted -> entry.mnemonic
             PhraseEntry.Incomplete -> {
-                showAlert(SignupStrings.INCOMPLETE_PHRASE, SignupStrings.INCOMPLETE_PHRASE_2)
+                showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
                 return
             }
-            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> {
-                showAlert(SignupStrings.INVALID_PHRASE, SignupStrings.INVALID_PHRASE_2)
-                return
-            }
+            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> null
         }
 
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
-            if (!wallet.holdsSeed(mnemonic)) {
+            val error = phraseError(mnemonic)
+            if (error != null) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
-                    alert = UnlockAlert.Message(
-                        UnlockStrings.FORGOT_PIN,
-                        UnlockStrings.FORGOT_PIN_3,
-                    ),
+                    alert = UnlockAlert.Message(SignupStrings.OOPS, error),
                 )
                 return@launch
             }
@@ -332,7 +325,18 @@ class UnlockViewModel @Inject constructor(
         }
     }
 
+    private suspend fun phraseError(mnemonic: Mnemonic?): String? = try {
+        when {
+            mnemonic != null && wallet.holdsSeed(mnemonic) -> null
+            wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
+            else -> UnlockStrings.NO_WALLET_ON_DEVICE
+        }
+    } catch (e: WalletStorageException) {
+        UnlockStrings.WALLET_UNREADABLE_2
+    }
+
     fun submitFirstPin(pin: String) {
+        if (_uiState.value.busy) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -342,6 +346,7 @@ class UnlockViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = UnlockStep.ResetPinSet)
     }
@@ -386,8 +391,8 @@ class UnlockViewModel @Inject constructor(
                 _uiState.value = UnlockUiState(
                     step = UnlockStep.ResetPhrase,
                     alert = UnlockAlert.Message(
-                        UnlockStrings.FORGOT_PIN,
-                        UnlockStrings.FORGOT_PIN_3,
+                        SignupStrings.OOPS,
+                        phraseError(mnemonic) ?: UnlockStrings.FORGOT_PIN_3,
                     ),
                 )
             } catch (e: WalletStorageException) {
