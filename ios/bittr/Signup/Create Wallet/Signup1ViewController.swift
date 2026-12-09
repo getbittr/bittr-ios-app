@@ -108,8 +108,11 @@ class Signup1ViewController: UIViewController {
             } catch {
                 self.createWalletButton.isEnabled = true
                 self.restoreButton.isEnabled = true
-                let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "mnemonicsavefail"
-                self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                if error as? CacheManager.WalletCreationError == .walletExists {
+                    self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "walletexists"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                } else {
+                    self.signupVC?.coreVC?.showKeychainUnavailableAlert(retry: { self.nextButtonTapped(sender) })
+                }
                 return
             }
 

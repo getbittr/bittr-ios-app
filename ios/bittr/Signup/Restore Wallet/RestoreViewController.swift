@@ -255,7 +255,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
                 currentMnemonic = try CacheManager.readMnemonic()
             } catch {
                 Log.info("Keychain cannot be read.")
-                self.resetWithError(Language.getWord(withID: "keychainunavailable"))
+                self.resetWithKeychainUnavailable(sender)
                 return
             }
             guard let currentMnemonic else {
@@ -289,7 +289,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
                 self.resetWithError(Language.getWord(withID: "walletexists"))
                 return
             } catch {
-                self.resetWithError(Language.getWord(withID: "keychainunavailable"))
+                self.resetWithKeychainUnavailable(sender)
                 return
             }
             self.signupVC?.mnemonicAwaitingPin = enteredMnemonic
@@ -307,6 +307,12 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
         self.restoreButtonSpinner.stopAnimating()
         self.restoreButtonText.alpha = 1
         self.showAlert(title: Language.getWord(withID: "oops"), message: message, buttons: [.dismiss(Language.getWord(withID: "okay"))])
+    }
+    
+    func resetWithKeychainUnavailable(_ sender:UIButton) {
+        self.restoreButtonSpinner.stopAnimating()
+        self.restoreButtonText.alpha = 1
+        self.coreVC?.showKeychainUnavailableAlert(retry: { self.restoreButtonTapped(sender) })
     }
     
     @IBAction func backButtonTapped(_ sender: UIButton) {
