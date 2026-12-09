@@ -375,6 +375,51 @@ class SeedWalletServiceTest {
         assertFalse(service.unlock("1234"))
 
         assertEquals(0, service.failedUnlockAttempts())
+        assertEquals(WalletState.Uninitialized, service.state.value)
+    }
+
+    @Test
+    fun `a PIN record of the wrong size counts as missing`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store, hasLightningState = { false })
+        service.createWallet()
+        service.setPin("1234")
+        store.write(SeedWalletService.KEY_PIN, ByteArray(3))
+
+        assertFalse(service.unlock("1234"))
+        assertEquals(0, service.failedUnlockAttempts())
+        assertEquals(WalletState.PinMissing, service.state.value)
+    }
+
+    @Test
+    fun `a PIN that cannot be read is not a wrong PIN`() = runTest {
+        val store = FakeStore()
+        SeedWalletService(store, hasLightningState = { false }).apply { createWallet(); setPin("1234") }
+        val service = SeedWalletService(store, hasLightningState = { false })
+
+        store.failReadsFor = setOf(SeedWalletService.KEY_PIN)
+        assertFails<WalletStorageException> { service.unlock("1234") }
+        assertEquals(0, service.failedUnlockAttempts())
+        assertEquals(WalletState.Locked, service.state.value)
+
+        store.failReadsFor = emptySet()
+        assertTrue(service.unlock("1234"))
+    }
+
+    @Test
+    fun `a PIN that is gone when one is entered is missing, not wrong`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store, hasLightningState = { false })
+        val mnemonic = service.createWallet()
+        service.setPin("1234")
+        store.remove(SeedWalletService.KEY_PIN)
+
+        assertFalse(service.unlock("1234"))
+        assertEquals(0, service.failedUnlockAttempts())
+        assertEquals(WalletState.PinMissing, service.state.value)
+
+        service.resetPin(mnemonic, "5678")
+        assertEquals(WalletState.Ready, service.state.value)
     }
 
     @Test
