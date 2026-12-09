@@ -338,15 +338,7 @@
       },
       "why": "The keyboard accessory Done (UITextField+done, SendVCTextFields, SwapVCLanguage) — app copy, not the iOS keyboard's own button.",
       "flows": [
-        "shared/flows/features/evil_boltz_wrong_address.yaml",
-        "shared/flows/features/receive_invoice.yaml",
-        "shared/flows/features/receive_onchain.yaml",
-        "shared/flows/features/send_lightning.yaml",
-        "shared/flows/features/send_onchain.yaml",
-        "shared/flows/features/send_onchain_all.yaml",
-        "shared/flows/features/send_swap_suggestion_onchain.yaml",
-        "shared/flows/features/swap.yaml",
-        "shared/flows/helpers/swap_leg1.yaml"
+        "shared/flows/helpers/amount_done.yaml"
       ]
     },
     {
@@ -540,6 +532,24 @@
       "why": "The in-app rendering of the payload header_text above.",
       "flows": [
         "shared/flows/features/notification_information.yaml"
+      ]
+    },
+    {
+      "matcher": "buy bitcoin",
+      "class": "copy",
+      "keys": [
+        "buybitcoin"
+      ],
+      "texts": {
+        "buybitcoin": "buy bitcoin"
+      },
+      "why": "header.titleLabel on the Buy screen, asserted after tapping home.buyButton to confirm Buy opened.",
+      "flows": [
+        "shared/flows/features/buy_incoming.yaml",
+        "shared/flows/features/buy_signup.yaml",
+        "shared/flows/features/buy_signup_no_notifications.yaml",
+        "shared/flows/features/payment_mode.yaml",
+        "shared/flows/helpers/ensure_bittr_channel.yaml"
       ]
     },
     {
