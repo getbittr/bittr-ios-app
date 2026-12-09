@@ -36,6 +36,7 @@ class SignupViewController: UIViewController {
     var allContainerViews = [UIView]()
     var embedViewIdentifiers = ["Restore3", "Restore2", "Restore", "Signup1", "Signup2", "Signup3", "Signup4", "Signup5", "Signup6", "Signup7", "Transfer1", "Transfer15", "Transfer2", "Transfer3"]
     var enteredPin = ""
+    var mnemonicAwaitingPin:String?
     var currentIbanID = ""
     var animateTransition = true
     
@@ -170,16 +171,12 @@ class SignupViewController: UIViewController {
     }
     
     // The new wallet's mnemonic words, or nil after telling the user why they can't be shown.
-    func newMnemonicWords(retry: @escaping () -> Void) -> [String]? {
-        do {
-            if let words = try CacheManager.readMnemonic()?.components(separatedBy: " "), words.count == 12 {
-                return words
-            }
-            // Without a mnemonic, wallet creation has to start over.
-            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.action(Language.getWord(withID: "okay")) { self.moveToPage(3, checkConnection: false) }])
-        } catch {
-            self.coreVC?.showKeychainUnavailableAlert(retry: retry)
+    func newMnemonicWords() -> [String]? {
+        if let words = self.mnemonicAwaitingPin?.components(separatedBy: " "), words.count == 12 {
+            return words
         }
+        // Without a mnemonic, wallet creation has to start over.
+        self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.action(Language.getWord(withID: "okay")) { self.moveToPage(3, checkConnection: false) }])
         return nil
     }
     

@@ -77,7 +77,7 @@ class Signup3ViewController: UIViewController {
     }
     
     func setMnemonic() {
-        guard let actualMnemonic = self.signupVC?.newMnemonicWords(retry: { self.setMnemonic() }) else { return }
+        guard let actualMnemonic = self.signupVC?.newMnemonicWords() else { return }
         
         for (index, eachWord) in actualMnemonic.enumerated() {
             

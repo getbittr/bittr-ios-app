@@ -256,9 +256,8 @@ class BitcoinManager {
     func getNewMnemonic() throws -> String {
         // New mnemonic.
         Log.info("Creating a new mnemonic.")
-        let newMnemonic:String = LDKNode.generateEntropyMnemonic(wordCount: .words12).description
-        try CacheManager.storeMnemonicAwaitingPin(newMnemonic)
-        return newMnemonic
+        try CacheManager.ensureNoWalletExists()
+        return LDKNode.generateEntropyMnemonic(wordCount: .words12).description
     }
     
     func didGetLatestBlockHeight() async -> Bool {
