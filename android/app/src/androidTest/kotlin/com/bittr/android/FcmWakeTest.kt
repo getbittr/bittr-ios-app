@@ -168,8 +168,7 @@ class FcmWakeTest {
     @Test
     fun aWakeMessageReachesTheWalletStart() = runBlockingOnDevice {
         val wallet = graph.walletService()
-        wallet.createWallet()
-        wallet.setPin(PIN)
+        wallet.storeWallet(wallet.newMnemonic(), PIN)
         assertNotEquals(
             "The planted wallet did not leave WalletState.Uninitialized, so the wake below " +
                 "would be refused for want of a wallet rather than accepted.",
@@ -214,8 +213,7 @@ class FcmWakeTest {
         // those would otherwise put a permanent foreground notification in front
         // of the user.
         val wallet = graph.walletService()
-        wallet.createWallet()
-        wallet.setPin(PIN)
+        wallet.storeWallet(wallet.newMnemonic(), PIN)
 
         val outcome = WalletWake.deliver(
             context,

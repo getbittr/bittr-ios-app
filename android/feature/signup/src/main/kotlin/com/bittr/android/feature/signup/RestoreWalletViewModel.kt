@@ -2,6 +2,7 @@ package com.bittr.android.feature.signup
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletStorageException
@@ -41,12 +42,9 @@ data class RestoreWalletUiState(
  * the system writes that to disk on process death, so routing between the field
  * screen and the PIN screens would persist someone's seed in cleartext.
  *
- * This arc goes one further than the create arc and never holds the phrase at all.
- * It is read out of the fields, checked, handed to [WalletService.restoreWallet] and
- * dropped inside [submitPhrase] — nothing downstream needs it, so the window in which
- * it exists outside the Keystore is one function call rather than three screens. It
- * is deliberately not in [RestoreWalletUiState] either: UI state is the thing a
- * Compose tooling inspector will happily print.
+ * The checked phrase is held until the PIN is confirmed, and [WalletService.storeWallet]
+ * stores the two together. It is deliberately not in [RestoreWalletUiState]: UI state is
+ * the thing a Compose tooling inspector will happily print.
  *
  * ### Three differences from the create arc, all of them deliberate
  *
@@ -69,11 +67,12 @@ class RestoreWalletViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(RestoreWalletUiState())
     val uiState: StateFlow<RestoreWalletUiState> = _uiState.asStateFlow()
 
+    private var mnemonic: Mnemonic? = null
     private var firstPin: String? = null
     private var leaving = false
 
     /**
-     * Check the twelve typed words and, if they are a phrase, store them.
+     * Check the twelve typed words and, if they are a phrase, keep them for [submitConfirmationPin].
      *
      * **Both invalid cases carry the same copy, on purpose.** iOS runs one gate here
      * (`BitcoinManager.isValidMnemonic`) and shows one alert, and a mistyped word and
@@ -84,7 +83,7 @@ class RestoreWalletViewModel @Inject constructor(
     fun submitPhrase(words: List<String>) {
         if (_uiState.value.busy || leaving) return
 
-        val mnemonic = when (val entry = SeedPhraseEntry.check(words)) {
+        val entered = when (val entry = SeedPhraseEntry.check(words)) {
             is PhraseEntry.Accepted -> entry.mnemonic
             PhraseEntry.Incomplete -> {
                 showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
@@ -99,20 +98,24 @@ class RestoreWalletViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
-                wallet.restoreWallet(mnemonic)
+                wallet.ensureNoWalletExists()
+                mnemonic = entered
                 _uiState.value = _uiState.value.copy(
                     busy = false,
                     step = RestoreWalletStep.PinSet,
                 )
-            } catch (e: WalletStorageException) {
-                // iOS's `mnemonicsavefail` catch: stay on the fields rather than walk
-                // someone through setting a PIN for a seed that is not on the device.
+            } catch (e: WalletExistsException) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
-                    step = RestoreWalletStep.Phrase,
+                    alert = SignupAlert(SignupStrings.OOPS, SignupStrings.WALLET_EXISTS),
+                )
+            } catch (e: WalletStorageException) {
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
                     alert = SignupAlert(
-                        SignupStrings.OOPS,
-                        if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
+                        SignupStrings.WALLET_UNREADABLE,
+                        SignupStrings.WALLET_UNREADABLE_2,
+                        retry = { submitPhrase(words) },
                     ),
                 )
             }
@@ -140,14 +143,14 @@ class RestoreWalletViewModel @Inject constructor(
      *
      * [onDone] rather than a `Done` step: the caller navigates to Home, matching
      * `Restore3.nextButtonTapped` calling `hideSignup`. It runs only after
-     * [WalletService.setPin] has actually succeeded — before that the service still
-     * reports `Uninitialized`, and landing on Home for a wallet the app does not
-     * consider set up would put the user one relaunch away from the recovery phrase again.
+     * [WalletService.storeWallet] has actually succeeded — before that nothing is stored,
+     * and landing on Home for a wallet the app does not have would put the user one
+     * relaunch away from the recovery phrase again.
      *
      * **The wallet is unlocked with the PIN just confirmed**, and the node is started
      * behind Home rather than before it — what `UnlockViewModel` does on a correct
      * PIN, and what `RestoreViewController.swift:306` does with `startWallet()`. iOS finishes Restore3 signed in, and
-     * [WalletService.setPin] alone leaves the wallet `Locked`: correct for the next
+     * [WalletService.storeWallet] alone leaves the wallet `Locked`: correct for the next
      * launch, wrong for this one, because the navigation graph follows the wallet's
      * state and a `Locked` wallet sends it to the PIN pad instead of Home. That is
      * where the first emulator run of `restore_wallet.yaml` ended.
@@ -163,10 +166,17 @@ class RestoreWalletViewModel @Inject constructor(
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.REPEAT_NUMBER)
             return
         }
+        val entered = mnemonic
+        if (entered == null) {
+            firstPin = null
+            _uiState.value = RestoreWalletUiState(alert = SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL))
+            return
+        }
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
-                wallet.setPin(pin)
+                wallet.storeWallet(entered, pin)
+                mnemonic = null
                 wallet.unlock(pin)
                 // Restore3 stays on as the arc leaves, as `hideSignup` slides it away to Home.
                 // Resetting the step here would move the pages back to the phrase while the arc is still
@@ -180,7 +190,10 @@ class RestoreWalletViewModel @Inject constructor(
             } catch (e: WalletStorageException) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
-                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.PIN_SAVE_FAIL),
+                    alert = SignupAlert(
+                        SignupStrings.ERROR,
+                        if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
+                    ),
                 )
             }
         }
@@ -190,15 +203,15 @@ class RestoreWalletViewModel @Inject constructor(
     fun leave(onLeft: () -> Unit) {
         if (_uiState.value.busy || leaving) return
         leaving = true
+        mnemonic = null
         firstPin = null
-        viewModelScope.launch {
-            wallet.discardUnfinishedRestore()
-            onLeft()
-        }
+        onLeft()
     }
 
     fun dismissAlert() {
+        val retry = _uiState.value.alert?.retry
         _uiState.value = _uiState.value.copy(alert = null)
+        retry?.invoke()
     }
 
     private fun showAlert(title: String, message: String) {

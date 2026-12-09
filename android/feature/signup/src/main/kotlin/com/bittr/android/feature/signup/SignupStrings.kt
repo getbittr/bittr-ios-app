@@ -100,11 +100,19 @@ object SignupStrings {
         "There's already a wallet on this device. Please close and reopen the app to open it."
     const val PIN_SAVE_FAIL = "Something went wrong securely saving your PIN. Please try again."
 
+    // `keychainunavailabletitle` / `keychainunavailable`.
+    const val WALLET_UNREADABLE = "Couldn't access your wallet"
+    const val WALLET_UNREADABLE_2 =
+        "We couldn't securely read your wallet just now. This can happen right after unlocking your " +
+            "device or when the phone is busy — your wallet and funds are safe.\n\nPlease tap Try again. " +
+            "Do not delete the app from your phone."
+
     // Shared.
     const val NEXT = "Next"
     const val CONFIRM = "Confirm"
     const val BACK = "Back"
     const val OKAY = "Okay"
+    const val TRY_AGAIN = "Try again"
     const val CONTINUE = "Continue"
     const val SKIP = "Skip"
 

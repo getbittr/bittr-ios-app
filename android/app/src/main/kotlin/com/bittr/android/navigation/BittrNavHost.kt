@@ -314,7 +314,7 @@ fun BittrNavHost(
     // Locked with its back stack restored — Home, say — and no transition to see: a rule keyed on
     // Ready → Locked missed that one and showed the wallet without its PIN. Hence the back stack,
     // not the transition. The signup pages are exempt during onboarding because finishing signup or
-    // restore passes through Locked — `setPin` stores the PIN, then `unlock` with it takes a key
+    // restore passes through Locked — `storeWallet` stores the PIN, then `unlock` with it takes a key
     // derivation's time — and following that threw the user out of onboarding before the Ready page.
     //
     // Once signed in there, a lock asks for the PIN too, with the signup page kept underneath it
