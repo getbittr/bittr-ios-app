@@ -110,6 +110,7 @@ class Signup2ViewController: UIViewController {
     
     @IBAction func backButtonTapped(_ sender: UIButton) {
         self.view.endEditing(true)
+        self.signupVC?.mnemonicAwaitingPin = nil
         self.signupVC?.moveToPage(3)
     }
     

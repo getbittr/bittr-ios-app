@@ -27,11 +27,11 @@ class CacheManager: NSObject {
         for retired in ["cache", "bittraddress", "pin", "mnemonic"] {
             CacheStore.remove(CacheKey<String>(retired))
         }
+        SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "pendingcreation"))
         
         // Remove the secrets from the Keychain.
         SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
         SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "pin"))
-        SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "pendingcreation"))
         
         // Clear the ongoing-swap record and sweep the per-swap refund keys out of the Keychain.
         CacheStore.remove(CacheKeys.ongoingSwap)
@@ -424,9 +424,9 @@ class CacheManager: NSObject {
     static func storeWallet(mnemonic:String, pin:String) throws {
         
         try ensureNoWalletExists()
-        try storeMnemonic(mnemonic)
         
         do {
+            try storeMnemonic(mnemonic)
             try storePin(pin: pin)
         } catch {
             SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))

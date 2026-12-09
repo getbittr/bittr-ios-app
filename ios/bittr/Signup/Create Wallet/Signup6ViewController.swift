@@ -14,6 +14,7 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
     weak var signupVC:SignupViewController?
     
     var previousPIN:String?
+    private var walletIsStored = false
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,6 +35,8 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
     
     func nextButtonTapped(enteredPin:String) {
         
+        guard !self.walletIsStored else { return }
+        
         // Check whether the confirmed pin is correct.
         
         self.setPreviousPin()
@@ -45,10 +48,11 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
                 do {
                     try CacheManager.storeWallet(mnemonic: mnemonic, pin: actualPreviousPin)
                 } catch {
-                    let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "pinsavefail"
+                    let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "mnemonicsavefail"
                     self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     return
                 }
+                self.walletIsStored = true
                 self.signupVC?.mnemonicAwaitingPin = nil
                 
                 self.signupVC?.coreVC?.didSignIn()
