@@ -25,9 +25,9 @@ enum class CreateWalletStep {
     /**
      * `Signup2ViewController` — the two statements the user confirms.
      *
-     * Before this step nothing irreversible has happened; after it a seed exists. It
-     * is the last point at which "if you lose your backup your bitcoin is gone" can
-     * be told to someone who has not yet been given anything to lose.
+     * After this step the user is shown a phrase. It is the last point at which "if you
+     * lose your backup your bitcoin is gone" can be told to someone who has not yet been
+     * given anything to lose.
      */
     Confirm,
 
@@ -57,7 +57,8 @@ enum class CreateWalletStep {
  * assertion however right its copy is. Null where iOS shows the alert without an id.
  * An alert with [retry] shows Try again instead of Okay, and runs it when dismissed.
  */
-data class SignupAlert(
+// Not a data class: a repeated failure is a new alert, with its own card.
+class SignupAlert(
     val title: String,
     val message: String,
     val tag: String? = null,
@@ -116,7 +117,6 @@ class CreateWalletViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.Start)
     }
 
-    // Generates the phrase and shows it; it is stored with the PIN in [submitConfirmationPin].
     fun generatePhrase() {
         // A tap may still land while the page slides away after Cancel.
         if (_uiState.value.busy || _uiState.value.step != CreateWalletStep.Confirm) return
@@ -233,25 +233,6 @@ class CreateWalletViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 wallet.storeWallet(mnemonic, pin)
-                // Signed in, as iOS is on Signup7: unlock with the PIN just confirmed, as
-                // `UnlockViewModel` does. `storeWallet` alone leaves it `Locked`, and the
-                // navigation graph follows that state to the PIN pad.
-                wallet.unlock(pin)
-                firstPin = null
-                // Still busy, so a tap on the Confirm page as it slides away does nothing.
-                _uiState.value = _uiState.value.copy(
-                    step = CreateWalletStep.Ready,
-                    // The words have served their purpose; drop the reference here
-                    // rather than carrying them into the Ready screen.
-                    mnemonic = null,
-                    challenge = null,
-                )
-                // Behind the Ready screen, not before it — `Signup6ViewController.swift:56`
-                // calls `startWallet()` and moves on. Awaiting it here held the PIN pad
-                // for as long as a node start takes. Cancelled when this ViewModel is
-                // cleared, which `WalletNodeHost.start` is built for: the start itself
-                // runs in the host's own scope and only the waiting stops.
-                launch { wallet.start() }
             } catch (e: WalletStorageException) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
@@ -260,7 +241,25 @@ class CreateWalletViewModel @Inject constructor(
                         if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
                     ),
                 )
+                return@launch
             }
+            // Signed in, as iOS is on Signup7. If this fails the wallet stays Locked, and the PIN pad opens it.
+            runCatching { wallet.unlock(pin) }
+            firstPin = null
+            // Still busy, so a tap on the Confirm page as it slides away does nothing.
+            _uiState.value = _uiState.value.copy(
+                step = CreateWalletStep.Ready,
+                // The words have served their purpose; drop the reference here
+                // rather than carrying them into the Ready screen.
+                mnemonic = null,
+                challenge = null,
+            )
+            // Behind the Ready screen, not before it — `Signup6ViewController.swift:56`
+            // calls `startWallet()` and moves on. Awaiting it here held the PIN pad
+            // for as long as a node start takes. Cancelled when this ViewModel is
+            // cleared, which `WalletNodeHost.start` is built for: the start itself
+            // runs in the host's own scope and only the waiting stops.
+            launch { wallet.start() }
         }
     }
 

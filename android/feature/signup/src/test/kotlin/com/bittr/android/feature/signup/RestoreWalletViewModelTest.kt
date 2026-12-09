@@ -76,7 +76,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2).words(), vm.uiState.value.alert.words())
         assertFalse(
             "A rejected phrase must never reach the Keystore",
             store.contains(SeedWalletService.KEY_SEED),
@@ -94,7 +94,7 @@ class RestoreWalletViewModelTest {
             advanceUntilIdle()
 
             assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-            assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2), vm.uiState.value.alert)
+            assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2).words(), vm.uiState.value.alert.words())
             assertFalse(store.contains(SeedWalletService.KEY_SEED))
         }
 
@@ -106,7 +106,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2).words(), vm.uiState.value.alert.words())
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
@@ -125,7 +125,7 @@ class RestoreWalletViewModelTest {
         badChecksum.submitPhrase(List(12) { "abandon" })
         advanceUntilIdle()
 
-        assertEquals(badWord.uiState.value.alert, badChecksum.uiState.value.alert)
+        assertEquals(badWord.uiState.value.alert.words(), badChecksum.uiState.value.alert.words())
     }
 
     @Test
@@ -135,7 +135,7 @@ class RestoreWalletViewModelTest {
         vm.submitPhrase(flowPhrase.toMutableList().apply { this[5] = "" })
         advanceUntilIdle()
 
-        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2).words(), vm.uiState.value.alert.words())
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
     }
 
@@ -259,7 +259,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.WALLET_EXISTS), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.OOPS, SignupStrings.WALLET_EXISTS).words(), vm.uiState.value.alert.words())
     }
 
     @Test
@@ -296,7 +296,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RestoreWalletStep.PinConfirm, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
         assertFalse(vm.uiState.value.busy)
         assertFalse(finished)
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
@@ -314,12 +314,12 @@ class RestoreWalletViewModelTest {
 
         assertFalse(finished)
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
     @Test
-    fun `leaving before the PIN is set stores nothing`() = runTest(dispatcher) {
+    fun `leaving before the PIN is set drops the phrase`() = runTest(dispatcher) {
         val (vm, store) = viewModel()
         vm.submitPhrase(flowPhrase)
         advanceUntilIdle()
@@ -329,8 +329,12 @@ class RestoreWalletViewModelTest {
         vm.leave { left++ }
         vm.submitPhrase(flowPhrase)
         advanceUntilIdle()
+        vm.submitFirstPin("1234")
+        vm.submitConfirmationPin("1234") {}
+        advanceUntilIdle()
 
         assertEquals(1, left)
+        assertEquals(SignupStrings.MNEMONIC_SAVE_FAIL, vm.uiState.value.alert?.message)
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 

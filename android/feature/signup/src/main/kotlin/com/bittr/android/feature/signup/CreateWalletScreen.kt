@@ -55,6 +55,7 @@ fun CreateWalletScreen(
             // The alert's own id goes on the card, as iOS's `showAlert(id:)` does —
             // BittrAlertDialog publishes it through exposeTestTags.
             modifier = if (alert.tag != null) Modifier.testTag(alert.tag) else Modifier,
+            identity = alert,
         )
     }
 

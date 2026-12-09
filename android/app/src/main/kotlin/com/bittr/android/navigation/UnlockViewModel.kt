@@ -160,7 +160,8 @@ class UnlockViewModel @Inject constructor(
 
     private var provenSeed: Mnemonic? = null
     private var firstPin: String? = null
-    private var unreadPin: String? = null
+    // What Try again on [UnlockAlert.WalletUnreadable] runs.
+    private var retryUnread: ((onUnlocked: () -> Unit) -> Unit)? = null
 
     /**
      * `CoreViewController.checkWalletRemoval` — run when the gate appears.
@@ -204,7 +205,7 @@ class UnlockViewModel @Inject constructor(
                 wallet.unlock(pin)
             } catch (e: WalletStorageException) {
                 // A PIN that can't be read is not a wrong PIN.
-                unreadPin = pin
+                retryUnread = { submitPin(pin, it) }
                 _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
                 return@launch
             }
@@ -246,11 +247,11 @@ class UnlockViewModel @Inject constructor(
         }
     }
 
-    fun retryPin(onUnlocked: () -> Unit) {
-        val pin = unreadPin ?: return
-        unreadPin = null
+    fun retry(onUnlocked: () -> Unit) {
+        val retry = retryUnread ?: return
+        retryUnread = null
         dismissAlert()
-        submitPin(pin, onUnlocked)
+        retry(onUnlocked)
     }
 
     /**
@@ -312,7 +313,13 @@ class UnlockViewModel @Inject constructor(
 
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
-            val error = phraseError(mnemonic)
+            val error = try {
+                phraseError(mnemonic)
+            } catch (e: WalletStorageException) {
+                retryUnread = { submitResetPhrase(words) }
+                _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
+                return@launch
+            }
             if (error != null) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
@@ -325,14 +332,10 @@ class UnlockViewModel @Inject constructor(
         }
     }
 
-    private suspend fun phraseError(mnemonic: Mnemonic?): String? = try {
-        when {
-            mnemonic != null && wallet.holdsSeed(mnemonic) -> null
-            wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
-            else -> UnlockStrings.NO_WALLET_ON_DEVICE
-        }
-    } catch (e: WalletStorageException) {
-        UnlockStrings.WALLET_UNREADABLE_2
+    private suspend fun phraseError(mnemonic: Mnemonic?): String? = when {
+        mnemonic != null && wallet.holdsSeed(mnemonic) -> null
+        wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
+        else -> UnlockStrings.NO_WALLET_ON_DEVICE
     }
 
     fun submitFirstPin(pin: String) {
@@ -392,7 +395,8 @@ class UnlockViewModel @Inject constructor(
                     step = UnlockStep.ResetPhrase,
                     alert = UnlockAlert.Message(
                         SignupStrings.OOPS,
-                        phraseError(mnemonic) ?: UnlockStrings.FORGOT_PIN_3,
+                        runCatching { phraseError(mnemonic) }.getOrElse { UnlockStrings.WALLET_UNREADABLE_2 }
+                            ?: UnlockStrings.FORGOT_PIN_3,
                     ),
                 )
             } catch (e: WalletStorageException) {

@@ -30,6 +30,7 @@ import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
+import com.bittr.android.navigation.UnlockAlert
 import com.bittr.android.navigation.UnlockScreen
 import com.bittr.android.navigation.UnlockStep
 import com.bittr.android.navigation.UnlockStrings
@@ -501,11 +502,9 @@ class PinGateFlowTest {
 
         store.failReads = true
         assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel))
+        assertTrue(viewModel.uiState.value.alert is UnlockAlert.WalletUnreadable)
         store.failReads = false
-        composeRule.runOnUiThread {
-            viewModel.dismissAlert()
-            viewModel.submitResetPhrase(flowWords)
-        }
+        composeRule.runOnUiThread { viewModel.retry {} }
 
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.step == UnlockStep.ResetPinSet }
     }
@@ -588,13 +587,13 @@ class PinGateFlowTest {
         composeRule.runOnUiThread { viewModel.dismissAlert() }
         store.failReads = true
         assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel, mistyped))
+        assertTrue(viewModel.uiState.value.alert is UnlockAlert.WalletUnreadable)
     }
 
     private fun resetPhraseError(viewModel: UnlockViewModel, words: List<String> = flowWords): String? {
         composeRule.runOnUiThread { viewModel.submitResetPhrase(words) }
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.alert != null }
         assertFalse(viewModel.uiState.value.busy)
-        assertEquals(SignupStrings.OOPS, viewModel.uiState.value.alert?.title)
         return viewModel.uiState.value.alert?.message
     }
 

@@ -68,6 +68,8 @@ class RestoreWalletViewModel @Inject constructor(
     val uiState: StateFlow<RestoreWalletUiState> = _uiState.asStateFlow()
 
     private var mnemonic: Mnemonic? = null
+    // Kept here for Try again, rather than in the alert, which is UI state.
+    private var unreadWords: List<String>? = null
     private var firstPin: String? = null
     private var leaving = false
 
@@ -110,16 +112,23 @@ class RestoreWalletViewModel @Inject constructor(
                     alert = SignupAlert(SignupStrings.OOPS, SignupStrings.WALLET_EXISTS),
                 )
             } catch (e: WalletStorageException) {
+                unreadWords = words
                 _uiState.value = _uiState.value.copy(
                     busy = false,
                     alert = SignupAlert(
                         SignupStrings.WALLET_UNREADABLE,
                         SignupStrings.WALLET_UNREADABLE_2,
-                        retry = { submitPhrase(words) },
+                        retry = ::retryPhrase,
                     ),
                 )
             }
         }
+    }
+
+    private fun retryPhrase() {
+        val words = unreadWords ?: return
+        unreadWords = null
+        submitPhrase(words)
     }
 
     fun submitFirstPin(pin: String) {
@@ -176,17 +185,6 @@ class RestoreWalletViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 wallet.storeWallet(entered, pin)
-                mnemonic = null
-                wallet.unlock(pin)
-                // Restore3 stays on as the arc leaves, as `hideSignup` slides it away to Home.
-                // Resetting the step here would move the pages back to the phrase while the arc is still
-                // on screen, sliding them across under the slide up to Home. Still busy, so a
-                // second Confirm during the slide does nothing.
-                firstPin = null
-                onDone()
-                // Cancelled when this ViewModel is cleared; the start itself runs in
-                // `WalletNodeHost`'s own scope and only the waiting stops.
-                launch { wallet.start() }
             } catch (e: WalletStorageException) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
@@ -195,7 +193,20 @@ class RestoreWalletViewModel @Inject constructor(
                         if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
                     ),
                 )
+                return@launch
             }
+            mnemonic = null
+            // If this fails the wallet stays Locked, and the PIN pad opens it.
+            runCatching { wallet.unlock(pin) }
+            // Restore3 stays on as the arc leaves, as `hideSignup` slides it away to Home.
+            // Resetting the step here would move the pages back to the phrase while the arc is still
+            // on screen, sliding them across under the slide up to Home. Still busy, so a
+            // second Confirm during the slide does nothing.
+            firstPin = null
+            onDone()
+            // Cancelled when this ViewModel is cleared; the start itself runs in
+            // `WalletNodeHost`'s own scope and only the waiting stops.
+            launch { wallet.start() }
         }
     }
 
@@ -204,6 +215,7 @@ class RestoreWalletViewModel @Inject constructor(
         if (_uiState.value.busy || leaving) return
         leaving = true
         mnemonic = null
+        unreadWords = null
         firstPin = null
         onLeft()
     }

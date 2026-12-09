@@ -310,7 +310,7 @@ class CreateWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.WALLET_EXISTS), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.WALLET_EXISTS).words(), vm.uiState.value.alert.words())
     }
 
     @Test
@@ -360,12 +360,35 @@ class CreateWalletViewModelTest {
             vm.submitConfirmationPin("4821")
             advanceUntilIdle()
             assertEquals(CreateWalletStep.PinConfirm, vm.uiState.value.step)
-            assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL), vm.uiState.value.alert)
+            assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
             assertFalse(vm.uiState.value.busy)
             vm.dismissAlert()
         }
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
         assertFalse(store.contains(SeedWalletService.KEY_PIN))
+    }
+
+    @Test
+    fun `a stored wallet that cannot be unlocked still finishes setup`() = runTest {
+        val inner = FakeStore()
+        val store = object : SecureStore by inner {
+            override fun read(key: String): ByteArray? =
+                if (key == SeedWalletService.KEY_PIN) throw WalletStorageException("Injected read failure") else inner.read(key)
+        }
+        val (vm, _) = viewModel(store)
+        vm.startCreate()
+        vm.generatePhrase()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        vm.submitConfirmationPin("4821")
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+        assertNull(vm.uiState.value.alert)
+        assertTrue(inner.contains(SeedWalletService.KEY_SEED))
     }
 
     @Test
@@ -378,7 +401,7 @@ class CreateWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL), vm.uiState.value.alert)
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
