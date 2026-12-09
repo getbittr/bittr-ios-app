@@ -590,6 +590,48 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `the lock closes an alert, and its payout asks again after the unlock`() {
+        unlockAndSync()
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        assertEquals(PushStrings.BITTR_PAYOUT, state.alert?.title)
+
+        walletState.value = WalletState.Locked
+        assertNull(state.alert)
+        assertTrue(requests.isEmpty())
+
+        walletState.value = WalletState.Ready
+        assertEquals(PushStrings.BITTR_PAYOUT, state.alert?.title)
+    }
+
+    @Test
+    fun `a channel-full choice made over the PIN pad waits for the unlock`() {
+        unlockAndSync()
+        reply = HttpResponse(
+            200,
+            """{"success":false,"error":"Channel full.","error_code":"CHANNEL_FULL","suggested_swap_amount":"60000"}""",
+        )
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        walletState.value = WalletState.Locked
+        replyHeld = null
+        held.complete(Unit)
+        val full = state.alert!!
+        assertEquals(PushStrings.INSUFFICIENT_FUNDS, full.title)
+
+        coordinator.onAlertButton(full.buttons[1])
+        assertNull("no swap screen and no other alert over the PIN pad", state.alert)
+        coordinator.onAlertButton(full.buttons[0])
+        assertEquals(0, requests.count { "/payout/onchain" in it.url })
+
+        reply = HttpResponse(200, """{"success":true}""")
+        walletState.value = WalletState.Ready
+        assertEquals(1, requests.count { "/payout/onchain" in it.url })
+        assertEquals(PushStrings.ONCHAIN_PAYOUT_SCHEDULED, state.alert?.title)
+    }
+
+    @Test
     fun `a full channel offers on-chain or a swap, and on-chain schedules the payout`() {
         unlockAndSync()
         reply = HttpResponse(

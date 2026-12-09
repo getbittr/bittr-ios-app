@@ -133,6 +133,7 @@ extension CoreViewController {
         self.hideSettings()
         
         self.holdLoadingUntilSignIn()
+        self.hideAlertOnOwnView()
         
         // Prepare and show PinVC.
         self.pinVC?.clearPinField()
