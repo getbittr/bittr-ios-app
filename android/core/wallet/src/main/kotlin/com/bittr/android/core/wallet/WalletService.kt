@@ -51,8 +51,7 @@ interface WalletService {
      * that is the platform's job, and on Android it is an Android Keystore key. The
      * implementation stores a verifier it can check [unlock] against, never the PIN.
      *
-     * If the PIN can't be stored, the mnemonic is removed again. Entering the stored phrase
-     * again for a wallet whose PIN is missing stores only the PIN. Wiping a funded wallet is
+     * If the PIN can't be stored, the mnemonic is removed again. Wiping a funded wallet is
      * `removeWalletButton`'s job and it asks first — see BIT-7.
      *
      * @throws IllegalArgumentException if [pin] is not 4–8 digits, matching the iOS
@@ -240,7 +239,7 @@ interface SecureStore {
 /**
  * Secure storage failed.
  *
- * Signup surfaces this as the iOS `mnemonicsavefail` or `pinsavefail` alert and refuses to advance.
+ * Signup surfaces this as the iOS `mnemonicsavefail` alert, a PIN reset as `pinsavefail`, and neither advances.
  * The message is for logs; it must never carry key material.
  */
 open class WalletStorageException(message: String, cause: Throwable? = null) :

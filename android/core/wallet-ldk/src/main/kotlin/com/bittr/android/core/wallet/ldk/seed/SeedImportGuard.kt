@@ -89,13 +89,9 @@ class SeedImportGuard(
      * Keeps it, quarantines it, or finds nothing, without asking the vault
      * first.
      *
-     * For a caller that *replaces* the seed on purpose — the app's create and
-     * restore, where `SeedWalletService` writes the phrase itself and the vault
-     * can already answer `Present`, for the new seed or an unfinished one. There
-     * [prepareForImport]'s early return would keep the previous wallet's state
-     * live under the new seed, which is exactly what this class exists to
-     * stop. The caller owns the ordering argument that [SeedImporter] makes
-     * here: see `NodeBackedWalletService.storeWallet`.
+     * For the app's create and restore, where `SeedWalletService` writes the
+     * phrase itself, after this has run. The caller owns the ordering argument
+     * that [SeedImporter] makes here: see `NodeBackedWalletService.storeWallet`.
      */
     fun prepareStateFor(mnemonic: String): SeedImportDecision {
         val digest = SeedDiscriminator.compute(Bip84Account.accountXpub(mnemonic, mainnet))
@@ -132,7 +128,7 @@ class SeedImportGuard(
     /**
      * Record the discriminator for the seed being imported.
      *
-     * [SeedImporter] calls it after the blob write, the app's restore before it.
+     * [SeedImporter] calls it after the blob write, the app's create and restore before it.
      * A seed write that then fails leaves this seed's discriminator behind.
      *
      * A failure here is *not* fatal: an unwritten discriminator reads as `absent`, which quarantines on the next import —

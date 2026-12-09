@@ -337,6 +337,11 @@ yet shown to the user; iOS's `didQuarantineForeignState` isn't read by any scree
 runs the guard first. `createWallet` quarantines any Lightning state first, since a new seed never owns it, and
 runs the guard afterwards to record the discriminator. Since `4a69d49e`, removal quarantines the state too.
 
+**Changed 2026-12-09, with the iOS change that keeps a new mnemonic in memory until its PIN is set.** No seed is
+written before its PIN, so `createWallet` and `restoreWallet` are replaced by `storeWallet`, which stores both
+together. `NodeBackedWalletService.storeWallet` takes the node down, runs the guard on the phrase, and then writes
+the seed: state that is this seed's is kept, anything else is quarantined, for a new phrase as for a restored one.
+
 ## 38. Design review, pass 1 — where the build departs from the review
 
 **2026-09-18.** Claude Design compared the Android build with its Android proposal (`Bittr Android
@@ -770,8 +775,6 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   Android keeps the process running behind a closed app. A rotation doesn't repeat it.
 - **The signup pages are blocked for such a wallet**, also when Android restores an old back stack, because
   signup could replace its seed.
-- **Creating or restoring is refused while a wallet is on the device.** Both move the node state aside first,
-  which would cut a finished wallet off from its channels.
 
 ## 59. The wallet's start, where Android differs from iOS PR #135
 

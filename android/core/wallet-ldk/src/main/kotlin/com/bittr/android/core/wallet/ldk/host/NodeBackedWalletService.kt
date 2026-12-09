@@ -34,9 +34,9 @@ import kotlinx.coroutines.flow.StateFlow
  * ## The five overrides
  *
  * [start] and [stop] are the issue. [removeWallet] is the ordering the issue
- * asks about, and it is the one with a rule worth stating. [newMnemonic] and
- * [storeWallet] put a new seed on the device, and the node state already
- * there may belong to the one before it.
+ * asks about, and it is the one with a rule worth stating. [storeWallet] puts
+ * a new seed on the device, and the node state already there may belong to the
+ * one before it. [newMnemonic] refuses while a wallet is stored.
  *
  * Proved by `NodeBackedWalletServiceTest`.
  */

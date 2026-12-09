@@ -101,11 +101,6 @@ class SeedWalletServiceTest {
         assertTrue(service.holdsSeed(SOME_OTHER_PHRASE))
     }
 
-    /**
-     * The iOS `Signup1` contract: if the seed cannot be stored, the arc stops. A user
-     * who is walked through backing up a phrase that was never written to the device
-     * has a wallet that vanishes on the next launch.
-     */
     @Test
     fun `a seed that cannot be stored leaves nothing behind`() = runTest {
         val store = FakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED))
@@ -127,6 +122,21 @@ class SeedWalletServiceTest {
         assertEquals(emptySet<String>(), store.values.keys)
         assertEquals(WalletState.Uninitialized, service.state.value)
         assertEquals(WalletState.Uninitialized, SeedWalletService(store).state.value)
+    }
+
+    @Test
+    fun `a seed that cannot be removed again is left without its PIN`() = runTest {
+        val store = FakeStore(
+            failWritesFor = setOf(SeedWalletService.KEY_PIN),
+            failRemovesFor = setOf(SeedWalletService.KEY_SEED),
+        )
+        val service = SeedWalletService(store)
+
+        val thrown = assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "1234") }
+
+        assertTrue(thrown.message!!.contains(SeedWalletService.KEY_PIN))
+        assertEquals(setOf(SeedWalletService.KEY_SEED), store.values.keys)
+        assertEquals(WalletState.PinMissing, SeedWalletService(store).state.value)
     }
 
     @Test
@@ -244,13 +254,18 @@ class SeedWalletServiceTest {
     }
 
     @Test
-    fun `a seed that cannot be read is kept`() = runTest {
+    fun `a seed that cannot be read is not replaced`() = runTest {
         val store = FakeStore()
         store.values[SeedWalletService.KEY_SEED] = SOME_OTHER_PHRASE.phrase.toByteArray()
         store.failReadsFor = setOf(SeedWalletService.KEY_SEED)
+        val service = SeedWalletService(store)
 
-        assertEquals(WalletState.PinMissing, SeedWalletService(store).state.value)
-        assertTrue(store.contains(SeedWalletService.KEY_SEED))
+        val thrown = assertFails<WalletStorageException> { service.newMnemonic() }
+        assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "1234") }
+
+        assertFalse(thrown is WalletExistsException)
+        assertEquals(WalletState.PinMissing, service.state.value)
+        assertFalse(store.contains(SeedWalletService.KEY_PIN))
     }
 
     @Test

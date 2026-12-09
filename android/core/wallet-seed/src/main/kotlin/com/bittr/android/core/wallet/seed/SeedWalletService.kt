@@ -72,12 +72,14 @@ class SeedWalletService(
     override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) {
         require(isValidPin(pin)) { "PIN must be $MIN_PIN_LENGTH–$MAX_PIN_LENGTH digits" }
         ensureNoWalletExists()
+        // Derived before the seed is written, so nothing suspends between the two writes.
+        val verifier = pinVerifier(pin)
+        // A leftover count would have the next launch remove this wallet.
+        store.removeIfPresent(KEY_PIN_ATTEMPTS)
         try {
-            // A leftover count would have the next launch remove this wallet.
-            store.removeIfPresent(KEY_PIN_ATTEMPTS)
             store.write(KEY_SEED, mnemonic.phrase.toByteArray(Charsets.UTF_8))
-            storePin(pin)
-        } catch (e: WalletStorageException) {
+            store.write(KEY_PIN, verifier)
+        } catch (e: Throwable) {
             runCatching { store.removeIfPresent(KEY_SEED) }
             throw e
         }
@@ -150,8 +152,12 @@ class SeedWalletService(
     }
 
     private suspend fun storePin(pin: String) {
+        store.write(KEY_PIN, pinVerifier(pin))
+    }
+
+    private suspend fun pinVerifier(pin: String): ByteArray {
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
-        store.write(KEY_PIN, salt + derive(pin, salt))
+        return salt + derive(pin, salt)
     }
 
     private fun recordFailedAttempt() {
