@@ -212,8 +212,7 @@ class FcmDeliveryTest {
             // Blocking the instrumentation thread is correct here for the reason
             // FcmWakeTest gives: the calls being awaited are the ones the app
             // itself awaits.
-            if (wallet.state.value == WalletState.Uninitialized) wallet.createWallet()
-            wallet.setPin(PIN)
+            if (wallet.state.value == WalletState.Uninitialized) wallet.storeWallet(wallet.newMnemonic(), PIN)
         }
         assertNotEquals(
             "The planted wallet did not leave WalletState.Uninitialized, so BackgroundWake " +

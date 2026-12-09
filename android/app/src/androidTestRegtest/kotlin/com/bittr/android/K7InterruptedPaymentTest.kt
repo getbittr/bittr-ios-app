@@ -500,8 +500,7 @@ class K7InterruptedPaymentTest {
                     "and fail later for a reason that is not about K7.",
                 mayCreate,
             )
-            wallet.createWallet()
-            wallet.setPin(PIN)
+            wallet.storeWallet(wallet.newMnemonic(), PIN)
         }
         if (wallet.state.value != WalletState.Ready) {
             assertTrue(

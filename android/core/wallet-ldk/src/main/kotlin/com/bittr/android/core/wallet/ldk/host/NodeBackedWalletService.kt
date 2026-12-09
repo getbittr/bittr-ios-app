@@ -34,8 +34,8 @@ import kotlinx.coroutines.flow.StateFlow
  * ## The five overrides
  *
  * [start] and [stop] are the issue. [removeWallet] is the ordering the issue
- * asks about, and it is the one with a rule worth stating. [createWallet] and
- * [restoreWallet] put a new seed on the device, and the node state already
+ * asks about, and it is the one with a rule worth stating. [newMnemonic] and
+ * [storeWallet] put a new seed on the device, and the node state already
  * there may belong to the one before it.
  *
  * Proved by `NodeBackedWalletServiceTest`.
@@ -54,7 +54,6 @@ class NodeBackedWalletService(
      * without pretending to wipe something it never wrote.
      */
     private val wipeNodeState: suspend () -> Unit = {},
-    private val quarantineNodeState: suspend () -> Unit = {},
     /**
      * Make the node state on disk fit the seed being put on the device: keep it
      * if it is that seed's, quarantine it if it is not, and record whose it is
@@ -74,42 +73,31 @@ class NodeBackedWalletService(
 
     override val state: StateFlow<WalletState> get() = seed.state
 
+    override suspend fun newMnemonic(): Mnemonic {
+        requireNoWallet()
+        return seed.newMnemonic()
+    }
+
     /**
-     * A new seed, and the node state made to fit it before any node can start.
+     * A new or restored seed, and the node state made to fit it before any node can start.
      *
      * State can outlive its seed, and is kept because it is the only thing that
      * can sweep a force-closed channel. Without this step the next wallet builds
      * a node over the last one's on-chain store, and ldk-node refuses it ("Failed
-     * to setup onchain wallet") — decision 37 in the port log.
-     *
-     * **Quarantined before the seed write**, because a new seed never owns the
-     * state on disk. Left until after, a crash in between would come back as a
-     * `PinMissing` wallet whose phrase was never shown. [prepareNodeState] follows
-     * the write, once the phrase is known, to record whose state comes next.
+     * to setup onchain wallet") — decision 37 in the port log. A restored phrase's
+     * own state is kept, anything else quarantined.
      *
      * Held down by [WalletNodeHost.withWalletDown] like [removeWallet], because
      * a quarantine moves the directory a running node has open.
      */
-    override suspend fun createWallet(): Mnemonic = host.withWalletDown(
+    override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) = host.withWalletDown(
         beforeStop = {
             requireNoWallet()
-            // Before the quarantine, which would hide the stored wallet's Lightning state from this check.
             seed.ensureNoWalletExists()
         },
     ) {
-        quarantineNodeState()
-        seed.createWallet().also { prepareNodeState(it) }
-    }
-
-    /** As [createWallet]: the restored phrase's own state is kept, anything else quarantined. */
-    override suspend fun restoreWallet(mnemonic: Mnemonic) = host.withWalletDown(
-        beforeStop = {
-            requireNoWallet()
-            seed.ensureNoWalletExists(mnemonic)
-        },
-    ) {
         prepareNodeState(mnemonic)
-        seed.restoreWallet(mnemonic)
+        seed.storeWallet(mnemonic, pin)
     }
 
     // Moving the node state aside would cut a finished wallet off from its channels.
@@ -119,11 +107,7 @@ class NodeBackedWalletService(
         }
     }
 
-    override suspend fun ensureNoWalletExists(restoring: Mnemonic?) = seed.ensureNoWalletExists(restoring)
-
-    override suspend fun discardUnfinishedRestore() = seed.discardUnfinishedRestore()
-
-    override suspend fun setPin(pin: String) = seed.setPin(pin)
+    override suspend fun ensureNoWalletExists() = seed.ensureNoWalletExists()
 
     override suspend fun unlock(pin: String): Boolean = seed.unlock(pin)
 

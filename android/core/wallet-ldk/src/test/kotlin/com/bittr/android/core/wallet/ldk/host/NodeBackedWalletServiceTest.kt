@@ -50,25 +50,17 @@ class NodeBackedWalletServiceTest {
 
         override fun lock() = Unit
 
-        override suspend fun ensureNoWalletExists(restoring: Mnemonic?) {
+        override suspend fun ensureNoWalletExists() {
             if (walletStored) throw WalletExistsException()
         }
 
-        override suspend fun discardUnfinishedRestore() {
-            log += "discardUnfinishedRestore"
-        }
-
-        override suspend fun createWallet(): Mnemonic {
-            log += "createWallet"
+        override suspend fun newMnemonic(): Mnemonic {
+            log += "newMnemonic"
             return Mnemonic(List(12) { "abandon" })
         }
 
-        override suspend fun restoreWallet(mnemonic: Mnemonic) {
-            log += "restoreWallet"
-        }
-
-        override suspend fun setPin(pin: String) {
-            log += "setPin"
+        override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) {
+            log += "storeWallet"
         }
 
         override suspend fun unlock(pin: String): Boolean {
@@ -217,36 +209,11 @@ class NodeBackedWalletServiceTest {
 
     /**
      * **A new seed never meets a running node's state.** The node goes down,
-     * old state is quarantined, and only then the seed is written — so the
-     * quarantine does not move a directory a live node has open.
+     * its state is made to fit the seed, and only then the seed is stored — so
+     * a quarantine does not move a directory a live node has open.
      */
     @Test
-    fun `createWallet stops the node and prepares its state for the new seed`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val log = mutableListOf<String>()
-            val prepared = mutableListOf<Mnemonic>()
-            val wallet = NodeBackedWalletService(
-                seed = RecordingSeed(log, WalletState.Uninitialized),
-                host = hostOf(this, log),
-                quarantineNodeState = { log += "old state quarantined" },
-                prepareNodeState = { mnemonic ->
-                    log += "node state prepared"
-                    prepared += mnemonic
-                },
-            )
-
-            wallet.start()
-            val mnemonic = wallet.createWallet()
-
-            assertEquals(
-                listOf("node started", "node stopped", "old state quarantined", "createWallet", "node state prepared"),
-                log,
-            )
-            assertEquals(listOf(mnemonic.phrase), prepared.map { it.phrase })
-        }
-
-    @Test
-    fun `restoreWallet prepares the state for the restored phrase`() =
+    fun `storeWallet stops the node and prepares its state before the seed is stored`() =
         runTest(UnconfinedTestDispatcher()) {
             val log = mutableListOf<String>()
             val prepared = mutableListOf<String>()
@@ -260,11 +227,30 @@ class NodeBackedWalletServiceTest {
             )
             val phrase = Mnemonic(List(12) { "zoo" })
 
-            wallet.restoreWallet(phrase)
+            wallet.start()
+            wallet.storeWallet(phrase, "1234")
 
-            assertEquals(listOf("node state prepared", "restoreWallet"), log)
+            assertEquals(
+                listOf("node started", "node stopped", "node state prepared", "storeWallet"),
+                log,
+            )
             assertEquals(listOf(phrase.phrase), prepared)
         }
+
+    @Test
+    fun `newMnemonic leaves the node and its state alone`() = runTest(UnconfinedTestDispatcher()) {
+        val log = mutableListOf<String>()
+        val wallet = NodeBackedWalletService(
+            seed = RecordingSeed(log, WalletState.Uninitialized),
+            host = hostOf(this, log),
+            prepareNodeState = { log += "prepared" },
+        )
+
+        wallet.start()
+        wallet.newMnemonic()
+
+        assertEquals(listOf("node started", "newMnemonic"), log)
+    }
 
     @Test
     fun `a finished wallet is neither replaced nor cut off from its node state`() =
@@ -274,45 +260,40 @@ class NodeBackedWalletServiceTest {
                 val wallet = NodeBackedWalletService(
                     seed = RecordingSeed(log, state),
                     host = hostOf(this, log),
-                    quarantineNodeState = { log += "quarantined" },
                     prepareNodeState = { log += "prepared" },
                 )
                 wallet.start()
 
-                assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletStorageException)
-                assertTrue(runCatching { wallet.restoreWallet(Mnemonic(List(12) { "zoo" })) }.exceptionOrNull() is WalletStorageException)
+                assertTrue(runCatching { wallet.newMnemonic() }.exceptionOrNull() is WalletExistsException)
+                assertTrue(runCatching { wallet.storeWallet(Mnemonic(List(12) { "zoo" }), "1234") }.exceptionOrNull() is WalletExistsException)
                 assertEquals(listOf("node started"), log)
                 wallet.stop()
             }
         }
 
     @Test
-    fun `a stored wallet keeps its node state when a creation or restore is refused`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a stored seed keeps its node state when storing is refused`() = runTest(UnconfinedTestDispatcher()) {
         val log = mutableListOf<String>()
         val wallet = NodeBackedWalletService(
             seed = RecordingSeed(log, WalletState.Uninitialized).apply { walletStored = true },
             host = hostOf(this, log),
-            quarantineNodeState = { log += "quarantined" },
             prepareNodeState = { log += "prepared" },
         )
 
-        assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletExistsException)
-        assertTrue(runCatching { wallet.restoreWallet(Mnemonic(List(12) { "zoo" })) }.exceptionOrNull() is WalletExistsException)
+        assertTrue(runCatching { wallet.storeWallet(Mnemonic(List(12) { "zoo" }), "1234") }.exceptionOrNull() is WalletExistsException)
         assertEquals(emptyList<String>(), log)
     }
 
     @Test
-    fun `no seed is written while old node state cannot be moved`() = runTest(UnconfinedTestDispatcher()) {
+    fun `no seed is stored while the node state cannot be prepared`() = runTest(UnconfinedTestDispatcher()) {
         val log = mutableListOf<String>()
         val wallet = NodeBackedWalletService(
             seed = RecordingSeed(log, WalletState.Uninitialized),
             host = hostOf(this, log),
-            quarantineNodeState = { throw WalletStorageException("disk full") },
             prepareNodeState = { throw WalletStorageException("disk full") },
         )
 
-        assertTrue(runCatching { wallet.createWallet() }.exceptionOrNull() is WalletStorageException)
-        assertTrue(runCatching { wallet.restoreWallet(Mnemonic(List(12) { "zoo" })) }.exceptionOrNull() is WalletStorageException)
+        assertTrue(runCatching { wallet.storeWallet(Mnemonic(List(12) { "zoo" }), "1234") }.exceptionOrNull() is WalletStorageException)
         assertEquals(emptyList<String>(), log)
     }
 
@@ -346,7 +327,7 @@ class NodeBackedWalletServiceTest {
     /**
      * Everything that is not about a node reaches the seed unchanged.
      *
-     * Nine methods, because the PIN gate — the constant-time comparison, the
+     * Seven methods, because the PIN gate — the constant-time comparison, the
      * failed-attempt counter, the wipe ordering — has one implementation and one
      * test suite, and a decorator that reimplemented any of it would be a second
      * place for an attacker to be given extra guesses.
@@ -358,10 +339,8 @@ class NodeBackedWalletServiceTest {
         val wallet = NodeBackedWalletService(seed, hostOf(this, log))
         val mnemonic = Mnemonic(List(12) { "abandon" })
 
-        wallet.createWallet()
-        wallet.restoreWallet(mnemonic)
-        wallet.discardUnfinishedRestore()
-        wallet.setPin("1234")
+        wallet.newMnemonic()
+        wallet.storeWallet(mnemonic, "1234")
         wallet.unlock("1234")
         wallet.failedUnlockAttempts()
         wallet.holdsSeed(mnemonic)
@@ -370,10 +349,8 @@ class NodeBackedWalletServiceTest {
 
         assertEquals(
             listOf(
-                "createWallet",
-                "restoreWallet",
-                "discardUnfinishedRestore",
-                "setPin",
+                "newMnemonic",
+                "storeWallet",
                 "unlock",
                 "failedUnlockAttempts",
                 "holdsSeed",
