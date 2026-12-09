@@ -300,7 +300,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
         self.restoreButtonText.alpha = 1
         
         // Proceed to next page.
-        self.signupVC?.moveToPage(1)
+        self.signupVC?.moveToPage(1, checkConnection: false)
     }
     
     func resetWithError(_ message:String) {

@@ -429,7 +429,9 @@ class CacheManager: NSObject {
             try storeMnemonic(mnemonic)
             try storePin(pin: pin)
         } catch {
-            SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
+            if !SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic")) {
+                SentryManager.capture("Could not remove the mnemonic after a failed wallet store.", context: "removing mnemonic after failed wallet store")
+            }
             throw error
         }
     }

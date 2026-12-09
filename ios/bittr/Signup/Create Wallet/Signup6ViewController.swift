@@ -59,7 +59,7 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
                 self.signupVC?.enteredPin = ""
                 
                 // Move to next page.
-                self.signupVC?.moveToPage(9)
+                self.signupVC?.moveToPage(9, checkConnection: false)
                 
                 // Count successful wallet creation.
                 SentryManager.countMetric("app.launch.newwallet.success")

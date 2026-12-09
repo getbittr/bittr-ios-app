@@ -20,7 +20,7 @@ class Restore2ViewController: UIViewController, UITextFieldDelegate {
     func nextButtonTapped(enteredPin:String) {
         if enteredPin.count > 3 {
             self.signupVC?.enteredPin = enteredPin
-            self.signupVC?.moveToPage(0)
+            self.signupVC?.moveToPage(0, checkConnection: false)
         }
     }
     

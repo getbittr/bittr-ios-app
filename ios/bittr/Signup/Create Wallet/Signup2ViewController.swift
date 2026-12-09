@@ -111,7 +111,7 @@ class Signup2ViewController: UIViewController {
     @IBAction func backButtonTapped(_ sender: UIButton) {
         self.view.endEditing(true)
         self.signupVC?.mnemonicAwaitingPin = nil
-        self.signupVC?.moveToPage(3)
+        self.signupVC?.moveToPage(3, checkConnection: false)
     }
     
     func changeColors() {
