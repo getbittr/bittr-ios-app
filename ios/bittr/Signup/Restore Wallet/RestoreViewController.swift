@@ -283,16 +283,16 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
             }
             Log.info("Mnemonic validation successful")
             
-            // Store mnemonic in cache.
             do {
-                try CacheManager.storeMnemonicAwaitingPin(enteredMnemonic)
+                try CacheManager.ensureNoWalletExists()
             } catch CacheManager.WalletCreationError.walletExists {
                 self.resetWithError(Language.getWord(withID: "walletexists"))
                 return
             } catch {
-                self.resetWithError(Language.getWord(withID: "mnemonicsavefail"))
+                self.resetWithError(Language.getWord(withID: "keychainunavailable"))
                 return
             }
+            self.signupVC?.mnemonicAwaitingPin = enteredMnemonic
         }
         
         // Stop animation.
@@ -324,7 +324,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
             self.signupVC!.coreVC!.showPin()
         } else {
             // We're restoring an existing wallet.
-            CacheManager.discardUnfinishedRestore()
+            self.signupVC!.mnemonicAwaitingPin = nil
             self.signupVC!.moveToPage(3)
         }
     }

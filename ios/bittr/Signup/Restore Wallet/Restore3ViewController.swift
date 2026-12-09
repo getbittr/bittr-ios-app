@@ -42,11 +42,20 @@ class Restore3ViewController: UIViewController, UITextFieldDelegate {
         }
         
         do {
-            try CacheManager.storePin(pin: previousPIN)
+            if self.signupVC?.coreVC?.resettingPin == true {
+                try CacheManager.storePin(pin: previousPIN)
+            } else if let mnemonic = self.signupVC?.mnemonicAwaitingPin {
+                try CacheManager.storeWallet(mnemonic: mnemonic, pin: previousPIN)
+            } else {
+                self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.action(Language.getWord(withID: "okay")) { self.signupVC?.moveToPage(2) }])
+                return
+            }
         } catch {
-            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "pinsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "pinsavefail"
+            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
+        self.signupVC?.mnemonicAwaitingPin = nil
         CacheManager.resetFailedPinAttempts()
         
         self.coreVC!.didSignIn()

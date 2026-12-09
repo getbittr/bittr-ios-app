@@ -103,11 +103,8 @@ class Signup1ViewController: UIViewController {
             self.createWalletArrow.alpha = 1
             self.createWalletSpinner.stopAnimating()
 
-            // Create and persist the wallet's mnemonic. If it can't be securely
-            // stored, abort loudly rather than continuing with an unsaved seed —
-            // a wallet the user then funds would otherwise be unrecoverable.
             do {
-                _ = try BitcoinManager.shared.getNewMnemonic()
+                self.signupVC?.mnemonicAwaitingPin = try BitcoinManager.shared.getNewMnemonic()
             } catch {
                 self.createWalletButton.isEnabled = true
                 self.restoreButton.isEnabled = true

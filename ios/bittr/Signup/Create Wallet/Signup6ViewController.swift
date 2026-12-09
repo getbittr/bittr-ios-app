@@ -41,13 +41,15 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
             if actualPreviousPin == enteredPin {
                 // Pin is correct.
                 
-                // Store pin in cache.
+                guard let mnemonic = self.signupVC?.newMnemonicWords()?.joined(separator: " ") else { return }
                 do {
-                    try CacheManager.storePin(pin: actualPreviousPin)
+                    try CacheManager.storeWallet(mnemonic: mnemonic, pin: actualPreviousPin)
                 } catch {
-                    self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "pinsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "pinsavefail"
+                    self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     return
                 }
+                self.signupVC?.mnemonicAwaitingPin = nil
                 
                 self.signupVC?.coreVC?.didSignIn()
                 self.signupVC?.enteredPin = ""
