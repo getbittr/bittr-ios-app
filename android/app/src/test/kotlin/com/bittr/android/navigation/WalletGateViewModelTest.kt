@@ -1,5 +1,6 @@
 package com.bittr.android.navigation
 
+import com.bittr.android.AppForeground
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.stub.StubWalletService
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,7 @@ class WalletGateViewModelTest {
     @Test
     fun `onboarding's pass through Locked is told apart from a re-lock`() = runTest {
         val wallet = StubWalletService()
-        val gate = WalletGateViewModel(wallet)
+        val gate = WalletGateViewModel(wallet, AppForeground())
 
         wallet.storeWallet(wallet.newMnemonic(), "1234")
         assertEquals(WalletState.Locked, wallet.state.value)
@@ -43,6 +44,6 @@ class WalletGateViewModelTest {
     fun `a wallet found locked has no state before it`() = runTest {
         val wallet = StubWalletService().apply { storeWallet(newMnemonic(), "1234") }
 
-        assertNull(WalletGateViewModel(wallet).stateBeforeLock)
+        assertNull(WalletGateViewModel(wallet, AppForeground()).stateBeforeLock)
     }
 }

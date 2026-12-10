@@ -2,6 +2,7 @@ package com.bittr.android.navigation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.AppForeground
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,9 +23,12 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class WalletGateViewModel @Inject constructor(
     private val wallet: WalletService,
+    appForeground: AppForeground,
 ) : ViewModel() {
 
     val walletState: StateFlow<WalletState> = wallet.state
+
+    val timeAwayExpiries: StateFlow<Int> = appForeground.timeAwayExpiries
 
     // Uninitialized while onboarding passes through Locked, Ready after a re-lock, null if this launch found it locked.
     var stateBeforeLock: WalletState? = null

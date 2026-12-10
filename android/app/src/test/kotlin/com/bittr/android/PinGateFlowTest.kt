@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -131,6 +133,7 @@ class PinGateFlowTest {
         onUnlocked: () -> Unit = {},
         onWalletWiped: () -> Unit = {},
         over: WalletService = wallet,
+        foreground: AppForeground = AppForeground(),
     ): UnlockViewModel {
         // No node in this build: the channel branches are WalletRemovalCoordinatorTest's.
         val removal = WalletRemovalCoordinator(
@@ -140,7 +143,7 @@ class PinGateFlowTest {
             flag = object : RemovalFlagStore { override var inProgress = false },
             io = Dispatchers.Unconfined,
         )
-        val viewModel = UnlockViewModel(over, removal)
+        val viewModel = UnlockViewModel(over, removal, foreground)
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 BittrTheme {
@@ -371,6 +374,70 @@ class PinGateFlowTest {
         assertEquals(0, runBlocking { wallet.failedUnlockAttempts() })
         composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
         composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+    }
+
+    @Test
+    fun `a phrase proven in Forgot PIN expires after two minutes away`() {
+        aWalletWithPin1234()
+        val foreground = AppForeground()
+        var unlocked = false
+        val viewModel = gate(onUnlocked = { unlocked = true }, foreground = foreground)
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        awaitTag(TestID.Signup.Restore.topLabel)
+        typePhrase(flowWords)
+        composeRule.onNodeWithTag(TestID.Signup.Restore.nextButton).performScrollTo().performClick()
+        awaitTag(TestID.Signup.Restore.PinSet.topLabel)
+        enterPin(CORRECT_PIN)
+        awaitTag(TestID.Signup.Restore.PinConfirm.topLabel)
+
+        composeRule.runOnUiThread { foreground.expireTimeAway() }
+
+        awaitTag(TestID.Signup.Restore.topLabel)
+        composeRule.onNodeWithTag(TestID.Signup.Restore.PinConfirm.topLabel).assertDoesNotExist()
+        assertEquals("", typedText(fieldTags.first()))
+
+        // A Confirm that lands as the page leaves goes back to the phrase, not to Set a PIN.
+        composeRule.runOnUiThread { viewModel.submitConfirmationPin(CORRECT_PIN) { unlocked = true } }
+        composeRule.waitForIdle()
+        assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)
+        assertFalse(unlocked)
+        resetPinWithThePhrase()
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+    }
+
+    @Test
+    fun `typed words on the Forgot PIN phrase page are cleared after two minutes away`() {
+        aWalletWithPin1234()
+        val foreground = AppForeground()
+        val viewModel = gate(foreground = foreground)
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        awaitTag(TestID.Signup.Restore.topLabel)
+        typePhrase(flowWords)
+
+        composeRule.runOnUiThread { foreground.expireTimeAway() }
+        composeRule.waitForIdle()
+
+        assertEquals("", typedText(fieldTags.first()))
+    }
+
+    @Test
+    fun `a PIN waiting for Try again is dropped after two minutes away`() {
+        aWalletWithPin1234()
+        val foreground = AppForeground()
+        var unlocked = false
+        gate(onUnlocked = { unlocked = true }, foreground = foreground)
+        store.failReads = true
+        enterPin(CORRECT_PIN)
+        awaitTag(TestID.Alert.buttonAt(0))
+
+        composeRule.runOnUiThread { foreground.expireTimeAway() }
+        composeRule.waitForIdle()
+
+        assertTrue(composeRule.onAllNodesWithText(UnlockStrings.WALLET_UNREADABLE_2).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag(TestID.Pin.pinTextField).assertContentDescriptionEquals("0 digits entered")
+        store.failReads = false
+        assertFalse(unlocked)
+        assertEquals(0, runBlocking { wallet.failedUnlockAttempts() })
     }
 
     @Test
@@ -783,6 +850,10 @@ class PinGateFlowTest {
             composeRule.onNodeWithTag(tag).performScrollTo().performTextInput(words[index])
         }
     }
+
+    private fun typedText(tag: String): String =
+        composeRule.onNodeWithTag(tag).fetchSemanticsNode().config
+            .getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
 
     private fun awaitTag(tag: String) = composeRule.waitUntil(TIMEOUT_MS) {
         composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()

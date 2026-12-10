@@ -2,6 +2,10 @@ package com.bittr.android.feature.signup
 
 import androidx.activity.ComponentActivity
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -144,6 +148,38 @@ class RestoreArcTestIdsTest {
         composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
 
         composeRule.waitUntil(TIMEOUT_MS) { cancelled }
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+    }
+
+    @Test
+    fun aPhraseWaitingForItsPinIsDroppedWhenTheScreenIsRebuiltAfterTimeAway() {
+        val store = ArcStore()
+        val viewModel = RestoreWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined))
+        var expiries by mutableIntStateOf(0)
+        var rebuilds by mutableIntStateOf(0)
+        composeRule.setContent {
+            BittrTheme {
+                key(rebuilds) {
+                    RestoreWalletScreen(
+                        onFinished = {},
+                        onCancelled = {},
+                        viewModel = viewModel,
+                        timeAwayExpiries = expiries,
+                    )
+                }
+            }
+        }
+        composeRule.runOnUiThread { viewModel.submitPhrase(flowWords) }
+        awaitTag(TestID.Signup.Restore.PinSet.topLabel)
+
+        // As when the activity is recreated on return: the screen comes back already holding the new count.
+        composeRule.runOnUiThread {
+            expiries = 1
+            rebuilds = 1
+        }
+
+        awaitTag(TestID.Signup.Restore.topLabel)
+        composeRule.onNodeWithTag(TestID.Signup.Restore.PinSet.topLabel).assertDoesNotExist()
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
