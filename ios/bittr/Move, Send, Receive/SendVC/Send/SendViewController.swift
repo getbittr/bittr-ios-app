@@ -82,6 +82,7 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     var filledInAmount:String? // The amount the app itself last put in the amount field.
     var completedTransaction:Transaction?
     var bitcoinQR = ""
+    var toTextIsTyped = false
     var pendingLightningInvoice = ""
     var pendingOnchainAddress = ""
     var pendingOnchainAmount:Int = 0
@@ -301,10 +302,16 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     }
     
     @IBAction func toPasteButtonTapped(_ sender: UIButton) {
-        self.view.endEditing(true)
-        if let actualString = UIPasteboard.general.string {
-            self.handleScannedOrPastedString(actualString)
+        guard let pastedString = UIPasteboard.general.string else {
+            self.view.endEditing(true)
+            return
         }
+        self.pasteCode(pastedString)
+    }
+    
+    func pasteCode(_ code: String) {
+        self.view.endEditing(true)
+        self.handleScannedOrPastedString(code)
     }
     
     @IBAction func qrButtonTapped(_ sender: UIButton) {
