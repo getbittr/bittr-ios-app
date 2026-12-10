@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.bittr.android.core.common.TestID
@@ -121,16 +122,18 @@ private fun UnlockStepContent(
             clearKey = state.rejections,
         )
 
-        UnlockStep.ResetPhrase -> RestoreScreen(
-            onSubmit = viewModel::submitResetPhrase,
-            onCancel = if (viewModel.pinIsMissing) null else viewModel::cancelPinReset,
-            busy = state.busy,
-            submitLabel = UnlockStrings.RESET_PIN,
-            onRemoveWallet = viewModel::removeWalletTapped,
-            // "How to recover my wallet?", as on iOS — the one route to recovery help from the
-            // screen a user who forgot their PIN is stuck on (review, `forgot_pin/03`).
-            onOpenArticle = onOpenArticle,
-        )
+        UnlockStep.ResetPhrase -> key(state.restarts) {
+            RestoreScreen(
+                onSubmit = viewModel::submitResetPhrase,
+                onCancel = if (viewModel.pinIsMissing) null else viewModel::cancelPinReset,
+                busy = state.busy,
+                submitLabel = UnlockStrings.RESET_PIN,
+                onRemoveWallet = viewModel::removeWalletTapped,
+                // "How to recover my wallet?", as on iOS — the one route to recovery help from the
+                // screen a user who forgot their PIN is stuck on (review, `forgot_pin/03`).
+                onOpenArticle = onOpenArticle,
+            )
+        }
 
         // Restore2 / Restore3, and they carry the `signup.restore.pin*` ids because on
         // iOS they are literally those view controllers — `startPinReset` opens the

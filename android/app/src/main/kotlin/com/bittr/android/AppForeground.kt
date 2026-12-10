@@ -20,6 +20,14 @@ class AppForeground @Inject constructor() {
     // `elapsedRealtime` when the app was left, 0 while it is in use. Not on the activity, which Android may rebuild meanwhile.
     var backgroundedAt: Long = 0L
 
+    // Goes up each time the app comes back after two minutes or more away.
+    private val _timeAwayExpiries = MutableStateFlow(0)
+    val timeAwayExpiries: StateFlow<Int> = _timeAwayExpiries.asStateFlow()
+
+    fun expireTimeAway() {
+        _timeAwayExpiries.value += 1
+    }
+
     fun setActive(active: Boolean) {
         _isActive.value = active
     }

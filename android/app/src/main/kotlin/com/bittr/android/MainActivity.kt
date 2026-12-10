@@ -124,7 +124,10 @@ class MainActivity : ComponentActivity() {
         val backgroundedAt = appForeground.backgroundedAt
         appForeground.backgroundedAt = 0L
         val away = SystemClock.elapsedRealtime() - backgroundedAt
-        if (backgroundedAt > 0L && away >= LOCK_AFTER_BACKGROUND_MS) wallet.lock()
+        if (backgroundedAt > 0L && away >= LOCK_AFTER_BACKGROUND_MS) {
+            wallet.lock()
+            appForeground.expireTimeAway()
+        }
         appForeground.setActive(true)
         deviceTokens.onAppForegrounded()
         lifecycleScope.launch { deviceTokens.syncOnAppStart() }

@@ -225,6 +225,7 @@ fun BittrNavHost(
     launchRise: () -> Float = { 1f },
 ) {
     val walletState by viewModel.walletState.collectAsState()
+    val timeAwayExpiries by viewModel.timeAwayExpiries.collectAsState()
     val removal = hiltViewModel<WalletRemovalViewModel>().coordinator
     // A first-party page's Lightning link, on its way to Send.
     val webLnurl = hiltViewModel<WebLnurlViewModel>().handoff
@@ -454,6 +455,7 @@ fun BittrNavHost(
                         },
                         onCancelled = { navController.popBackStack(Routes.SIGNUP_RESTORE, inclusive = true) },
                         onOpenArticle = { slug -> navController.navigate(Routes.article(slug)) },
+                        timeAwayExpiries = timeAwayExpiries,
                     )
                 }
 

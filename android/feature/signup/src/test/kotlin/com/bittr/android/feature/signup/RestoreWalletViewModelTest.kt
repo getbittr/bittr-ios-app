@@ -66,6 +66,26 @@ class RestoreWalletViewModelTest {
     private fun viewModel(store: SecureStore = RestoreFakeStore()) =
         RestoreWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined)) to store
 
+    @Test
+    fun `a phrase waiting for its PIN is dropped after two minutes away`() = runTest(dispatcher) {
+        val (vm, store) = viewModel()
+        vm.noteTimeAway(0)
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+        vm.submitFirstPin("1234")
+        assertEquals(RestoreWalletStep.PinConfirm, vm.uiState.value.step)
+
+        vm.noteTimeAway(1)
+
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        assertEquals(1, vm.uiState.value.restarts)
+        var done = false
+        vm.submitConfirmationPin("1234") { done = true }
+        advanceUntilIdle()
+        assertFalse(done)
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+    }
+
     // --- Rejection path 1: a word that is not BIP-39 -------------------------
 
     @Test
