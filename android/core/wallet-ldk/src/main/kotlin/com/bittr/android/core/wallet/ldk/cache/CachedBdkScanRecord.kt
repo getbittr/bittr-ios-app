@@ -10,13 +10,13 @@ import com.bittr.android.core.wallet.ldk.onchain.BdkScanRecord
  * ignored, as iOS's `CacheStore.set` does. A lost scan record costs a scan, and a
  * lost rebuild request is one the user can make again.
  *
- * @param databaseCreatedAt when the BDK database was created, in whole seconds
+ * @param readDatabaseCreatedAt when the BDK database was created, in whole seconds
  *   since the epoch, or null when there is none. `BdkStore.creationEpochSeconds`.
  * @param now the current time in whole seconds since the epoch.
  */
 class CachedBdkScanRecord(
     private val cache: WalletCache,
-    private val databaseCreatedAt: () -> Long?,
+    private val readDatabaseCreatedAt: () -> Long?,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val onFailure: (Throwable) -> Unit = {},
 ) : BdkScanRecord {
@@ -25,7 +25,7 @@ class CachedBdkScanRecord(
         get() {
             // Check when, and in which database, the BDK wallet was last scanned.
             val stored = cache.strings(KEY_LAST_FULL_SCAN)
-            val databaseCreated = databaseCreatedAt() ?: return false
+            val databaseCreated = databaseCreatedAt ?: return false
 
             // Matched to the database it was made in, so a clock corrected in between doesn't matter.
             stored.getOrNull(1)?.toLongOrNull()?.let { scannedDatabase -> return scannedDatabase == databaseCreated }
@@ -35,8 +35,14 @@ class CachedBdkScanRecord(
             return databaseCreated <= scannedAt
         }
 
-    override fun storeFullScanCompletion() = write {
-        cache.put(KEY_LAST_FULL_SCAN, listOfNotNull(now().toString(), databaseCreatedAt()?.toString()))
+    override val databaseCreatedAt: Long? get() = readDatabaseCreatedAt()
+
+    override fun storeFullScanCompletion(scannedDatabaseCreatedAt: Long?) {
+        // A database replaced during the scan isn't the one that was scanned.
+        if (scannedDatabaseCreatedAt == null || scannedDatabaseCreatedAt != databaseCreatedAt) {
+            return clearFullScanCompletion()
+        }
+        write { cache.put(KEY_LAST_FULL_SCAN, listOf(now().toString(), scannedDatabaseCreatedAt.toString())) }
     }
 
     override fun clearFullScanCompletion() = write { cache.remove(KEY_LAST_FULL_SCAN) }
