@@ -11,9 +11,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
 /**
- * `GET /notifications` — Device details' "Pending payout" check
- * (`DeviceViewController.checkPendingPayout`). The payout notifications bittr still holds for
- * this node, so a customer whose push never arrived can collect the payout by hand.
+ * `GET /notifications` — the pending-payout check (`DeviceViewController.checkPendingPayout`), from
+ * Device details and after a sync. The payout notifications bittr still holds for this node, so a
+ * customer whose push never arrived, or who gave it up, can still collect the payout.
  *
  * Request builder and parser only, like [LightningPayout]: the app signs, sends and decides
  * what the user sees.
@@ -43,23 +43,21 @@ object PendingPayouts {
     /**
      * `NSDictionary.toNotifications()` and the `guard` after it. Items are read in order and
      * reading **stops at the first incomplete one** (iOS's `break`), so a notification missing
-     * `sent_at` hides the ones after it. The last complete one is the payout, provided its
-     * `bitcoin_amount` is a string.
+     * `sent_at` hides the ones after it. Of the complete ones, only a [PAYOUT] that is still [SENT]
+     * counts, as on iOS, and the one attempted last is the payout, provided its `bitcoin_amount` is a string.
      *
-     * @param skip notification ids already paid out or answered "already processed" — the newest
-     *   complete notification **not** in it is offered, so a processed payout the list still
-     *   carries doesn't block the next one.
-     *
-     * Notifications bittr marks [ACKNOWLEDGED] are skipped too: that is the status a payout gets once
-     * it has been paid, and the list keeps returning them (issue #96). iOS doesn't look at the status.
+     * @param skip notification ids already paid out or answered — the newest one **not** in it is
+     *   offered, so a processed payout the list still carries doesn't block the next one (8b).
      */
     fun parse(response: HttpResponse, skip: Set<String> = emptySet()): Outcome {
         val root = runCatching { Json.parseToJsonElement(response.body) }.getOrNull() as? JsonObject
             ?: return Outcome.None
         val data = root["data"] as? JsonArray ?: return Outcome.None
         val complete = data.takeWhile { it is JsonObject && it.isComplete() }.map { it as JsonObject }
-        val last = complete.lastOrNull { it.string("id") !in skip && it.string("status") != ACKNOWLEDGED }
-            ?: return Outcome.None
+        val last = complete
+            .filter { it.string("notification_type") == PAYOUT && it.string("status") == SENT && it.string("id") !in skip }
+            .sortedBy { it.string("last_attempt_at") }
+            .lastOrNull() ?: return Outcome.None
         val id = last.string("id") ?: return Outcome.None
         val bitcoinAmount = (last["transaction"] as JsonObject).string("bitcoin_amount") ?: return Outcome.None
         val msats = bitcoinToMsats(bitcoinAmount) ?: return Outcome.None
@@ -77,8 +75,8 @@ object PendingPayouts {
         }
     }
 
-    /** The status of a payout notification that has been paid out. */
-    const val ACKNOWLEDGED = "acknowledged"
+    private const val PAYOUT = "payout"
+    private const val SENT = "sent"
 
     private val REQUIRED_STRINGS = listOf("inserted_at", "sent_at", "status", "notification_type", "id", "last_attempt_at")
 

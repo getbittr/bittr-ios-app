@@ -1,5 +1,7 @@
 # Porting spec — Lightning extras (LNURL, Lightning address, channel chart, sync overlay, notes)
 
+> Push dedup, `wasNotified` and the stored push have since changed: see `shared/docs/android-port-decisions.md` section 67.
+
 Research notes for the Android port, written from the iOS sources on 2026-09-14. iOS paths are under `ios/bittr/`.
 
 ## A. LNURL / Lightning addresses on Send

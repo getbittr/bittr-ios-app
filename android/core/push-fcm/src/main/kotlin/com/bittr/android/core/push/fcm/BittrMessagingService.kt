@@ -26,9 +26,10 @@ interface PushDelivery {
      *
      * [PushEnvelope.Unknown] is passed through rather than filtered, because the reason it was
      * unknown is the only signal that would explain a payout the customer never saw — and §3.2
-     * describes at least one way the two transports can cross.
+     * describes at least one way the two transports can cross. [id] is FCM's message id, by which a
+     * push delivered twice is recognised.
      */
-    suspend fun onPush(envelope: PushEnvelope)
+    suspend fun onPush(envelope: PushEnvelope, id: String? = null)
 
     /**
      * FCM minted a new registration token. Wired to
@@ -144,7 +145,7 @@ class BittrMessagingService : FirebaseMessagingService() {
             // And the decode regardless. A wake that throws must not cost the customer a payout
             // push; the exception still surfaces once the payload has been handed over.
             val envelope = PushEnvelopeDecoder.decode(message.data)
-            runBlocking { host.pushDelivery.onPush(envelope) }
+            runBlocking { host.pushDelivery.onPush(envelope, message.messageId) }
         }
     }
 

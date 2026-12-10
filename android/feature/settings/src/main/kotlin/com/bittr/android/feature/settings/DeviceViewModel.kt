@@ -2,6 +2,7 @@ package com.bittr.android.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.core.common.TestID
 import com.bittr.android.core.preferences.AppPreferences
 import com.bittr.android.core.preferences.Currency
 import com.bittr.android.core.preferences.DarkModeSetting
@@ -57,6 +58,7 @@ data class DeviceAlert(
     val buttons: List<DeviceAlertButton> = listOf(DeviceAlertButton(SettingsStrings.OKAY)),
     /** The message is a key or token to check character by character, not a sentence. */
     val messageIsValue: Boolean = false,
+    val testTag: String? = null,
 )
 
 @HiltViewModel
@@ -209,6 +211,7 @@ class DeviceViewModel @Inject constructor(
                         DeviceAlertButton(SettingsStrings.CANCEL),
                         DeviceAlertButton(SettingsStrings.CONFIRM, DeviceAlertAction.HandlePendingPayout(check)),
                     ),
+                    testTag = TestID.Alert.pendingPayout,
                 )
             }
         }

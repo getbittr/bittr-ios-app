@@ -49,13 +49,12 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
     by payment id instead of payment hash).
 
 5d. **Decided — bittr payouts and purchases open the celebration version of the transaction screen** (iOS
-    `checkPaymentWithBittr` → `showConfetti`): a Lightning payment that arrives while a payout is expected, or a new
-    channel's funding transaction, is checked with bittr's `/transaction_info`; if bittr confirms it, the screen
+    `checkPaymentWithBittr` → `showConfetti`): a Lightning payment to a payout's invoice, or a new
+    channel's funding transaction, is checked with bittr's `/transaction_info` (a payment counts as a payout only when
+    it pays one of that payout's invoices, as on iOS); if bittr confirms it, the screen
     opens with the piggy header, "Good job", the reminder card and hearts, plus the purchase breakdown (surcharge,
     bittr fee, transfer fee, purchase value, rate, current value, profit). Also ported: the "Payment failed" alert
     (Send no longer shows a second one) and the internet check before pull-to-refresh. Differences from iOS:
-    - A payment only counts as the expected payout within 10 minutes of the payout request (iOS has no limit).
-      Since section 62, a payment to one of the payout's own invoices always counts.
     - A funding purchase's screen is built from bittr's record, since that transaction isn't in the wallet history.
     - After a failed Lightning payment Send keeps the form filled in (iOS clears it).
     - The hearts are a hand-made animation (iOS uses SPConfetti) and need a visual check.
@@ -69,7 +68,8 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
 
 5f. **Decided — removing a wallet clears the old wallet's figures from memory too**, so a new or restored wallet
     never briefly shows them: the overview (and its refresh snapshot), profits, the saved bittr accounts and
-    purchases, the expected payout and the confirmations' opened ids. The sent-to-bittr ids and swap files are kept,
+    purchases, the waiting pushes, answered payouts and payout invoices, and the confirmations' opened ids. The
+    sent-to-bittr ids and swap files are kept,
     as on iOS (`deleteClientInfo`).
 
 ## Scanner and alerts
@@ -103,8 +103,9 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
 8b. **Decided — the pending-payout check skips payouts that are already finished.** bittr's `GET /notifications`
     kept listing a payout that `POST /payout/lightning` then answered "This payment has already been processed.",
     so the same payout was offered forever. Android now remembers payouts that paid out or got that answer
-    (`processedPayouts` in the customer store), skips notifications bittr marks `acknowledged` (paid), and offers the
-    newest remaining one; each listed notification's id and status is logged (`DeviceNode` tag). Reported with the
+    (`processedPayouts` in the customer store) as well as payouts the app answered itself (67), offers only a `payout`
+    notification bittr still marks `sent`, as iOS does, and of those the one attempted last; each listed
+    notification's id and status is logged (`PushCoordinator` tag). Reported with the
     observed statuses on issue #96. iOS has the same problem; **Question:** should the backend
     drop processed notifications from the list, and keep `status` in sync (one processed payout stayed `sent`)?
 
@@ -151,10 +152,10 @@ Full log: `android/docs/port-specs/notifications-decisions.md`. The two that nee
     the suggested amount**, as iOS's `handleNotificationSwap`. The "Swapping isn't available…" copy is only left
     as a fallback for tests.
 
-19. **Decided (Ruben, 2026-09-15) — "arrived while locked": pay out silently, as on iOS.** Once a payout,
-    incoming-payment or Lightning-address push has arrived while the app was locked, later payment pushes in the
-    same session also go ahead without the "You're receiving a payment, tap Okay" alert. The flag is never
-    cleared (Android used to clear it after each payout).
+19. **Replaced by section 67 — payouts and Lightning address requests ask first, as on iOS.** Only a payout
+    confirmed in a pending-payout alert skips the "You're receiving a payment, tap Okay" alert, and only for its
+    first attempt. Arriving while locked no longer pays out or answers silently (decided with Ruben on 2026-09-15,
+    changed by iOS in the keep-pushes PR).
 
 20. **Decided — pushes are tested on Android through a debug-only broadcast receiver.** Start
     `BITTR_PUSH_PLATFORM=android node shared/flows/scripts/push_server.js` and the flows run unchanged.
@@ -815,9 +816,6 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 
 **2026-12-04.**
 
-- **Nothing marks a saved push as handled once bittr answers it.** Android keeps no push to replay at launch; it only
-  remembers the payout ids bittr answered, for the process, as iOS does. Paid and already processed payouts are also
-  kept across launches, as before (8b).
 - **A transaction screen asked for while locked opens right after the PIN**, over whatever screen is showing. iOS waits
   until Home is in view. Android already opened transactions from any screen (5c).
 - **A payment received while a transaction screen is open opens on top of it**, and Back returns to the first. iOS
@@ -825,10 +823,7 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **No check that a held loading card would cover an alert.** Android always draws push alerts above the loading card.
 - **A wallet reset also drops an incoming payment that waited for the unlock**, and a payment check that finishes after
   the reset. Alerts stay up, as on iOS; their buttons do nothing once their payout is gone, including the channel-full
-  alert's Receive on-chain and Swap. Decision 19 still holds within one wallet.
-- **The expected payout is kept after bittr answers paid.** iOS clears it, since the invoice identifies the payment.
-  Android keeps it so a channel the payout opens still gets the payout's description (5d). A payment to the payout's
-  own invoice is matched by that invoice either way.
+  alert's Receive on-chain and Swap.
 - **A loading card held at the lock comes back as soon as the PIN is accepted**, while the PIN pad slides away. iOS
   waits until Home is in view.
 
@@ -847,11 +842,8 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 
 **2026-12-04.**
 
-- **No pending-payout check to hold off during a removal.** iOS checks for a pending payout after every sync and skips
-  it while the wallet is being removed. Android checks only from Device details, and that payout is held off like any
-  other.
-- **Nothing to mark as handled for a pending payout.** iOS cached it as an unhandled push, which was replayed whenever
-  the app became active. Android keeps no push to replay (62).
+- **No pending-payout check to hold off during a removal.** Android checked only from Device details. Since section
+  67 it also checks after every sync, as iOS does, and skips the check during a removal.
 - **No crashes to fix.** iOS's payout node calls force-unwrapped the node. Android's already return nothing, or throw
   an error the payout handles, when there is no node.
 
@@ -866,3 +858,31 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   the PIN screen over the signup page, which then isn't drawn, so its buttons can't be reached.
 - **The swap screen waits too.** Android opened the payout swap screen over the PIN screen, as iOS did; both choices on
   the channel-full alert now wait until the user is signed in and synced, as on iOS.
+
+## 67. Waiting pushes, where Android differs from the iOS keep-pushes PR
+
+**2026-12-10.**
+
+- **No banner to open.** Android shows no notification for bittr's pushes, so only a payout confirmed in a
+  pending-payout alert skips the "You're receiving a payment" alert, and a Lightning address request always asks. On
+  iOS, a push opened from its banner skips them too.
+- **The pending-payout check after a sync is new on Android**, as iOS has it (65): once signed in and synced, with a
+  bittr account, no payout under way and no removal, the app asks bittr for a payout it still holds and offers it.
+  A payout given up with Close or Swap comes back this way. Android also drops the offer when, by the time bittr
+  answers, the wallet has locked, another alert is up, a payout or removal has started, or the payout was answered.
+- **A wider removal guard.** Nothing starts during a committed removal, a PIN reset's removal or a lockout removal, not
+  only during the erase, and waiting pushes are handled again as soon as none is under way. A forgot-PIN removal
+  that stops short ends once the PIN reset is left, by Back or an unlock, as on iOS.
+- **No single-push record to move over.** iOS moves an unhandled push from its old single-push key into the list.
+  Android never stored one.
+- **No count of alerts on their way.** iOS counts an alert or loading card from the moment it is asked for, since it
+  appears a moment later, and handles the next push a moment after a push is released. Android handles the next push
+  at once, so a place that releases its push shows its own alert or screen first.
+- **An information, expired or unknown push stays stored until its card closes.** Android can handle a push before any
+  screen exists, and shows no notification for it, so it is not forgotten when the card is only waiting to be drawn.
+  One card shows at a time, and the lock hides it until the next sync. iOS forgets it when it opens.
+- **Unknown pushes are told apart by why they were unknown.** Android's carry no title or body.
+- **Already on Android:** an alert's x and Back run its closing button's action, and a Lightning address request's
+  Cancel clears it.
+- **Incoming payments are still told to bittr in the background (64)**, and a stored one older than an hour is dropped,
+  as on iOS.
