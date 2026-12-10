@@ -92,7 +92,7 @@ appId: ${APP_ID}
 # Fire it while LOCKED. handleLightningAddressNotification sees !userHasSignedIn
 # and shows the "Payment Request — please sign in" alert (single Okay button),
 # storing the notification for after unlock. Re-push until the alert shows — the
-# app dedups a repeat push within 10s of the last, so early re-pushes are
+# app dedups a repeat of the same push within 10s, so an early re-push can be
 # swallowed; the loop body has no failing assertion so it keeps pushing until one
 # gets through.
 - repeat:

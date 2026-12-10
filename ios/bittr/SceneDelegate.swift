@@ -56,9 +56,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     
     private func processPendingNotifications() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            if let lastNotification = CacheManager.getLastNotification(), !lastNotification.hasBeenHandled {
-                Log.info("sceneDelegate did find unhandled cached notification. Will handle.")
-                lastNotification.handle()
+            if !CacheManager.waitingPushes().isEmpty {
+                Log.info("sceneDelegate did find waiting notifications. Will handle.")
+                NotificationCenter.default.post(name: NSNotification.Name(rawValue: "newNotification"), object: nil)
             }
         }
     }

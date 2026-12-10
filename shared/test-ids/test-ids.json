@@ -354,6 +354,8 @@
     "onlyIban": null,
     "paymentRequest": null,
     "paymentRequestFailed": null,
+    "payout": null,
+    "pendingPayout": null,
     "pinLength": null,
     "pinRequired": null,
     "receiveNotificationsDenied": null,

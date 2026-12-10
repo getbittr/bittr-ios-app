@@ -364,20 +364,16 @@ extension CoreViewController {
             Log.info("Needs to handle URI.")
             self.hideLoading()
             self.checkForPendingURIs()
-        } else if let actualNotification = self.lightningNotification {
-            Log.info("Needs to handle push notification.")
-            // Check if it's a swap notification or payment notification.
-            if actualNotification.type == .swap {
-                // It's a swap notification.
-                self.handleSwapNotificationFromBackground(actualNotification)
-            } else if actualNotification.type == .lightningPayout {
-                // It's a payout notification.
-                self.handlePayoutNotification(actualNotification)
-            } else if actualNotification.type == .lnUrl {
-                // It's an LNURL notification.
-                self.handleLightningAddressNotification(actualNotification)
-            }
-        } else if UserDefaults.standard.bool(forKey: "pendingSwapResume") {
+            return
+        }
+        
+        // A push held for the sync is handled now, even with the syncing card still up.
+        if let heldPush = self.lightningNotification {
+            self.handlePush(heldPush)
+        }
+        self.handleWaitingPushes()
+        
+        if UserDefaults.standard.bool(forKey: "pendingSwapResume") {
             Log.info("Resuming swap payment from Live Activity tap.")
             self.resumeSwapPayment()
         } else {
@@ -385,10 +381,9 @@ extension CoreViewController {
             for eachIbanEntity in BitcoinManager.shared.bittrWallet.ibanEntities where eachIbanEntity.yourUniqueCode != "" {
                 userHasBittrAccount = true
             }
-            // Skip the payout check when a wipe / PIN reset is in progress: the
-            // node is about to be torn down, so signing a message against it
-            // would race the teardown (force-unwrap of a nil ldkNode).
-            if userHasBittrAccount, !self.resettingPin, !self.removingWalletForIncorrectPin, !self.walletIsBeingRemoved {
+            // Not while a payout push is under way, nor during a wipe or PIN reset.
+            let payoutIsUnderWay = self.lightningNotification != nil || CacheManager.waitingPushes().contains { $0.type == .lightningPayout }
+            if userHasBittrAccount, !payoutIsUnderWay, !self.resettingPin, !self.removingWalletForIncorrectPin, !self.walletIsBeingRemoved {
                 Log.info("Check for pending payout.")
                 self.checkPendingPayout()
             }

@@ -32,6 +32,8 @@ enum TestID {
         static let onlyIban = "alert.onlyIban"
         static let paymentRequest = "alert.paymentRequest"
         static let paymentRequestFailed = "alert.paymentRequestFailed"
+        static let payout = "alert.payout"
+        static let pendingPayout = "alert.pendingPayout"
         static let pinLength = "alert.pinLength"
         static let pinRequired = "alert.pinRequired"
         static let receiveNotificationsDenied = "alert.receiveNotificationsDenied"
