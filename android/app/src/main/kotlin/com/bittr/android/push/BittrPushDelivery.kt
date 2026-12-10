@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.asSharedFlow
  *
  * ## What happens to a push
  *
- * It goes to [PushCoordinator], the one singleton that dedups it, holds it while the wallet is
+ * It goes to [PushCoordinator], the one singleton that stores it until acted on, holds it while the wallet is
  * locked or syncing, and shows what iOS shows. Handed over directly rather than collected from
  * [envelopes]: that flow replays its newest push to every new collector, which would handle a
  * push twice. The coordinator outlives every screen, so a data message that starts the process
@@ -42,8 +42,8 @@ class BittrPushDelivery @Inject constructor(
     /** Decoded pushes, newest replayed to a late collector. */
     val envelopes: SharedFlow<PushEnvelope> = _envelopes.asSharedFlow()
 
-    override suspend fun onPush(envelope: PushEnvelope) {
-        coordinator.receive(envelope)
+    override suspend fun onPush(envelope: PushEnvelope, id: String?) {
+        coordinator.receive(envelope, id)
         _envelopes.emit(envelope)
     }
 

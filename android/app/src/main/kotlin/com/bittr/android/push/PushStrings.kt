@@ -69,10 +69,15 @@ internal object PushStrings {
     const val PAYMENT_REQUEST_FAILED_2 =
         "We couldn't process this payment request. If this keeps happening, please contact support@getbittr.com."
 
+    // Pending payout (`bittrpendingpayout`, `bittrpendingpayout3`).
+    const val PENDING_PAYOUT = "Pending payout"
+    const val PENDING_PAYOUT_3 = "There's a pending payout available for handling. Would you like to do so now?"
+
     // Buttons.
     const val OKAY = "Okay"
     const val CLOSE = "Close"
     const val CANCEL = "Cancel"
+    const val CONFIRM = "Confirm"
     const val TRY_AGAIN = "Try again"
     const val HANDLE_NOW = "Handle now"
     const val RECEIVE_ONCHAIN = "Receive on-chain"

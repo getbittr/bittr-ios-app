@@ -10,8 +10,8 @@ import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.di.WalletComposition
 import com.bittr.android.events.TransactionConfirmations
-import com.bittr.android.push.BittrPayoutTracker
 import com.bittr.android.push.PushCoordinator
+import com.bittr.android.push.PushStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -71,7 +71,7 @@ object RemovedWalletResetModule {
         profits: AppProfits,
         customers: BittrCustomerStore,
         confirmations: TransactionConfirmations,
-        payouts: BittrPayoutTracker,
+        payouts: PushStore,
         push: PushCoordinator,
         homeCache: HomeCache,
         descriptions: TransactionDescriptionStore,
@@ -87,7 +87,7 @@ object RemovedWalletResetModule {
             homeCache::clear,
             customers::clearAccount,
             profits::reset,
-            // The expected payout and its invoices, the waiting push, and the opened or waiting rows.
+            // The waiting pushes, answered payouts and payout invoices, and the opened or waiting rows.
             payouts::clear,
             push::reset,
             confirmations::reset,

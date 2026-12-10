@@ -1,5 +1,7 @@
 # Porting spec — push handling, wallet removal, Settings/Device gaps, PIN flows
 
+> Push dedup, `wasNotified` and the stored push have since changed: see `shared/docs/android-port-decisions.md` section 67.
+
 Research notes for the Android port, written from the iOS sources on 2026-09-14.
 
 ## A. Push notifications

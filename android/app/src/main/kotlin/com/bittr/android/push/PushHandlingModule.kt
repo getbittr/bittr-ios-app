@@ -1,5 +1,6 @@
 package com.bittr.android.push
 
+import android.content.Context
 import com.bittr.android.core.wallet.TransactionDescriptionStore
 import com.bittr.android.core.wallet.ldk.adapter.Bolt11Decoder
 import com.bittr.android.core.network.BittrCustomerStore
@@ -11,12 +12,15 @@ import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.ldk.lightning.BittrPeerConnection
 import com.bittr.android.core.wallet.ldk.lightning.Bolt11DescriptionView
 import com.bittr.android.core.wallet.ldk.lightning.LightningNodePort
+import com.bittr.android.core.wallet.ldk.lightning.PaymentStatusView
 import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import java.util.Optional
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -62,7 +66,16 @@ object PushHandlingModule {
                 expirySecs = expirySecs.toUInt(),
             )
         }.getOrNull()
+
+        override fun paymentSucceeded(paymentHash: String): Boolean =
+            runCatching { lightning.payment(paymentHash)?.status == PaymentStatusView.Succeeded }.getOrDefault(false)
     }
+
+    // Under `no_backup` and one file per backend, as the customer records are.
+    @Provides
+    @Singleton
+    fun providePushStore(@ApplicationContext context: Context, environment: BittrEnvironment): PushStore =
+        PushStore(File(File(context.noBackupFilesDir, "bittr"), "pushes-${environment.name.lowercase()}.json"))
 
     @Provides
     @Singleton
@@ -77,7 +90,7 @@ object PushHandlingModule {
         swapHandler: Optional<SwapPushHandler>,
         lnurlHandler: Optional<LnurlPushHandler>,
         payoutSwap: Optional<PayoutSwapLauncher>,
-        payoutTracker: BittrPayoutTracker,
+        store: PushStore,
         customers: BittrCustomerStore,
         descriptions: TransactionDescriptionStore,
         removal: WalletRemovalCoordinator,
@@ -88,7 +101,7 @@ object PushHandlingModule {
         io = Dispatchers.IO,
         walletState = wallet.state,
         overview = overview.overview,
-        walletIsBeingRemoved = removal.walletIsBeingRemoved,
+        removalIsUnderWay = removal.removalIsUnderWay,
         signer = signer,
         node = node,
         http = http,
@@ -97,10 +110,12 @@ object PushHandlingModule {
         swapHandler = swapHandler.orElse(null),
         lnurlHandler = lnurlHandler.orElse(null),
         payoutSwap = payoutSwap.orElse(null),
-        payoutTracker = payoutTracker,
+        store = store,
+        processedPayouts = customers::processedPayouts,
         onPayoutFinished = customers::addProcessedPayout,
         onPayoutInvoice = { invoice, notificationId ->
-            Bolt11Decoder.decode(invoice)?.paymentHashHex?.also { descriptions.store(it, notificationId) }
+            // The hash is what recognises the payout's payment, so a failed description write must not lose it.
+            Bolt11Decoder.decode(invoice)?.paymentHashHex?.also { runCatching { descriptions.store(it, notificationId) } }
         },
     )
 }

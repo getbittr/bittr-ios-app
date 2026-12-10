@@ -7,7 +7,7 @@ import com.bittr.android.core.wallet.WalletActivity
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.ldk.lightning.NodeEvent
 import com.bittr.android.core.wallet.ldk.lightning.PaymentFailureReasonView
-import com.bittr.android.push.BittrPayoutTracker
+import com.bittr.android.push.PushStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +29,6 @@ class TransactionConfirmationsTest {
     private var refreshes = 0
     private var onRefresh: (Int) -> Unit = {}
     private val opened = mutableListOf<TransactionRequest>()
-    private val now = 1_000_000L
 
     /** bittr, faked: which ids it has seen and which it confirms. */
     private val lookup = object : BittrLookup {
@@ -53,7 +52,7 @@ class TransactionConfirmationsTest {
             descriptions[key] = description
         }
     }
-    private val payouts = BittrPayoutTracker()
+    private val payouts = PushStore()
     private val unlocks = MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
     private val confirmedPayouts = mutableListOf<String>()
     private var pauseGate: CompletableDeferred<Unit>? = null
@@ -70,7 +69,6 @@ class TransactionConfirmationsTest {
         pause = { pauseGate?.await() },
         bittr = lookup,
         payouts = payouts,
-        clockMillis = { now },
         unlocked = unlocks,
         onPayoutConfirmed = { confirmedPayouts += it },
         waitingPayout = { waitingPayout },
@@ -95,7 +93,7 @@ class TransactionConfirmationsTest {
         publish(lightningRow("preimage1", "hash1"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("HASH1", 1_000_000))
         assertEquals(listOf(TransactionRequest("preimage1")), opened)
-        assertTrue("no bittr check without an expected payout", lookup.checked.isEmpty())
+        assertTrue("no bittr check for a payment to no payout invoice", lookup.checked.isEmpty())
     }
 
     @Test
@@ -170,8 +168,8 @@ class TransactionConfirmationsTest {
     }
 
     @Test
-    fun `a payout's payment is recognised by its invoice when no payout is expected any more`() {
-        payouts.rememberInvoice("HASH16", "notification-16")
+    fun `a payout's payment is recognised by its invoice`() {
+        payouts.rememberPayoutInvoice("HASH16", "notification-16")
         lookup.confirms += "preimage16"
         publish(lightningRow("preimage16", "hash16"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash16", 1_000_000))
@@ -180,30 +178,32 @@ class TransactionConfirmationsTest {
     }
 
     @Test
-    fun `a payout's payment takes its own payout's id, and leaves a later payout expected`() {
-        payouts.rememberInvoice("hash17", "notification-17")
-        payouts.expect("notification-18", now)
+    fun `a payout's payment takes its own payout's id, whichever payout is held`() {
+        payouts.rememberPayoutInvoice("hash17", "notification-17")
+        payouts.rememberPayoutInvoice("hash18", "notification-18")
+        waitingPayout = "notification-18"
         lookup.confirms += "preimage17"
         publish(lightningRow("preimage17", "hash17"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash17", 1_000_000))
         assertEquals("notification-17", lookup.descriptions["hash17"])
-        assertEquals("notification-18", payouts.awaiting(now))
+        assertEquals(listOf("notification-17"), confirmedPayouts)
     }
 
     @Test
-    fun `a confirmed payout is reported for its payment and for the channel it opened`() {
-        payouts.expect("notification-19", now)
+    fun `a confirmed payout is reported for its payment, not for the channel it opened`() {
+        payouts.rememberPayoutInvoice("hash19", "notification-19")
+        waitingPayout = "notification-19"
         lookup.confirms += "funding-19"
         lookup.confirms += "preimage19"
         nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-19", "funding-19"))
         publish(lightningRow("preimage19", "hash19"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash19", 1_000_000))
-        assertEquals(listOf("notification-19", "notification-19"), confirmedPayouts)
+        assertEquals(listOf("notification-19"), confirmedPayouts)
     }
 
     @Test
     fun `a payment bittr doesn't confirm reports no payout`() {
-        payouts.expect("notification-20", now)
+        payouts.rememberPayoutInvoice("hash20", "notification-20")
         publish(lightningRow("preimage20", "hash20"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash20", 1_000_000))
         assertEquals(listOf(TransactionRequest("preimage20")), opened)
@@ -212,7 +212,7 @@ class TransactionConfirmationsTest {
 
     @Test
     fun `a check that finishes after the wallet is gone stores and opens nothing`() {
-        payouts.expect("notification-21", now)
+        payouts.rememberPayoutInvoice("hash21", "notification-21")
         lookup.confirms += "preimage21"
         showable = false
         publish(lightningRow("preimage21", "hash21"))
@@ -239,7 +239,7 @@ class TransactionConfirmationsTest {
 
     @Test
     fun `a bittr payout bittr confirms opens as the payout summary, with its notification id as the description`() {
-        payouts.expect("notification-1", now)
+        payouts.rememberPayoutInvoice("hash6", "notification-1")
         lookup.confirms += "preimage6"
         publish(lightningRow("preimage6", "hash6"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash6", 1_000_000))
@@ -247,12 +247,11 @@ class TransactionConfirmationsTest {
         assertEquals(listOf(TransactionRequest("preimage6", confetti = true)), opened)
         assertEquals(listOf("preimage6"), lookup.checked)
         assertEquals("notification-1", lookup.descriptions["hash6"])
-        assertNull("the payout is checked once", payouts.awaiting(now))
     }
 
     @Test
     fun `a payment bittr doesn't confirm opens as an ordinary transaction`() {
-        payouts.expect("notification-2", now)
+        payouts.rememberPayoutInvoice("hash7", "notification-2")
         publish(lightningRow("preimage7", "hash7"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash7", 1_000))
         assertEquals(listOf(TransactionRequest("preimage7")), opened)
@@ -261,7 +260,7 @@ class TransactionConfirmationsTest {
 
     @Test
     fun `a payout bittr already confirmed opens as the summary, with its description, without asking again`() {
-        payouts.expect("notification-3", now)
+        payouts.rememberPayoutInvoice("hash8", "notification-3")
         lookup.sent += "preimage8"
         lookup.purchases += "preimage8"
         publish(lightningRow("preimage8", "hash8"))
@@ -274,7 +273,7 @@ class TransactionConfirmationsTest {
 
     @Test
     fun `a payout sent to bittr before bittr knew it is asked about again`() {
-        payouts.expect("notification-10", now)
+        payouts.rememberPayoutInvoice("hash10", "notification-10")
         lookup.sent += "preimage10"
         lookup.confirms += "preimage10"
         publish(lightningRow("preimage10", "hash10"))
@@ -285,8 +284,9 @@ class TransactionConfirmationsTest {
     }
 
     @Test
-    fun `an expired payout expectation doesn't make a later payment a payout`() {
-        payouts.expect("old", now - BittrPayoutTracker.WINDOW_MILLIS - 1)
+    fun `a payment to no payout invoice is not a payout, even with a payout held`() {
+        waitingPayout = "notification-9"
+        payouts.rememberPayoutInvoice("other-hash", "notification-9")
         publish(lightningRow("preimage9", "hash9"))
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash9", 1_000))
         assertEquals(listOf(TransactionRequest("preimage9")), opened)
@@ -307,17 +307,19 @@ class TransactionConfirmationsTest {
 
     @Test
     fun `a payout that funded a new channel gives the funding its notification id as the description`() {
-        payouts.expect("notification-11", now)
+        payouts.rememberPayoutInvoice("hash11", "notification-11")
+        waitingPayout = "notification-11"
         lookup.confirms += "funding-11"
         nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-11", "funding-11"))
         assertEquals(listOf(TransactionRequest("funding-11", confetti = true)), opened)
         assertEquals("notification-11", lookup.descriptions["funding-11"])
-        assertEquals("left for the payment the payout may still send", "notification-11", payouts.awaiting(now))
+        assertTrue(confirmedPayouts.isEmpty())
     }
 
     @Test
     fun `a payout that funds a channel and pays over it labels both, however the checks interleave`() {
-        payouts.expect("notification-13", now)
+        payouts.rememberPayoutInvoice("hash13", "notification-13")
+        waitingPayout = "notification-13"
         lookup.confirms += "funding-13"
         lookup.confirms += "preimage13"
         // The funding's check finishes first.
@@ -332,21 +334,20 @@ class TransactionConfirmationsTest {
             listOf(TransactionRequest("funding-13", confetti = true), TransactionRequest("preimage13", confetti = true)),
             opened,
         )
-        assertNull("the payment's check is the one that clears it", payouts.awaiting(now))
     }
 
     @Test
-    fun `a new channel confirmed before its payout is requested answers the waiting payout`() {
+    fun `a new channel before the held payout's invoice exists is not that payout's`() {
         waitingPayout = "notification-14"
         lookup.confirms += "funding-14"
         nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-14", "funding-14"))
 
-        assertEquals(listOf("notification-14"), confirmedPayouts)
-        assertEquals("notification-14", lookup.descriptions["funding-14"])
+        assertTrue(confirmedPayouts.isEmpty())
+        assertNull(lookup.descriptions["funding-14"])
     }
 
     @Test
-    fun `a funding purchase with no payout expected stores no description`() {
+    fun `a funding purchase with no payout held stores no description`() {
         lookup.confirms += "funding-12"
         nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-12", "funding-12"))
         assertTrue(lookup.descriptions.isEmpty())

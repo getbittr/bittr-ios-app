@@ -154,6 +154,7 @@ internal fun DeviceScreen(
             messageIsValue = it.messageIsValue,
             valueWraps = true,
             identity = it,
+            modifier = it.testTag?.let { tag -> Modifier.testTag(tag) } ?: Modifier,
             buttons = it.buttons.map { button ->
                 BittrAlertButton(
                     label = button.label,
