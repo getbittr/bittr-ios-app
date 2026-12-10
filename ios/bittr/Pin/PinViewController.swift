@@ -155,6 +155,8 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
             if pinCheck == .correct {
                 // Correct pin.
                 CacheManager.resetFailedPinAttempts()
+                // A removal resumed at launch that stopped short leaves no reset under way.
+                self.coreVC?.resettingPin = false
                 
                 // Hide pin and sync wallet.
                 self.clearPinField()
