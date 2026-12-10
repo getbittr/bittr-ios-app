@@ -32,16 +32,15 @@ extension CoreViewController {
         // Check if user is signed in
         if !self.userHasSignedIn {
             Log.info("User hasn't signed in yet, store notification for later.")
-            self.wasNotified = true
             self.showAlert(id: TestID.Alert.paymentRequest, title: Language.getWord(withID: "paymentrequest"), message: Language.getWord(withID: "paymentrequest2").replacingOccurrences(of: "<amount>", with: String(notification.amountMsat!/1000).addSpaces()), buttons: [.dismiss(Language.getWord(withID: "okay"))])
         } else if !self.walletHasSynced {
             Log.info("Wallet hasn't synced yet.")
             self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
         } else {
             self.hideLoading()
-            if !self.wasNotified {
+            if !notification.wasNotified {
                 Log.info("Will notify user of available LNURL notification.")
-                self.showAlert(title: Language.getWord(withID: "paymentrequest"), message: Language.getWord(withID: "paymentrequest3").replacingOccurrences(of: "<amount>", with: String(notification.amountMsat!/1000).addSpaces()), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "handlenow")) { self.handleLightningAddressNotificationImmediately() }])
+                self.showAlert(title: Language.getWord(withID: "paymentrequest"), message: Language.getWord(withID: "paymentrequest3").replacingOccurrences(of: "<amount>", with: String(notification.amountMsat!/1000).addSpaces()), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.lightningNotification = nil }, .action(Language.getWord(withID: "handlenow")) { self.handleLightningAddressNotificationImmediately() }])
             } else {
                 Log.info("Will handle LNURL notification now.")
                 self.handleLightningAddressNotificationImmediately()

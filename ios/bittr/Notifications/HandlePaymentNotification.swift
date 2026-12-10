@@ -20,8 +20,13 @@ extension CoreViewController {
             return
         }
         
-        if let notificationId = notification.notificationID, self.payoutsAnsweredByBittr.contains(notificationId) {
+        if let notificationId = notification.notificationID, self.payoutIsAnswered(notificationId) {
             Log.info("Bittr has already answered this payout; ignoring replay.")
+            // A held payout may still show the syncing card.
+            if self.lightningNotification?.notificationID == notificationId {
+                self.hideLoading()
+            }
+            self.stopWaitingForPayout(notificationId)
             return
         }
         
@@ -29,17 +34,16 @@ extension CoreViewController {
         
         if !self.userHasSignedIn {
             Log.info("User hasn't signed in yet. Storing notification for later.")
-            self.wasNotified = true
             // No alert: let them unlock as quickly as possible.
         } else if !self.walletHasSynced {
             Log.info("Wallet hasn't synced yet.")
             self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
         } else {
             Log.info("Wallet has synced. Will process notification.")
-            if !self.wasNotified {
+            if !notification.wasNotified {
                 // App was open when notification came in.
                 Log.info("Will notify user of alert.")
-                self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "newbittrpayment"), buttons: [.action(Language.getWord(withID: "okay")) { self.triggerPayout(notification.notificationID) }])
+                self.showAlert(id: TestID.Alert.payout, title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "newbittrpayment"), buttons: [.action(Language.getWord(withID: "okay")) { self.triggerPayout(notification.notificationID) }])
             } else {
                 // App was closed when notification came in and was subsequently opened.
                 Log.info("User has been notified of alert.")
@@ -52,7 +56,6 @@ extension CoreViewController {
         Log.info("Will handle HTLC (incoming payment) notification. signedIn=\(self.userHasSignedIn) synced=\(self.walletHasSynced) alreadyHandling=\(self.isHandlingIncomingHTLC)")
         if !self.userHasSignedIn {
             self.incomingPaymentIsWaiting = true
-            self.wasNotified = true
             // No alert: let them unlock as quickly as possible.
         } else if !self.walletHasSynced {
             self.incomingPaymentIsWaiting = true
@@ -79,6 +82,7 @@ extension CoreViewController {
     
     func triggerHTLCReady() {
         self.incomingPaymentIsWaiting = false
+        CacheManager.didHandleIncomingPaymentPushes(arrivedBefore: Date())
         self.showLoading(id: TestID.Loading.receivingPayment, message: Language.getWord(withID: "receivingpayment"))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             self.facilitateHTLCReady()
@@ -86,7 +90,8 @@ extension CoreViewController {
     }
     
     func handleHTLCExpiredNotification(_ notification: BittrNotification) {
-        // Payment already failed; don't show any "incoming payment" modal.
+        // Payment already failed; don't show any "incoming payment" modal. A later one may still be waiting.
+        CacheManager.didHandleIncomingPaymentPushes(arrivedBefore: notification.date ?? Date())
         self.incomingPaymentIsWaiting = false
         let title = notification.headerText ?? Language.getWord(withID: "htlc_expired_title")
         let body = notification.bodyText ?? Language.getWord(withID: "htlc_expired_body")
@@ -176,21 +181,29 @@ extension CoreViewController {
     }
     
     func rememberAnsweredPayout(_ notificationId: String) {
-        self.payoutsAnsweredByBittr.insert(notificationId)
+        CacheManager.rememberAnsweredPayout(notificationId)
         self.stopWaitingForPayout(notificationId)
+    }
+    
+    // Answered by bittr, or paid through one of its invoices.
+    func payoutIsAnswered(_ notificationId: String) -> Bool {
+        return CacheManager.payoutWasAnswered(notificationId) || CacheManager.payoutInvoiceHashes(notificationId).contains { BitcoinManager.shared.getPaymentDetails(paymentHash: $0)?.status == .succeeded }
     }
     
     func stopWaitingForPayout(_ notificationId: String) {
         if self.lightningNotification?.notificationID == notificationId {
             self.lightningNotification = nil
         }
-        if let cachedNotification = CacheManager.getLastNotification(), cachedNotification.notificationID == notificationId, let pushId = cachedNotification.id {
-            CacheManager.didHandleNotification(pushId)
-        }
+        CacheManager.didHandlePayoutPushes(notificationId)
+    }
+    
+    // Close gives the payout up; bittr offers it again through the pending-payout check.
+    func showPayoutRetryAlert(_ message: String, notificationId: String, retry: @escaping () -> Void) {
+        self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: message, buttons: [.dismiss(Language.getWord(withID: "close")) { self.stopWaitingForPayout(notificationId) }, .action(Language.getWord(withID: "tryagain"), retry)])
     }
     
     func payoutIsStillWaiting(_ notificationId: String?) -> Bool {
-        guard let current = self.lightningNotification, current.notificationID == notificationId, !self.payoutsAnsweredByBittr.contains(notificationId ?? "") else {
+        guard let current = self.lightningNotification, current.notificationID == notificationId, !self.payoutIsAnswered(notificationId ?? "") else {
             Log.info("This payout is no longer waiting; ignoring old button.")
             return false
         }
@@ -199,6 +212,8 @@ extension CoreViewController {
     
     func triggerPayout(_ notificationId: String?) {
         guard !self.payoutIsAlreadyRunning(), self.payoutIsStillWaiting(notificationId) else { return }
+        // Anything after this first attempt asks the user again.
+        self.lightningNotification?.wasNotified = false
         self.isHandlingPayout = true
         self.showLoading(id: TestID.Loading.receivingPayment, message: Language.getWord(withID: "receivingpayment"))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -238,7 +253,7 @@ extension CoreViewController {
             return
         }
         
-        guard !self.payoutsAnsweredByBittr.contains(notificationId) else {
+        guard !self.payoutIsAnswered(notificationId) else {
             Log.info("Bittr has already answered this payout; not requesting it again.")
             self.hideLoading()
             self.isHandlingPayout = false
@@ -251,14 +266,13 @@ extension CoreViewController {
             Log.info("Pubkey unavailable.")
             self.hideLoading()
             self.isHandlingPayout = false
-            self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "bittrpayoutfail2"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.retryPayout(notificationId) }])
+            self.showPayoutRetryAlert(Language.getWord(withID: "bittrpayoutfail2"), notificationId: notificationId) { self.retryPayout(notificationId) }
             return
         }
 
         // Call payoutLightning in an async context
         if isConnectedToPeer() {
             Log.info("Is connected to peer.")
-            self.payoutsWithInvoice.insert(notificationId)
             
             Task {
                 // Create invoice.
@@ -276,12 +290,14 @@ extension CoreViewController {
                     return
                 }
                 
-                // Cache payment details.
-                if let invoiceHash = invoice.description.getInvoiceHash(), let paymentDetails = BitcoinManager.shared.getPaymentDetails(paymentHash: invoiceHash) {
-                    let newTimestamp = Int(Date().timeIntervalSince1970)
-                    CacheManager.storeInvoiceTimestamp(preimage: paymentDetails.cacheID, timestamp: newTimestamp)
-                    CacheManager.storeInvoiceDescription(preimage: paymentDetails.cacheID, desc: notificationId)
-                    Log.info("Did cache invoice data.")
+                // Its payment is recognised by this hash alone.
+                if let invoiceHash = invoice.description.getInvoiceHash() {
+                    CacheManager.rememberPayoutInvoice(paymentHash: invoiceHash, notificationId: notificationId)
+                    if let paymentDetails = BitcoinManager.shared.getPaymentDetails(paymentHash: invoiceHash) {
+                        CacheManager.storeInvoiceTimestamp(preimage: paymentDetails.cacheID, timestamp: Int(Date().timeIntervalSince1970))
+                        CacheManager.storeInvoiceDescription(preimage: paymentDetails.cacheID, desc: notificationId)
+                        Log.info("Did cache invoice data.")
+                    }
                 }
                 
                 // Sign message.
@@ -334,7 +350,7 @@ extension CoreViewController {
                             case .unclearPayoutResponse:
                                 // Silent if the payout has arrived meanwhile.
                                 if self.lightningNotification?.notificationID == notificationId {
-                                    self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "bittrpayoutretry"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.retryPayout(notificationId) }])
+                                    self.showPayoutRetryAlert(Language.getWord(withID: "bittrpayoutretry"), notificationId: notificationId) { self.retryPayout(notificationId) }
                                 }
                             case .paymentTooLarge(let message):
                                 // Permanent: resending the same amount will fail again, so no
@@ -344,7 +360,7 @@ extension CoreViewController {
                                 self.lightningNotification = nil
                             case .serverError(let message):
                                 if message.contains("try again"), self.lightningNotification != nil {
-                                    self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: message, buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.retryPayout(notificationId) }])
+                                    self.showPayoutRetryAlert(message, notificationId: notificationId) { self.retryPayout(notificationId) }
                                 } else {
                                     self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: message, buttons: [.dismiss(Language.getWord(withID: "close"))])
                                     if message == "This payment has already been processed." {
@@ -360,11 +376,11 @@ extension CoreViewController {
                             }
                         } else if error is URLError || error is DecodingError {
                             if self.lightningNotification?.notificationID == notificationId {
-                                self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "bittrpayoutretry"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.retryPayout(notificationId) }])
+                                self.showPayoutRetryAlert(Language.getWord(withID: "bittrpayoutretry"), notificationId: notificationId) { self.retryPayout(notificationId) }
                             }
                         } else {
                             if error.localizedDescription.contains("try again"), self.lightningNotification != nil {
-                                self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: "\(error.localizedDescription)", buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.retryPayout(notificationId) }])
+                                self.showPayoutRetryAlert("\(error.localizedDescription)", notificationId: notificationId) { self.retryPayout(notificationId) }
                             } else {
                                 self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: "\(error.localizedDescription)", buttons: [.dismiss(Language.getWord(withID: "close"))])
                                 self.lightningNotification = nil
@@ -382,7 +398,7 @@ extension CoreViewController {
             DispatchQueue.main.async {
                 self.hideLoading()
                 self.isHandlingPayout = false
-                self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "couldntconnect"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.reconnectToPeer(notificationId) }])
+                self.showPayoutRetryAlert(Language.getWord(withID: "couldntconnect"), notificationId: notificationId) { self.reconnectToPeer(notificationId) }
             }
         }
     }
@@ -423,10 +439,9 @@ extension CoreViewController {
                 if let paymentDetails = BitcoinManager.shared.getPaymentDetails(paymentHash: paymentHash) {
                     Log.info("Did receive payment details.")
                     
-                    let invoiceDescription = CacheManager.getInvoiceDescription(preimages: paymentDetails.cacheIDs)
-                    if self.lightningNotification != nil || self.payoutsWithInvoice.contains(invoiceDescription) {
+                    if let payoutId = CacheManager.payoutForInvoice(paymentHash: paymentHash) {
                         // This is an incoming Bittr payout.
-                        self.checkPaymentWithBittr(paymentPreimage: paymentDetails.kind.transactionID ?? paymentDetails.id, paymentDetails: paymentDetails, isFundingTransaction: false)
+                        self.checkPaymentWithBittr(paymentPreimage: paymentDetails.kind.transactionID ?? paymentDetails.id, paymentDetails: paymentDetails, isFundingTransaction: false, payoutId: payoutId)
                     } else {
                         // This is a normal incoming payment.
                         let thisTransaction = paymentDetails.createTransaction(bittrTransactions: nil)
@@ -478,8 +493,9 @@ extension CoreViewController {
                 }
             case .channelPending(channelId: _, userChannelId: _, formerTemporaryChannelId: _, counterpartyNodeId: _, fundingTxo: let fundingTxo):
                 
-                // New Bittr channel. Get funding transaction details.
-                self.checkPaymentWithBittr(paymentPreimage: fundingTxo.txid, paymentDetails: nil, isFundingTransaction: true)
+                // New Bittr channel. Only a payout whose request has gone out can have opened it.
+                let payoutId = self.lightningNotification?.notificationID.flatMap { CacheManager.payoutInvoiceHashes($0).isEmpty ? nil : $0 }
+                self.checkPaymentWithBittr(paymentPreimage: fundingTxo.txid, paymentDetails: nil, isFundingTransaction: true, payoutId: payoutId)
                 
             case .paymentSuccessful(paymentId: _, paymentHash: let paymentHash, paymentPreimage: _, feePaidMsat: let feePaidMsat):
                 
@@ -623,7 +639,7 @@ extension CoreViewController {
         }
     }
     
-    func checkPaymentWithBittr(paymentPreimage:String, paymentDetails:PaymentDetails?, isFundingTransaction:Bool) {
+    func checkPaymentWithBittr(paymentPreimage:String, paymentDetails:PaymentDetails?, isFundingTransaction:Bool, payoutId:String?) {
         
         // Don't doublecheck transaction against API.
         if CacheManager.getSentToBittr().contains(paymentPreimage) {
@@ -647,10 +663,6 @@ extension CoreViewController {
             }
             return
         }
-        
-        // A payout's invoice was cached with its notification ID as description.
-        let cachedDescription = paymentDetails.map { CacheManager.getInvoiceDescription(preimages: $0.cacheIDs) } ?? ""
-        let invoiceDescription = cachedDescription.isEmpty ? nil : cachedDescription
         
         // Get deposit codes.
         var depositCodes = [String]()
@@ -679,9 +691,12 @@ extension CoreViewController {
                         DispatchQueue.main.async {
                             
                             // Add payout ID to cache.
-                            if let notificationId = invoiceDescription ?? self.lightningNotification?.notificationID {
+                            if let notificationId = payoutId {
                                 CacheManager.storeInvoiceDescription(preimage: paymentPreimage, desc: notificationId)
-                                self.rememberAnsweredPayout(notificationId)
+                                // A new channel doesn't prove which payout it's for; that payout's payment does.
+                                if !isFundingTransaction {
+                                    self.rememberAnsweredPayout(notificationId)
+                                }
                             }
                             
                             // Create transaction object.
@@ -757,7 +772,6 @@ extension CoreViewController {
         // Check if user is signed in (PIN has been entered)
         if !self.userHasSignedIn {
             Log.info("User hasn't signed in yet, store notification for later.")
-            self.wasNotified = true
             self.lightningNotification = notification
             
             self.showAlert(title: Language.getWord(withID: "swapstatusupdate"), message: Language.getWord(withID: "pleasesignin"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
@@ -857,7 +871,7 @@ extension CoreViewController {
         self.showAlert(
             title: Language.getWord(withID: "insufficientfunds"),
             message: "\(message)\n\n\(recommendationMessage)",
-            buttons: [.action(Language.getWord(withID: "receiveonchain")) { self.receiveOnchainForNotification() }, .action(Language.getWord(withID: "swapandreceiveinstantly")) { self.swapAndPayForNotification() }])
+            buttons: [.action(Language.getWord(withID: "receiveonchain")) { self.receiveOnchainForNotification() }, .action(Language.getWord(withID: "swapandreceiveinstantly")) { self.lightningNotification = nil; self.swapAndPayForNotification() }])
     }
     
     func receiveOnchainForNotification() {
@@ -876,8 +890,8 @@ extension CoreViewController {
             return
         }
         
-        guard !self.payoutsAnsweredByBittr.contains(notificationId) else {
-            Log.info("Bittr has already answered this payout; not requesting it on-chain.")
+        guard !self.walletIsBeingRemoved, !self.payoutIsAnswered(notificationId) else {
+            Log.info("Payout already answered, or the wallet is being removed; not requesting it on-chain.")
             return
         }
         

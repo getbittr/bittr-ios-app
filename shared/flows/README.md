@@ -51,15 +51,15 @@ shared/flows/
                           (unrecognised payload → fallback "Oops!") — back-to-back
                           via scripts/push_notification.js, asserting each opens
                           with the expected header + body, then closing it. Each
-                          is re-pushed until it clears the app's 10s
-                          notification-dedup window. Independent of wallet state
+                          is re-pushed until the app's 10s dedup of
+                          identical pushes lets it through. Independent of wallet state
                           (auto-provisions if needed); needs
                           scripts/push_server.js.
     notification_lnurl.yaml  Fires a `.lnUrl`
                           (`lightning_address_notification`) push on the PIN
                           screen → the "Payment Request — please sign in" alert,
-                          unlocks, and asserts the deferred processing re-runs on
-                          sign-in (generate invoice → POST) and fails gracefully
+                          unlocks, taps Handle now when the request asks again,
+                          and asserts it is processed (generate invoice → POST) and fails gracefully
                           ("Payment Request Failed") since no e2e endpoint accepts
                           the invoice. Metadata is gathered from the e2e Lightning
                           Address via scripts/resolve_lnurl.js. Auto-provisions a

@@ -21,18 +21,15 @@ extension AppDelegate {
         thisNotification.title = title
         thisNotification.body = body
 
-        // Make sure the notification hasn't already been handled (same ID, or another within 10 seconds).
-        if CacheManager.getLastNotification() == nil || ((CacheManager.getLastNotification()!.id == nil || CacheManager.getLastNotification()!.id! != id) && (CacheManager.getLastNotification()!.date == nil || Date().timeIntervalSince(CacheManager.getLastNotification()!.date!) > 10)) {
-            Log.info("Will cache new notification.")
-            Log.info("Notification type: \(thisNotification.type)")
-            CacheManager.cacheLastNotification(thisNotification)
-            
-            // Handle incoming notification.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                thisNotification.handle()
-            }
+        if CacheManager.storeWaitingPush(thisNotification) {
+            Log.info("Did store new notification of type \(thisNotification.type).")
         } else {
-            Log.info("Notification has already been cached and handled.")
+            Log.info("Notification has already been received.")
+        }
+        
+        // Also for a repeat, which brings back a payout whose alert has gone.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            thisNotification.handle()
         }
     }
 }
@@ -45,39 +42,55 @@ extension BittrNotification {
 
 extension CoreViewController {
     @objc func newNotification() {
+        self.handleWaitingPushes()
+    }
+    
+    // Oldest first. A payout, swap or Lightning address push waits until the one before it is done.
+    func handleWaitingPushes() {
+        guard !self.walletIsBeingRemoved, !self.resettingPin, !self.removingWalletForIncorrectPin, !CacheManager.walletRemovalIsInProgress() else { return }
         
-        if let thisNotification = CacheManager.getLastNotification() {
-            // Notification found.
-            
-            switch thisNotification.type {
-                
-            case .lightningPayout:
-                self.handlePayoutNotification(thisNotification)
-            case .information:
-                self.handleBittrNotification(thisNotification)
-            case .swap:
-                if let swapVC = self.homeVC?.moveVC?.swapVC {
-                    // SwapVC is open.
-                    swapVC.handleSwapNotification(thisNotification)
-                } else {
-                    // SwapVC is closed.
-                    self.handleSwapNotificationFromBackground(thisNotification)
-                }
-            case .lnUrl:
-                self.handleLightningAddressNotification(thisNotification)
-            case .htlcIncoming:
-                self.handleHTLCNotification()
-            case .htlcExpired:
-                self.handleHTLCExpiredNotification(thisNotification)
-            case .unknown:
-                self.handleBittrNotification(thisNotification)
+        // A held push whose alert has gone is shown again.
+        if let heldPush = self.lightningNotification, self.userHasSignedIn, !self.isHandlingPayout, self.showsNoAlertOrLoading() {
+            self.handlePush(heldPush)
+        }
+        
+        for push in CacheManager.waitingPushes() where push.id != self.lightningNotification?.id {
+            if push.type == .htlcIncoming, self.incomingPaymentIsWaiting { continue }
+            if push.waitsForPushBeforeIt {
+                guard self.lightningNotification == nil, !self.isHandlingPayout, !self.userHasSignedIn || self.showsNoAlertOrLoading() else { continue }
             }
-            
-            if thisNotification.id != nil, !thisNotification.hasBeenHandled {
-                CacheManager.didHandleNotification(thisNotification.id!)
+            self.handlePush(push)
+        }
+    }
+    
+    func handlePush(_ push: BittrNotification) {
+        switch push.type {
+        case .lightningPayout:
+            self.handlePayoutNotification(push)
+        case .information:
+            self.handleBittrNotification(push)
+        case .swap:
+            if let swapVC = self.homeVC?.moveVC?.swapVC {
+                swapVC.handleSwapNotification(push)
+            } else {
+                self.handleSwapNotificationFromBackground(push)
             }
-        } else {
-            Log.info("No notification was found in cache.")
+        case .lnUrl:
+            self.handleLightningAddressNotification(push)
+        case .htlcIncoming:
+            // Bittr no longer holds the payment by then.
+            guard Date().timeIntervalSince(push.date ?? Date()) < 3600 else { break }
+            self.handleHTLCNotification()
+        case .htlcExpired:
+            self.handleHTLCExpiredNotification(push)
+        case .unknown:
+            self.handleBittrNotification(push)
+        }
+        
+        // A push still waiting for the PIN, the sync or the user stays stored.
+        let isWaiting = self.lightningNotification?.id == push.id || (push.type == .htlcIncoming && self.incomingPaymentIsWaiting)
+        if !isWaiting, let pushId = push.id {
+            CacheManager.didHandlePush(pushId)
         }
     }
 }
@@ -92,7 +105,6 @@ class BittrNotification: NSObject {
     var type:BittrNotificationType = .unknown
     var title:String?
     var body:String?
-    var hasBeenHandled = false
     
     // Lightning payout
     var notificationID:String?
@@ -124,30 +136,94 @@ enum BittrNotificationType {
 }
 
 
+extension BittrNotification {
+    
+    // Pushes with the same key are the same push.
+    var key: String {
+        switch self.type {
+        case .lightningPayout: return "payout:\(self.notificationID ?? "")"
+        case .information: return "information:\(self.headerText ?? ""):\(self.bodyText ?? "")"
+        case .swap: return "swap:\(self.swapID ?? ""):\(self.status ?? "")"
+        case .lnUrl: return "lnurl:\(self.username ?? ""):\(self.timeSent ?? "")"
+        case .htlcIncoming: return "htlcincoming:\(self.id ?? "")"
+        case .htlcExpired: return "htlcexpired:\(self.timeSent ?? "")"
+        case .unknown: return "unknown:\(self.title ?? ""):\(self.body ?? "")"
+        }
+    }
+    
+    // Opened from its banner or confirmed on the Device screen, so it needs no alert in the app. Kept for this session only.
+    var wasNotified: Bool {
+        get { BittrNotification.notifiedKeys.contains(self.key) }
+        set { if newValue { BittrNotification.notifiedKeys.insert(self.key) } else { BittrNotification.notifiedKeys.remove(self.key) } }
+    }
+    private static var notifiedKeys = Set<String>()
+    
+    // These share lightningNotification, so only one is handled at a time.
+    var waitsForPushBeforeIt: Bool {
+        return self.type == .lightningPayout || self.type == .swap || self.type == .lnUrl
+    }
+}
+
+
 // MARK: Caching
 extension CacheManager {
     
-    static func cacheLastNotification(_ bittrNotification: BittrNotification) {
+    // When each push key last arrived. A push can come in through more than one entry point.
+    private static var pushArrivals = [String: Date]()
+    
+    // Stores a push until it has been acted on. Returns false for a push already received.
+    @discardableResult
+    static func storeWaitingPush(_ push: BittrNotification, confirmedByUser: Bool = false) -> Bool {
+        let waiting = self.waitingPushes()
+        if let pushId = push.id {
+            let seenIDs = CacheStore.value(for: CacheKeys.seenPushIDs) ?? []
+            guard !seenIDs.contains(pushId) else { return false }
+            CacheStore.set(Array((seenIDs + [pushId]).suffix(100)), for: CacheKeys.seenPushIDs)
+        }
+        if !confirmedByUser, let arrival = self.pushArrivals[push.key], Date().timeIntervalSince(arrival) < 10 { return false }
+        if waiting.contains(where: { $0.key == push.key }) { return false }
         
-        let notificationDict = bittrNotification.toDictionary()
-        UserDefaults.standard.set(notificationDict, forKey: "latestNotification")
+        self.pushArrivals[push.key] = Date()
+        self.storeWaitingPushes(waiting + [push])
+        return true
     }
     
-    static func getLastNotification() -> BittrNotification? {
+    static func waitingPushes() -> [BittrNotification] {
+        var stored = CacheStore.plistObject(for: CacheKeys.waitingPushes) as? [NSDictionary] ?? []
         
-        if let notificationDict = UserDefaults.standard.value(forKey: "latestNotification") as? NSDictionary {
-            let thisNotification = notificationDict.toNotification()
-            return thisNotification
-        } else {
-            return nil
+        // Moves a push stored under the legacy single-push key.
+        if let legacy = UserDefaults.standard.value(forKey: "latestNotification") as? NSDictionary {
+            UserDefaults.standard.removeObject(forKey: "latestNotification")
+            if legacy["hasBeenHandled"] as? Bool == false {
+                stored.append(legacy)
+                CacheStore.setPlistObject(stored, for: CacheKeys.waitingPushes)
+            }
         }
+        
+        return stored.map { $0.toNotification() }
     }
     
-    static func didHandleNotification(_ id:String) {
-        if let lastNotification = self.getLastNotification(), lastNotification.id == id {
-            lastNotification.hasBeenHandled = true
-            self.cacheLastNotification(lastNotification)
-        }
+    static func didHandlePush(_ pushId: String) {
+        self.keepWaitingPushes { $0.id != pushId }
+    }
+    
+    static func didHandlePayoutPushes(_ notificationId: String) {
+        self.keepWaitingPushes { !($0.type == .lightningPayout && $0.notificationID == notificationId) }
+    }
+    
+    static func didHandleIncomingPaymentPushes(arrivedBefore date: Date) {
+        self.keepWaitingPushes { $0.type != .htlcIncoming || ($0.date ?? date) >= date }
+    }
+    
+    private static func keepWaitingPushes(where shouldKeep: (BittrNotification) -> Bool) {
+        let waiting = self.waitingPushes()
+        let kept = waiting.filter(shouldKeep)
+        guard kept.count != waiting.count else { return }
+        self.storeWaitingPushes(kept)
+    }
+    
+    private static func storeWaitingPushes(_ pushes: [BittrNotification]) {
+        CacheStore.setPlistObject(pushes.map { $0.toDictionary() }, for: CacheKeys.waitingPushes)
     }
 }
 
@@ -161,6 +237,7 @@ extension AppDelegate {
         
         let request = response.notification.request
         let thisNotification = request.content.userInfo.toNotification()
+        thisNotification.wasNotified = true
         if thisNotification.type == .swap, let boltzID = thisNotification.swapID, let status = thisNotification.status {
             SwapLiveActivityController.update(boltzID: boltzID, boltzStatus: status)
         }
@@ -228,8 +305,6 @@ extension BittrNotification {
         if self.body != nil {
             thisDictionary.setValue(self.body!, forKey: "body")
         }
-        
-        thisDictionary.setValue(self.hasBeenHandled, forKey: "hasBeenHandled")
         
         switch self.type {
         case .lightningPayout:
@@ -407,10 +482,6 @@ extension NSDictionary {
         
         if let body = self["body"] as? String {
             thisNotification.body = body
-        }
-        
-        if let hasBeenHandled = self["hasBeenHandled"] as? Bool {
-            thisNotification.hasBeenHandled = hasBeenHandled
         }
         
         if let type = self["type"] as? String {

@@ -40,13 +40,20 @@ class CoreViewController: UIViewController {
     var walletSync:BackgroundSync?
     
     // Pending notifications
-    var wasNotified = false
-    var lightningNotification:BittrNotification?
+    var lightningNotification:BittrNotification? {
+        didSet {
+            // A push leaving its slot has been acted on.
+            if let pushId = oldValue?.id, pushId != self.lightningNotification?.id {
+                CacheManager.didHandlePush(pushId)
+            }
+            if self.lightningNotification == nil {
+                DispatchQueue.main.async { self.handleWaitingPushes() }
+            }
+        }
+    }
     var isHandlingIncomingHTLC = false
     var incomingPaymentIsWaiting = false
     var isHandlingPayout = false
-    var payoutsAnsweredByBittr = Set<String>()
-    var payoutsWithInvoice = Set<String>()
     var receivedBittrTransaction:Transaction?
     var transactionScreensWaiting = [() -> Void]()
     var pendingNotificationId:String?

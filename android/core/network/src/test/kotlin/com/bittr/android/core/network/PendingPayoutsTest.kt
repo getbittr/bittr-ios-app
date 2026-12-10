@@ -5,10 +5,17 @@ import org.junit.Test
 
 class PendingPayoutsTest {
 
-    private fun item(id: String, amount: String = "0.0001", sentAt: String? = "2026-09-15T08:00:00", status: String = "sent") =
+    private fun item(
+        id: String,
+        amount: String = "0.0001",
+        sentAt: String? = "2026-09-15T08:00:00",
+        status: String = "sent",
+        type: String = "payout",
+        lastAttemptAt: String = "2026-09-15T08:00:00",
+    ) =
         """{"inserted_at":"2026-09-15T07:59:00",${sentAt?.let { "\"sent_at\":\"$it\"," } ?: ""}"status":"$status",""" +
-            """"notification_type":"lightning_payout","attempts_count":1,"id":"$id",""" +
-            """"last_attempt_at":"2026-09-15T08:00:00","transaction":{"bitcoin_amount":"$amount"}}"""
+            """"notification_type":"$type","attempts_count":1,"id":"$id",""" +
+            """"last_attempt_at":"$lastAttemptAt","transaction":{"bitcoin_amount":"$amount"}}"""
 
     @Test
     fun `the signed message and query match iOS`() {
@@ -45,8 +52,15 @@ class PendingPayoutsTest {
     }
 
     @Test
-    fun `a payout bittr marks acknowledged is already paid and is skipped`() {
-        val body = """{"data":[${item("n1", "0.0002")},${item("n2", "0.0001", status = "acknowledged")}]}"""
+    fun `only a payout bittr still marks sent is offered, as on iOS`() {
+        val body = """{"data":[${item("n1", "0.0002")},${item("n2", status = "acknowledged")},""" +
+            """${item("n3", status = "processing")},${item("n4", type = "information")}]}"""
+        assertEquals(PendingPayouts.Outcome.Available("n1", 20_000_000), PendingPayouts.parse(HttpResponse(200, body)))
+    }
+
+    @Test
+    fun `the payout attempted last is offered, whatever its place in the list`() {
+        val body = """{"data":[${item("n1", "0.0002", lastAttemptAt = "2026-09-15T09:00:00")},${item("n2")}]}"""
         assertEquals(PendingPayouts.Outcome.Available("n1", 20_000_000), PendingPayouts.parse(HttpResponse(200, body)))
     }
 

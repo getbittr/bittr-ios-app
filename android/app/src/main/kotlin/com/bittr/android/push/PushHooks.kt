@@ -61,4 +61,6 @@ interface PushNode {
 
     /** A BOLT11 invoice for [amountMsat] with [description], or null when one cannot be made. */
     fun invoice(amountMsat: Long, description: String, expirySecs: Int): String?
+
+    fun paymentSucceeded(paymentHash: String): Boolean
 }

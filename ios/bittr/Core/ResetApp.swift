@@ -410,10 +410,8 @@ extension CoreViewController {
                 self.lightningNotification = nil
                 self.isHandlingPayout = false
                 self.incomingPaymentIsWaiting = false
-                self.wasNotified = false
                 self.pendingNotificationId = nil
                 self.pendingSuggestedSwapAmount = 0
-                self.payoutsWithInvoice.removeAll()
                 self.walletIsBeingRemoved = false
                 
                 // Hide signup view and launch create wallet flow.
