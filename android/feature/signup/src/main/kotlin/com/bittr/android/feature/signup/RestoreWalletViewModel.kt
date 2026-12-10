@@ -32,6 +32,8 @@ data class RestoreWalletUiState(
     val step: RestoreWalletStep = RestoreWalletStep.Phrase,
     val busy: Boolean = false,
     val alert: SignupAlert? = null,
+    // The phrase fields are rebuilt empty each time this goes up.
+    val restarts: Int = 0,
 )
 
 /**
@@ -72,6 +74,7 @@ class RestoreWalletViewModel @Inject constructor(
     private var unreadWords: List<String>? = null
     private var firstPin: String? = null
     private var leaving = false
+    private var timeAwaySeen: Int? = null
 
     /**
      * Check the twelve typed words and, if they are a phrase, keep them for [submitConfirmationPin].
@@ -218,6 +221,22 @@ class RestoreWalletViewModel @Inject constructor(
         unreadWords = null
         firstPin = null
         onLeft()
+    }
+
+    // Kept here rather than in the screen, which is rebuilt with the activity and would miss a change.
+    fun noteTimeAway(expiries: Int) {
+        val seen = timeAwaySeen
+        timeAwaySeen = expiries
+        if (seen != null && seen != expiries) discardPhrase()
+    }
+
+    // After two minutes away the entered phrase is dropped and the arc starts over, as on iOS.
+    private fun discardPhrase() {
+        if (_uiState.value.busy || leaving) return
+        mnemonic = null
+        unreadWords = null
+        firstPin = null
+        _uiState.value = RestoreWalletUiState(restarts = _uiState.value.restarts + 1)
     }
 
     fun dismissAlert() {
