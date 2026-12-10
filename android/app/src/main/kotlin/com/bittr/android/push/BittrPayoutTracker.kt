@@ -1,5 +1,6 @@
 package com.bittr.android.push
 
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -9,8 +10,13 @@ import javax.inject.Singleton
  * summary) from any other incoming payment.
  *
  * Set just before `POST /payout/lightning`, because bittr can pay the invoice before its answer
- * arrives; cleared when the call fails or once the payment has been checked with bittr. It expires
+ * arrives; cleared when bittr answers anything but paid, or once the payment has been checked with bittr. Kept
+ * after a paid answer, so a channel the payout opens gets its description too (decision 5d). It expires
  * after [WINDOW_MILLIS], so a payout that never paid doesn't turn a later payment into a payout.
+ *
+ * Each payout invoice made in this process is also remembered by its payment hash (iOS's
+ * `payoutsWithInvoice`), so its payment is recognised, and matched to its own payout, even once
+ * another payout has taken over or the expected one was cleared.
  */
 @Singleton
 class BittrPayoutTracker @Inject constructor() {
@@ -20,16 +26,29 @@ class BittrPayoutTracker @Inject constructor() {
     @Volatile
     private var expected: Expected? = null
 
+    private val invoices = ConcurrentHashMap<String, String>()
+
     fun expect(notificationId: String, nowMillis: Long) {
         expected = Expected(notificationId, nowMillis)
+    }
+
+    fun rememberInvoice(paymentHash: String, notificationId: String) {
+        invoices[paymentHash.lowercase()] = notificationId
     }
 
     /** The payout's notification id, if one is expected and not stale. */
     fun awaiting(nowMillis: Long): String? =
         expected?.takeIf { nowMillis - it.sinceMillis <= WINDOW_MILLIS }?.notificationId
 
+    fun payoutFor(paymentHash: String, nowMillis: Long): String? = invoices[paymentHash.lowercase()] ?: awaiting(nowMillis)
+
+    fun stopExpecting(notificationId: String) {
+        if (expected?.notificationId == notificationId) expected = null
+    }
+
     fun clear() {
         expected = null
+        invoices.clear()
     }
 
     companion object {

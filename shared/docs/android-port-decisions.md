@@ -43,7 +43,8 @@ Status key: **Decided** (done, reversible) Â· **Question** (needs your answer) Â
 
 5c. **Decided â€” the transaction screen opens when a payment or swap completes**, as iOS does: a received or sent
     Lightning payment (found by payment hash, retrying while the wallet catches up; Receive closes first) and a
-    completed swap (once both legs are in history). Nothing opens while locked or during the 10-wrong-PIN removal.
+    completed swap (once both legs are in history). Nothing opens while locked or during the 10-wrong-PIN removal
+    (since section 62, what comes in while locked opens after the PIN).
     This also fixes Send falling back to a plain "success" alert after a Lightning payment (it looked the row up
     by payment id instead of payment hash).
 
@@ -54,6 +55,7 @@ Status key: **Decided** (done, reversible) Â· **Question** (needs your answer) Â
     bittr fee, transfer fee, purchase value, rate, current value, profit). Also ported: the "Payment failed" alert
     (Send no longer shows a second one) and the internet check before pull-to-refresh. Differences from iOS:
     - A payment only counts as the expected payout within 10 minutes of the payout request (iOS has no limit).
+      Since section 62, a payment to one of the payout's own invoices always counts.
     - A funding purchase's screen is built from bittr's record, since that transaction isn't in the wallet history.
     - After a failed Lightning payment Send keeps the form filled in (iOS clears it).
     - The hearts are a hand-made animation (iOS uses SPConfetti) and need a visual check.
@@ -808,3 +810,24 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   counts as blocked. Android's lock makes the removal wait for that start and then stop the node it brought up.
 - **LDK state is quarantined, not deleted.** iOS deletes its documents but keeps `foreign_ldk_state`. Android already
   moved the Lightning state into quarantine on erase, so nothing changed there.
+
+## 62. Payouts and transaction screens, where Android differs from iOS PR #140
+
+**2026-12-04.**
+
+- **Nothing marks a saved push as handled once bittr answers it.** Android keeps no push to replay at launch; it only
+  remembers the payout ids bittr answered, for the process, as iOS does. Paid and already processed payouts are also
+  kept across launches, as before (8b).
+- **A transaction screen asked for while locked opens right after the PIN**, over whatever screen is showing. iOS waits
+  until Home is in view. Android already opened transactions from any screen (5c).
+- **A payment received while a transaction screen is open opens on top of it**, and Back returns to the first. iOS
+  waits until the first closes. This was already so on Android.
+- **No check that a held loading card would cover an alert.** Android always draws push alerts above the loading card.
+- **A wallet reset also drops an incoming payment that waited for the unlock**, and a payment check that finishes after
+  the reset. Alerts stay up, as on iOS; their buttons do nothing once their payout is gone, including the channel-full
+  alert's Receive on-chain and Swap. Decision 19 still holds within one wallet.
+- **The expected payout is kept after bittr answers paid.** iOS clears it, since the invoice identifies the payment.
+  Android keeps it so a channel the payout opens still gets the payout's description (5d). A payment to the payout's
+  own invoice is matched by that invoice either way.
+- **A loading card held at the lock comes back as soon as the PIN is accepted**, while the PIN pad slides away. iOS
+  waits until Home is in view.
