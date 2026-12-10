@@ -775,44 +775,64 @@ class CacheManager: NSObject {
     
     // MARK: - Failed pin attempts
     
-    // The wipe-after-10 counter lives in the Keychain, not UserDefaults:
-    // backups restore UserDefaults but a live device's Keychain kept the PIN,
-    // so a backup-restore cycle used to reset the counter while the PIN
-    // survived — unlimited attempts for anyone with backup access. Honest
-    // scope: a full same-device erase-and-restore replays ThisDeviceOnly
-    // items too and buys another 9 attempts per multi-minute cycle; the
-    // Keychain counter turns a seconds-long plist edit into that, it does
-    // not eliminate it. Reads fail open (0): wiping wallets on a transient
-    // Keychain error would be worse than granting extra attempts.
+    // Failed PIN attempts Keychain key.
     private static var failedAttemptsAccount: String {
         EnvironmentConfig.cacheKey(for: "failedattempts")
     }
-
+    
+    // Get the current failed PIN attempts count.
     static func getFailedPinAttempts() -> Int {
+        // Migrate to Keychain first, if needed.
         migrateLegacyFailedAttemptsIfNeeded()
-        guard let stored = (try? SecureStore.getString(account: failedAttemptsAccount)) ?? nil else { return 0 }
-        return Int(stored) ?? 0
+        // Return Keychain or legacy count, whichever is higher.
+        return max((try? storedFailedPinAttempts()) ?? 0, legacyFailedPinAttempts)
     }
-
-    static func increaseFailedPinAttempts() {
-        let next = getFailedPinAttempts() + 1
-        try? SecureStore.setString("\(next)", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)
+    
+    // Count a PIN attempt before it is checked, and return the new count, or nil if it couldn't be saved.
+    static func increaseFailedPinAttempts() -> Int? {
+        // A count that couldn't be read is not saved over.
+        guard let stored = try? storedFailedPinAttempts() else { return nil }
+        // Save the new count.
+        let next = max(stored, legacyFailedPinAttempts) + 1
+        guard (try? SecureStore.setString("\(next)", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)) != nil else { return nil }
+        return next
     }
-
+    
+    // Take back an attempt counted for a PIN that turned out not to be wrong.
+    static func decreaseFailedPinAttempts(from count: Int) {
+        try? SecureStore.setString("\(max(count - 1, 0))", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)
+    }
+    
+    // Reset failed PIN attempts after correct PIN.
     static func resetFailedPinAttempts() {
+        // Reset Keychain count.
         SecureStore.remove(account: failedAttemptsAccount)
+        // Remove old UserDefaults value.
         UserDefaults.standard.removeObject(forKey: failedAttemptsAccount)
     }
-
-    /// Move a legacy UserDefaults counter into the Keychain. Keeps the higher
-    /// of the two values so a restored (older) count can never lower a live
-    /// one. Idempotent; the UserDefaults copy is removed once read.
+    
+    // A legacy UserDefaults count that couldn't be moved to Keychain yet.
+    private static var legacyFailedPinAttempts: Int {
+        UserDefaults.standard.value(forKey: failedAttemptsAccount) as? Int ?? 0
+    }
+    
+    // Get Keychain count for failed PIN attempts.
+    private static func storedFailedPinAttempts() throws -> Int {
+        guard let stored = try SecureStore.getString(account: failedAttemptsAccount) else { return 0 }
+        return Int(stored) ?? 0
+    }
+    
+    // Move a legacy UserDefaults counter into the Keychain.
     private static func migrateLegacyFailedAttemptsIfNeeded() {
+        // Check if a legacy value is still present.
         guard let legacy = UserDefaults.standard.value(forKey: failedAttemptsAccount) as? Int else { return }
-        let current = Int(((try? SecureStore.getString(account: failedAttemptsAccount)) ?? nil) ?? "0") ?? 0
+        // Move only once the Keychain can be read and written.
+        guard let current = try? storedFailedPinAttempts() else { return }
+        // Store the highest count.
         if legacy > current {
-            try? SecureStore.setString("\(legacy)", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)
+            guard (try? SecureStore.setString("\(legacy)", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)) != nil else { return }
         }
+        // Remove the old object from UserDefaults.
         UserDefaults.standard.removeObject(forKey: failedAttemptsAccount)
     }
 

@@ -79,8 +79,8 @@ interface WalletService {
      * Check [pin] against the stored verifier and, on a match, move to
      * [WalletState.Ready].
      *
-     * **This counts.** A wrong PIN increments [failedUnlockAttempts] and a correct one
-     * resets it to zero, in the same call that does the check — the count is what
+     * **This counts.** Every attempt increments [failedUnlockAttempts] before the PIN is
+     * checked, and a correct one resets it to zero, in the same call — the count is what
      * [PinLockout] turns into the warning and the wipe, and a caller that had to
      * remember to increment it separately would eventually forget on one branch and
      * hand an attacker unlimited guesses.
@@ -95,8 +95,9 @@ interface WalletService {
      *   state untouched; it is not an exception, because the user getting it wrong is
      *   the expected case. A locked wallet whose PIN is gone returns false as well, and
      *   becomes [WalletState.PinMissing].
-     * @throws WalletStorageException if the stored PIN cannot be read. Not counted as a
-     *   wrong entry.
+     * @throws WalletStorageException if the PIN, or the count, can't be read, or the
+     *   count can't be saved. The PIN is then not checked: an attempt that can't be
+     *   counted must not be a free guess.
      */
     suspend fun unlock(pin: String): Boolean
 
