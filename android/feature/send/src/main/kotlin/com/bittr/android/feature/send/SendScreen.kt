@@ -391,7 +391,7 @@ private fun ColumnScope.SendPage(
     Entry(
         value = state.toText,
         placeholder = state.toPlaceholder,
-        onValueChange = controller::onToChange,
+        onValueChange = { if (controller.onToChange(it)) clearFocus() },
         keyboardType = KeyboardType.Uri,
         imeAction = ImeAction.Next,
         onIme = { if (controller.onToReturn()) amountFocus.requestFocus() else clearFocus() },
