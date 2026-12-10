@@ -262,6 +262,8 @@ class SendController(
         }
         if (destination is Destination.Lightning) {
             _state.update { it.copy(toText = destination.invoice, mode = SendMode.Lightning) }
+            // A combined QR's address, for Regular.
+            destination.onChainFallback?.let { bitcoinQr = it.address }
             refreshAvailable()
             if (destination.amountSats != null) {
                 checkLightning()

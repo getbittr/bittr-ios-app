@@ -1063,6 +1063,19 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a combined QR entered in the To field keeps its address for Regular`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onToChange("bitcoin:$address?lightning=$invoice150Sats")
+        controller.onToReturn()
+        advanceUntilIdle()
+        controller.onBack()
+        assertEquals(invoice150Sats, controller.state.value.toText)
+
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+    }
+
+    @Test
     fun `tapping the type that's already selected keeps what was entered`() = runTest {
         val controller = SendController(FakeSource(lightningBalance = 1_000), this)
         controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
