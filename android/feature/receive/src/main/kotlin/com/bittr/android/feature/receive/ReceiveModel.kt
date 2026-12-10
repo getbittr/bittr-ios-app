@@ -128,7 +128,7 @@ fun receiveDisplay(
 
     return when (type) {
         ReceiveType.Onchain -> if (onchainAddress == null) missing else missing.copy(
-            label = inGroupsOfFour(onchainAddress) + amountText,
+            label = inGroupsOfFour(onchainAddress) + if (amountText.isEmpty()) "" else "\n$amountText",
             monospaced = true,
             qrPayload = "bitcoin:$onchainAddress$amountText".uppercase(),
             copyText = if (amountText.isEmpty()) onchainAddress else "bitcoin:$onchainAddress$amountText",
