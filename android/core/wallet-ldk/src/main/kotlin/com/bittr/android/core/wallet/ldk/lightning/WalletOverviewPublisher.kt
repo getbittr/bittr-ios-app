@@ -1,6 +1,7 @@
 package com.bittr.android.core.wallet.ldk.lightning
 
 import com.bittr.android.core.wallet.ChannelSummary
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletActivity
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
@@ -35,6 +36,9 @@ class WalletOverviewPublisher(
 
     private val lock = Any()
 
+    // Raised when the node or the wallet goes, so a sync still running for it is ignored.
+    private var generation = 0
+
     /** The overview a pull-to-refresh hid, until a reading replaces it or [endResync] restores it. */
     private var beforeResync: WalletOverview? = null
 
@@ -47,7 +51,7 @@ class WalletOverviewPublisher(
         val current = _overview.value
         if (current.hasSynced) {
             beforeResync = current
-            _overview.value = current.copy(hasSynced = false)
+            _overview.value = current.copy(hasSynced = false, walletSync = SyncStep.Running)
         }
     }
 
@@ -58,7 +62,14 @@ class WalletOverviewPublisher(
     fun endResync() = synchronized(lock) {
         val hidden = beforeResync ?: return@synchronized
         beforeResync = null
-        if (!_overview.value.hasSynced) _overview.value = hidden
+        val current = _overview.value
+        if (!current.hasSynced) {
+            _overview.value = hidden.copy(
+                nodeStart = current.nodeStart,
+                walletSync = current.walletSync,
+                nodeSyncFailed = current.nodeSyncFailed,
+            )
+        }
     }
 
     /**
@@ -68,16 +79,46 @@ class WalletOverviewPublisher(
      */
     fun reset() = synchronized(lock) {
         beforeResync = null
+        generation++
         _overview.value = WalletOverview(hasNode = hasNode)
     }
 
-    /**
-     * The node came up, or went down. Up is `completeSync(.ldk)`: the sync view's "Start lightning
-     * node" ticks here, while "Final calculations" waits for the first reading after the sync.
-     */
-    fun nodeUp(up: Boolean) = synchronized(lock) {
-        _overview.value = _overview.value.copy(nodeStarted = up)
-        beforeResync = beforeResync?.copy(nodeStarted = up)
+    fun nodeStart(step: SyncStep) = synchronized(lock) {
+        val nodeIsGone = step == SyncStep.Waiting || step == SyncStep.Failed
+        if (nodeIsGone) generation++
+        val current = _overview.value
+        _overview.value = current.copy(
+            nodeStart = step,
+            walletSync = if (nodeIsGone) SyncStep.Waiting else current.walletSync,
+        )
+    }
+
+    // False when only the runners restart: this node has already synced.
+    val needsWalletSync: Boolean
+        get() = overview.value.let { it.walletSync != SyncStep.Done || it.nodeSyncFailed }
+
+    fun beginNodeSync(): (succeeded: Boolean) -> Unit {
+        val started = currentGeneration()
+        return { succeeded -> update(started) { it.copy(nodeSyncFailed = !succeeded) } }
+    }
+
+    fun trackWalletSync(sync: () -> Unit) {
+        val started = currentGeneration()
+        fun step(step: SyncStep) = update(started) { it.copy(walletSync = step) }
+        step(SyncStep.Running)
+        try {
+            sync()
+        } catch (failure: Exception) {
+            step(SyncStep.Failed)
+            throw failure
+        }
+        step(SyncStep.Done)
+    }
+
+    private fun currentGeneration(): Int = synchronized(lock) { generation }
+
+    private fun update(started: Int, change: (WalletOverview) -> WalletOverview) = synchronized(lock) {
+        if (started == generation) _overview.value = change(_overview.value)
     }
 
     fun publish(reading: WalletNodeReading, snapshot: WalletBalanceSnapshot) = synchronized(lock) {
@@ -85,7 +126,9 @@ class WalletOverviewPublisher(
         _overview.value = WalletOverview(
             hasNode = hasNode,
             hasSynced = true,
-            nodeStarted = true,
+            nodeStart = SyncStep.Done,
+            walletSync = _overview.value.walletSync,
+            nodeSyncFailed = _overview.value.nodeSyncFailed,
             satoshisOnchain = snapshot.satoshisOnchain,
             satoshisLightning = snapshot.satoshisLightning,
             pendingClosureSatoshis = snapshot.pendingClosureSatoshis,

@@ -1,12 +1,18 @@
 package com.bittr.android.core.wallet.ldk.onchain
 
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,6 +56,7 @@ class OnchainSyncLoopTest {
         var isOpen = false
 
         fun refuseToOpen() { canOpen = false }
+        fun allowToOpen() { canOpen = true }
 
         override fun open(): Boolean {
             calls += "open"
@@ -75,6 +82,7 @@ class OnchainSyncLoopTest {
         var wallet: String? = "wallet"
         var applies = true
         var fullScans = 0
+        var onFullScan: () -> Unit = {}
         var lightSyncs = 0
 
         override fun currentWallet(): String? = wallet
@@ -83,6 +91,7 @@ class OnchainSyncLoopTest {
 
         override fun fullScan(request: String, parameters: FullScanParameters): String {
             fullScans += 1
+            onFullScan()
             if (!applies) throw IllegalStateException("electrum unreachable")
             return "update"
         }
@@ -100,6 +109,7 @@ class OnchainSyncLoopTest {
         override fun persist(wallet: String) = Unit
 
         override fun reconnectElectrum() = Unit
+        override fun forgetElectrum() = Unit
     }
 
     /** A [BdkScanRecord] in memory. */
@@ -124,6 +134,8 @@ class OnchainSyncLoopTest {
         fun loop(
             balances: WalletBalanceRead? = null,
             foregroundReturns: kotlinx.coroutines.flow.Flow<Unit>? = null,
+            syncNode: (() -> Unit)? = null,
+            lightSyncScope: CoroutineScope = scope,
         ) = OnchainSyncLoop(
             wallet = wallet,
             sync = OnchainSync(
@@ -142,7 +154,8 @@ class OnchainSyncLoopTest {
             record = record,
             balances = balances,
             foregroundReturns = foregroundReturns,
-            lightSyncScope = scope,
+            syncNode = syncNode,
+            lightSyncScope = lightSyncScope,
             report = { events += it },
         )
     }
@@ -156,7 +169,7 @@ class OnchainSyncLoopTest {
         val loop = fixture.loop(balances = { reads += 1; true })
         val runner = launch { loop.run() }
         runCurrent()
-        assertEquals("the node-start read", 1, reads)
+        assertEquals("after the node sync, and after the scan", 2, reads)
         assertEquals(1, fixture.port.fullScans)
 
         // `markBdkNeedsRebuild()`, as the refresh does before asking.
@@ -170,7 +183,7 @@ class OnchainSyncLoopTest {
         assertEquals(1, fixture.reopens)
         assertEquals(2, fixture.port.fullScans)
         assertEquals(0, fixture.port.lightSyncs)
-        assertEquals(2, reads)
+        assertEquals(3, reads)
         assertTrue(fixture.scans.hasBeenScanned)
         assertTrue("the rebuilt wallet's scan is stored", fixture.record.fullScanStored)
 
@@ -308,7 +321,7 @@ class OnchainSyncLoopTest {
         assertEquals(1, fixture.port.lightSyncs)
         assertTrue(fixture.scans.hasBeenScanned)
         assertEquals(
-            listOf(OnchainLoopEvent.LoadedWalletLightSynced, OnchainLoopEvent.BalancesRead),
+            listOf(OnchainLoopEvent.BalancesRead, OnchainLoopEvent.LoadedWalletLightSynced, OnchainLoopEvent.BalancesRead),
             fixture.events,
         )
 
@@ -343,6 +356,7 @@ class OnchainSyncLoopTest {
                 record = fixture.record,
                 balances = null,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
                 report = { fixture.events += it },
             ).run()
@@ -476,6 +490,7 @@ class OnchainSyncLoopTest {
                 record = null,
                 balances = null,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
                 report = { events += it },
             ).run()
@@ -541,18 +556,18 @@ class OnchainSyncLoopTest {
      * the read above `sync.lightSync()` and the clear lands in the same tick the
      * scan was about to use it, so the closing transaction is never recorded.
      *
-     * The event sequence is what pins it: `BalancesRead` after each sync event,
-     * never before.
+     * The event sequence is what pins it: one `BalancesRead` before the wallet opens,
+     * which can't clear the outpoint, and then one after each sync event.
      */
     @Test
-    fun `the balance read runs after each sync, not before`() = runTest {
+    fun `the balance read runs before the wallet opens, and then after each sync`() = runTest {
         val fixture = Fixture(this)
         val balances = FakeBalanceRead()
         val runner = launch { fixture.loop(balances).run() }
 
         runCurrent()
         assertEquals(
-            listOf(OnchainLoopEvent.FullScanApplied, OnchainLoopEvent.BalancesRead),
+            listOf(OnchainLoopEvent.BalancesRead, OnchainLoopEvent.FullScanApplied, OnchainLoopEvent.BalancesRead),
             fixture.events,
         )
 
@@ -560,6 +575,7 @@ class OnchainSyncLoopTest {
         runCurrent()
         assertEquals(
             listOf(
+                OnchainLoopEvent.BalancesRead,
                 OnchainLoopEvent.FullScanApplied,
                 OnchainLoopEvent.BalancesRead,
                 OnchainLoopEvent.LightSyncApplied,
@@ -569,7 +585,7 @@ class OnchainSyncLoopTest {
             ),
             fixture.events,
         )
-        assertEquals("one read per tick, plus the one at the start", 3, balances.reads)
+        assertEquals("one read per tick, plus the two at the start", 4, balances.reads)
 
         runner.cancelAndJoin()
     }
@@ -616,26 +632,16 @@ class OnchainSyncLoopTest {
         runner.cancelAndJoin()
     }
 
-    /**
-     * The cost `OnchainSyncLoop`'s class comment states, asserted rather than
-     * only written down: the balance read has no clock of its own, so the
-     * `return` after a failed full scan takes it too.
-     *
-     * This is not the behaviour anybody would choose if the read had a consumer
-     * beyond the closure scan — which also only runs off an applied sync. It is
-     * pinned here so that the day one appears, this test is what says the answer
-     * is a runner of its own rather than a softened `return`.
-     */
     @Test
-    fun `a failed full scan takes the balance read with it`() = runTest {
+    fun `a failed full scan has already read the balances`() = runTest {
         val fixture = Fixture(this)
         val balances = FakeBalanceRead()
         fixture.port.applies = false
 
         fixture.loop(balances).run()
 
-        assertEquals(listOf(OnchainLoopEvent.FullScanFailed), fixture.events)
-        assertEquals(0, balances.reads)
+        assertEquals(listOf(OnchainLoopEvent.BalancesRead, OnchainLoopEvent.FullScanFailed), fixture.events)
+        assertEquals(1, balances.reads)
     }
 
     /**
@@ -660,6 +666,7 @@ class OnchainSyncLoopTest {
                 record = null,
                 balances = balances,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
                 report = { events += it },
             ).run()
@@ -667,7 +674,12 @@ class OnchainSyncLoopTest {
         runCurrent()
 
         assertEquals(
-            listOf(OnchainLoopEvent.AlreadyScanned, OnchainLoopEvent.LightSyncApplied, OnchainLoopEvent.BalancesRead),
+            listOf(
+                OnchainLoopEvent.BalancesRead,
+                OnchainLoopEvent.AlreadyScanned,
+                OnchainLoopEvent.LightSyncApplied,
+                OnchainLoopEvent.BalancesRead,
+            ),
             events,
         )
 
@@ -711,6 +723,7 @@ class OnchainSyncLoopTest {
                 record = null,
                 balances = null,
                 foregroundReturns = null,
+                syncNode = null,
                 lightSyncScope = this@runTest,
             ).run()
         }
@@ -779,10 +792,155 @@ class OnchainSyncLoopTest {
         assertEquals(1, fixture.reopens)
         assertTrue(fixture.scans.hasBeenScanned)
         assertEquals(
-            "one balance read, which answers the rebuild",
-            listOf(OnchainLoopEvent.FullScanFailed, OnchainLoopEvent.FullScanApplied, OnchainLoopEvent.BalancesRead),
+            "a reading before the failed start, and one that answers the rebuild",
+            listOf(
+                OnchainLoopEvent.BalancesRead,
+                OnchainLoopEvent.FullScanFailed,
+                OnchainLoopEvent.FullScanApplied,
+                OnchainLoopEvent.BalancesRead,
+            ),
             fixture.events,
         )
+
+        runner.cancelAndJoin()
+    }
+
+    // ---- The node sync at the start, and a wallet that won't open (iOS #135). ----
+
+    @Test
+    fun `the node syncs before the wallet opens`() = runTest {
+        val fixture = Fixture(this)
+        var callsAtSync: List<String>? = null
+        val runner = launch { fixture.loop(syncNode = { callsAtSync = fixture.wallet.calls.toList() }).run() }
+        runCurrent()
+
+        assertEquals(emptyList<String>(), callsAtSync)
+        assertEquals(listOf("open"), fixture.wallet.calls)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `a wallet that will not open is read once, and opened when the app returns`() = runTest {
+        val fixture = Fixture(this, canOpen = false)
+        val balances = FakeBalanceRead()
+        val returns = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        val runner = launch { fixture.loop(balances, returns).run() }
+        runCurrent()
+
+        assertEquals(listOf(OnchainLoopEvent.BalancesRead, OnchainLoopEvent.WalletUnavailable), fixture.events)
+        assertFalse("the runner waits rather than ending", runner.isCompleted)
+
+        returns.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("open", "open"), fixture.wallet.calls)
+        assertEquals(0, fixture.port.fullScans)
+
+        fixture.wallet.allowToOpen()
+        returns.emit(Unit)
+        runCurrent()
+        assertTrue(fixture.wallet.isOpen)
+        assertTrue(fixture.scans.hasBeenScanned)
+        assertEquals(2, balances.reads)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `a pull to refresh is answered while the wallet will not open`() = runTest {
+        val fixture = Fixture(this, canOpen = false)
+        val loop = fixture.loop(FakeBalanceRead(), kotlinx.coroutines.flow.MutableSharedFlow())
+        val runner = launch { loop.run() }
+        runCurrent()
+
+        var answer: Boolean? = null
+        launch { answer = loop.rebuildNow() }
+        runCurrent()
+        assertEquals(false, answer)
+
+        fixture.wallet.allowToOpen()
+        launch { answer = loop.rebuildNow() }
+        runCurrent()
+        assertEquals(true, answer)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `a stop does not wait for a hung node sync`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val syncScope = CoroutineScope(Dispatchers.IO)
+        val loop = Fixture(TestScope()).loop(
+            syncNode = {
+                started.countDown()
+                release.await()
+            },
+            lightSyncScope = syncScope,
+        )
+        try {
+            runBlocking {
+                val runner = launch(Dispatchers.IO) { loop.run() }
+                started.await()
+                withTimeout(5_000) { runner.cancelAndJoin() }
+            }
+        } finally {
+            release.countDown()
+            syncScope.cancel()
+        }
+    }
+
+    @Test
+    fun `a return during an attempt that fails tries again at once`() = runTest {
+        val fixture = Fixture(this)
+        val returns = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fixture.port.applies = false
+        fixture.port.onFullScan = { if (fixture.port.fullScans == 1) returns.tryEmit(Unit) }
+        val runner = launch { fixture.loop(foregroundReturns = returns).run() }
+        runCurrent()
+
+        assertEquals(2, fixture.port.fullScans)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `waiting for the scan retries a failed start, and answers with how that went`() = runTest {
+        val fixture = Fixture(this)
+        fixture.port.applies = false
+        val loop = fixture.loop(foregroundReturns = kotlinx.coroutines.flow.MutableSharedFlow())
+        val runner = launch { loop.run() }
+        runCurrent()
+        assertEquals(1, fixture.port.fullScans)
+
+        var answer: Boolean? = null
+        launch { answer = loop.awaitScan() }
+        runCurrent()
+        assertEquals(false, answer)
+        assertEquals(2, fixture.port.fullScans)
+
+        fixture.port.applies = true
+        launch { answer = loop.awaitScan() }
+        runCurrent()
+        assertEquals(true, answer)
+
+        launch { answer = loop.awaitScan() }
+        runCurrent()
+        assertEquals("a scanned wallet isn't scanned again", 3, fixture.port.fullScans)
+
+        runner.cancelAndJoin()
+    }
+
+    @Test
+    fun `the first reading does not wait for a scan that hangs`() = runTest {
+        val fixture = Fixture(this)
+        val balances = FakeBalanceRead()
+        var readsBeforeScan = -1
+        fixture.port.onFullScan = { readsBeforeScan = balances.reads }
+        val runner = launch { fixture.loop(balances).run() }
+        runCurrent()
+
+        assertEquals(1, readsBeforeScan)
 
         runner.cancelAndJoin()
     }
