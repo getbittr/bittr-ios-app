@@ -30,6 +30,10 @@ extension SendViewController {
             let lnurl = paymentCode.lnurl
             if lightningInvoice != nil || lnurl != nil {
                 self.toTextField.text = lnurl ?? lightningInvoice
+                if lnurl == nil, let bitcoinAddress = paymentCode.bitcoinAddress {
+                    // A combined QR's address, for Regular.
+                    self.bitcoinQR = bitcoinAddress
+                }
                 self.view.endEditing(true)
                 self.onchainOrLightning = .lightning
                 self.updateLabels()
