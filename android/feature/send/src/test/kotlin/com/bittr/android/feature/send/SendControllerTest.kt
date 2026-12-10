@@ -1046,7 +1046,12 @@ class SendControllerTest {
         for (change in listOf<() -> Unit>(
             { controller.onPaste(invoice150Sats) },
             { controller.onToChange(invoice150Sats) },
-            { controller.onModeSelected(SendMode.Lightning) },
+            {
+                controller.onNext()
+                advanceUntilIdle()
+                controller.onConfirm()
+                advanceUntilIdle()
+            },
         )) {
             controller.onModeSelected(SendMode.Lightning)
             controller.onPaste(combined)
@@ -1054,6 +1059,23 @@ class SendControllerTest {
             controller.onModeSelected(SendMode.Onchain)
             assertEquals("", controller.state.value.toText)
         }
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `tapping the type that's already selected keeps what was entered`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
+
+        controller.onModeSelected(SendMode.Lightning)
+        assertEquals(invoice150Sats, controller.state.value.toText)
+        assertEquals("150", controller.state.value.amountText)
+
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+        assertEquals("150", controller.state.value.amountText)
         advanceUntilIdle()
     }
 

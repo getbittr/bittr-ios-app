@@ -216,8 +216,9 @@ class SendController(
 
     // ---- The send page. ----
 
-    /** `switchTapped`. */
+    /** `switchTapped`. The type that's already selected keeps what was entered. */
     fun onModeSelected(mode: SendMode) {
+        if (mode == _state.value.mode) return
         clearPendingLnurl()
         if (mode == SendMode.Onchain && bitcoinQr.isNotEmpty()) {
             val address = bitcoinQr
