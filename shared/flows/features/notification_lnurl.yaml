@@ -110,9 +110,8 @@ appId: ${APP_ID}
     id: "alert.button.0"
 
 # Unlock. On sign-in the stored notification is re-processed once the wallet
-# syncs (finalizeSync → handleLightningAddressNotification → wasNotified set →
-# handleLightningAddressNotificationImmediately): it generates an invoice and
-# POSTs it to endpoint.
+# syncs, and asks first: Cancel or Handle now. Handle now generates an invoice
+# and POSTs it to endpoint.
 - runFlow: ../helpers/unlock.yaml
 
 # On sign-in, because a notification is waiting (lightningNotification != nil),
@@ -126,7 +125,16 @@ appId: ${APP_ID}
     optional: true
 - takeScreenshot: shared/docs/screenshots/notification_lnurl/03_syncing
 
-# Once synced the stored notification is re-processed (generate invoice → POST).
+# Signing in is not the consent: the request asks again once synced. Only the
+# Cancel / Handle now alert has a second button (the sign-in alert has one).
+- extendedWaitUntil:
+    visible:
+      id: "alert.button.1"
+    timeout: 60000
+- tapOn:
+    id: "alert.button.1"
+
+# Handle now generates the invoice and POSTs it.
 # With no reachable endpoint the POST fails and the deferred processing surfaces
 # the "Payment Request Failed" alert — proving the notification survived the lock
 # and was re-processed on unlock. Wait it out (covers the post-unlock sync), then
