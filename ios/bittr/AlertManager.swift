@@ -47,6 +47,9 @@ private extension UIView {
     }
 }
 
+// Alerts and loading cards for Core that are still on their way in.
+private var coreOverlaysArriving = 0
+
 private final class WeakController {
     weak var controller: UIViewController?
     init(_ controller: UIViewController?) { self.controller = controller }
@@ -278,15 +281,16 @@ struct AlertButton {
     
     let title: String
     let action: (() -> Void)?
+    let backsOut: Bool
     
-    // A button that only closes the alert.
-    static func dismiss(_ title: String) -> AlertButton {
-        AlertButton(title: title, action: nil)
+    // A button that backs out of the alert, as the x does too.
+    static func dismiss(_ title: String, _ handler: (() -> Void)? = nil) -> AlertButton {
+        AlertButton(title: title, action: handler, backsOut: true)
     }
     
     // A button that closes the alert and then does something.
     static func action(_ title: String, _ handler: @escaping () -> Void) -> AlertButton {
-        AlertButton(title: title, action: handler)
+        AlertButton(title: title, action: handler, backsOut: false)
     }
 }
 
@@ -305,10 +309,13 @@ extension UIViewController {
         
         self.alertPresenter = host
         
-        // The x is offered whenever at least one button merely closes the alert.
-        let isDismissable = buttons.contains { $0.action == nil }
+        let backOutButton = buttons.first { $0.backsOut }
+        let isDismissable = backOutButton != nil
         
+        let isForCore = host is CoreViewController && Thread.isMainThread
+        if isForCore { coreOverlaysArriving += 1 }
         DispatchQueue.main.async {
+            if isForCore { coreOverlaysArriving -= 1 }
             // Check whether some alert is already active.
             let live = host.view.liveAlertOverlay
             live?.stopObservingKeyboard()
@@ -333,7 +340,10 @@ extension UIViewController {
             closeButton.translatesAutoresizingMaskIntoConstraints = false
             closeButton.backgroundColor = .clear
             closeButton.alpha = isDismissable ? 1 : 0
-            closeButton.addAction(UIAction { [weak self] _ in self?.hideAlert() }, for: .touchUpInside)
+            closeButton.addAction(UIAction { [weak self] _ in
+                self?.hideAlert()
+                backOutButton?.action?()
+            }, for: .touchUpInside)
             card.addSubview(closeButton)
             
             // Message, inside a scroll view for when it doesn't fit on screen.
@@ -425,6 +435,7 @@ extension UIViewController {
             guard let overlay = host.view.liveAlertOverlay else { return }
             overlay.stopObservingKeyboard()
             self.slideOut(overlay, from: host)
+            (host as? CoreViewController)?.handleWaitingPushes()
         }
     }
     
@@ -655,7 +666,10 @@ extension UIViewController {
     // Shows a non-dismissable loading overlay over this view controller.
     // `id` names which loading card this is (TestID.Loading.…) — see showAlert.
     func showLoading(id: String? = nil, message: String, ifStillHeld: Bool = false) {
+        let isForCore = self is CoreViewController && Thread.isMainThread
+        if isForCore { coreOverlaysArriving += 1 }
         DispatchQueue.main.async {
+            if isForCore { coreOverlaysArriving -= 1 }
             
             // Never cover the PIN pad.
             if let coreVC = self as? CoreViewController, !coreVC.userHasSignedIn {
@@ -726,11 +740,17 @@ extension UIViewController {
             for overlay in self.view.subviews.compactMap({ $0 as? LoadingOverlayView }) where !overlay.isDismissing {
                 self.slideOut(overlay, from: self)
             }
+            (self as? CoreViewController)?.handleWaitingPushes()
         }
     }
 }
 
 extension CoreViewController {
+    
+    func showsNoAlertOrLoading() -> Bool {
+        let loadingIsUp = self.view.subviews.contains { ($0 as? LoadingOverlayView)?.isDismissing == false }
+        return coreOverlaysArriving == 0 && self.view.liveAlertOverlay == nil && !loadingIsUp
+    }
     
     // Slides the loading overlay down, and brings it back once the user has signed in.
     func holdLoadingUntilSignIn() {

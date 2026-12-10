@@ -305,7 +305,7 @@ extension UIViewController {
                         Log.info("Payout available for handling.")
                         deviceVC?.pendingPayout = lastNotification
                         coreVC?.pendingPayout = lastNotification
-                        self.showAlert(title: Language.getWord(withID: "bittrpendingpayout"), message: Language.getWord(withID: "bittrpendingpayout3"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "confirm")) { self.handlePendingPayout() }])
+                        self.showAlert(id: TestID.Alert.pendingPayout, title: Language.getWord(withID: "bittrpendingpayout"), message: Language.getWord(withID: "bittrpendingpayout3"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "confirm")) { self.handlePendingPayout() }])
                     case .failure(let error):
                         Log.info("Did not receive notifications dictionary: \(error)")
                         if deviceVC != nil {
@@ -331,15 +331,10 @@ extension UIViewController {
         thisNotification.notificationID = pendingPayout.id!
         thisNotification.amountMsat = (pendingPayout.transaction!["bitcoin_amount"] as! String).toNumber().inSatoshis() * 1000
         
-        // Handled right here, so becoming active never replays it.
-        thisNotification.hasBeenHandled = true
-        
-        // Cache notification.
-        CacheManager.cacheLastNotification(thisNotification)
-        
-        // Handle notification payout.
-        (deviceVC?.coreVC ?? coreVC!).wasNotified = true
-        (deviceVC?.coreVC ?? coreVC!).handlePayoutNotification(thisNotification)
+        // Stored like a push, so it waits for a payout already being handled.
+        thisNotification.wasNotified = true
+        CacheManager.storeWaitingPush(thisNotification, confirmedByUser: true)
+        (deviceVC?.coreVC ?? coreVC!).handleWaitingPushes()
         
         // Dismiss DeviceVC.
         coreVC?.pendingPayout = nil

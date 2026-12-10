@@ -22,6 +22,9 @@ class CacheManager: NSObject {
         CacheStore.remove(CacheKeys.bdkRebuildRequested)
         CacheStore.remove(CacheKeys.channelFundingOutpoint)
         CacheStore.remove(CacheKeys.channelClosureTxIDs)
+        CacheStore.remove(CacheKeys.payoutInvoices)
+        CacheStore.remove(CacheKeys.answeredPayouts)
+        CacheStore.remove(CacheKeys.waitingPushes)
         
         // Old keys no longer in use.
         for retired in ["cache", "bittraddress", "pin", "mnemonic"] {
@@ -325,6 +328,30 @@ class CacheManager: NSObject {
     }
     
     // MARK: - Invoice description
+    
+    static func rememberPayoutInvoice(paymentHash:String, notificationId:String) {
+        var payoutInvoices = CacheStore.value(for: CacheKeys.payoutInvoices) ?? [:]
+        payoutInvoices[paymentHash.lowercased()] = notificationId
+        CacheStore.set(payoutInvoices, for: CacheKeys.payoutInvoices)
+    }
+    
+    static func payoutForInvoice(paymentHash:String) -> String? {
+        return CacheStore.value(for: CacheKeys.payoutInvoices)?[paymentHash.lowercased()]
+    }
+    
+    static func payoutInvoiceHashes(_ notificationId:String) -> [String] {
+        return (CacheStore.value(for: CacheKeys.payoutInvoices) ?? [:]).filter { $0.value == notificationId }.map { $0.key }
+    }
+    
+    static func rememberAnsweredPayout(_ notificationId:String) {
+        let answered = CacheStore.value(for: CacheKeys.answeredPayouts) ?? []
+        guard !answered.contains(notificationId) else { return }
+        CacheStore.set(Array((answered + [notificationId]).suffix(100)), for: CacheKeys.answeredPayouts)
+    }
+    
+    static func payoutWasAnswered(_ notificationId:String) -> Bool {
+        return CacheStore.value(for: CacheKeys.answeredPayouts)?.contains(notificationId) ?? false
+    }
     
     static func storeInvoiceDescription(preimage:String, desc:String) {
         setKeyedCache(CacheKeys.invoiceDescriptions, preimage, to: desc)

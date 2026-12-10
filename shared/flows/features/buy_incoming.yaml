@@ -111,12 +111,30 @@ appId: ${APP_ID}
     when:
       true: ${output.notificationId != null}
     commands:
+      # The automatic pending-payout check can ask first; confirming it hands over the same payout.
       - extendedWaitUntil:
           visible:
             id: "alert.button.0"
           timeout: 30000
-      - tapOn:
-          id: "alert.button.0"
+      - runFlow:
+          when:
+            visible:
+              id: "alert.pendingPayout"
+          commands:
+            - tapOn:
+                id: "alert.button.1"
+      - extendedWaitUntil:
+          visible:
+            id: "alert.payout"
+          timeout: 10000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: "alert.payout"
+          commands:
+            - tapOn:
+                id: "alert.button.0"
 - extendedWaitUntil:
     visible:
       id: "transaction.labelAmount"
