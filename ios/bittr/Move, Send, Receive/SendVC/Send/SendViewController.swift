@@ -389,21 +389,21 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     
     
     @IBAction func switchTapped(_ sender: UIButton) {
+        let tapped: OnchainOrLightning = (sender.boundString ?? "") == "onchain" ? .onchain : .lightning
+        guard tapped != self.onchainOrLightning else { return }
         
         self.clearPendingLnurlState()
-
-        if (sender.boundString ?? "") == "onchain", self.bitcoinQR != "" {
+        
+        if tapped == .onchain, self.bitcoinQR != "" {
             self.toTextField.text = self.bitcoinQR
             self.bitcoinQR = ""
         } else {
             // Reset fields.
             self.resetFields()
         }
-
+        
         // Switch view.
-        if let tag = sender.boundString {
-            self.onchainOrLightning = (tag == "onchain") ? .onchain : .lightning
-        }
+        self.onchainOrLightning = tapped
         self.updateLabels()
     }
     
