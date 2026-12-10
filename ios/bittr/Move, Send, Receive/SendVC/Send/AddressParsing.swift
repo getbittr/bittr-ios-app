@@ -15,8 +15,9 @@ extension SendViewController {
     func handleScannedOrPastedString(_ code:String, fromOtherApp:Bool = false) {
         Log.debug("Code: " + code)
         
-        // A new code replaces any LNURL that was still pending.
+        // A new code replaces any LNURL that was still pending, and a combined QR's address.
         self.clearPendingLnurlState()
+        self.bitcoinQR = ""
         
         // Drain only for onchain addresses without amount.
         let didTapAvailable = self.didTapAvailable

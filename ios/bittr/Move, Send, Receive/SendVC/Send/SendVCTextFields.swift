@@ -12,7 +12,10 @@ extension SendViewController {
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
         // Reset didTapAvailable boolean upon manual changes.
         if textField == self.amountTextField { self.didTapAvailable = false }
-        if textField == self.toTextField { self.clearPendingLnurlState() }
+        if textField == self.toTextField {
+            self.clearPendingLnurlState()
+            self.bitcoinQR = ""
+        }
         return true
     }
     
