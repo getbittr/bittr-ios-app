@@ -71,7 +71,7 @@ extension CoreViewController {
         self.showPrivacyCover()
         
         // Keep track of when the app was backgrounded.
-        self.backgroundedAt = self.userHasSignedIn ? Date() : nil
+        self.backgroundedAt = Date()
         // Interrupt BDK scan if ongoing.
         BitcoinManager.shared.markBdkScanInterrupted()
     }
@@ -84,7 +84,11 @@ extension CoreViewController {
         
         // If app was backgrounded for more than 120s, user needs to reauthenticate.
         guard Date().timeIntervalSince(wentAway) >= 120 else { return }
-        self.lockForReauthentication()
+        if self.userHasSignedIn {
+            self.lockForReauthentication()
+        } else {
+            self.clearUnlockAfterTimeAway()
+        }
     }
     
     func retryOnchainScanIfNeeded() {
@@ -140,6 +144,29 @@ extension CoreViewController {
         self.userHasSignedIn = false
         self.lockedDuringSignup = self.currentPage == .signup
         UIView.performWithoutAnimation { self.showPin(keepingSignup: self.lockedDuringSignup) }
+    }
+    
+    func clearUnlockAfterTimeAway() {
+        guard !self.removingWalletForIncorrectPin, !self.isRemovalInFlight, !self.genericSpinner.isAnimating else { return }
+        
+        if self.currentPage == .signup, self.resettingPin || (self.signupViewController()?.currentPage ?? 3) <= 2 {
+            // A recovery phrase entered for a PIN reset or a restore doesn't outlast the time away.
+            Log.info("App was backgrounded for longer than 120s. Restarting the recovery phrase entry.")
+            self.view.endEditing(true)
+            self.hideAlert()
+            self.hideSignup()
+            self.launchSignup(onPage: 2, checkConnection: false)
+            self.signupContainerView.alpha = 1
+            if self.resettingPin {
+                // Bring back a removal or missing PIN alert that was closed.
+                self.checkWalletRemoval()
+            }
+        } else if self.currentPage == .pin {
+            // Try again would otherwise still use the PIN typed before.
+            self.hideAlert()
+            self.pinVC?.clearPinField()
+            self.checkWalletRemoval()
+        }
     }
     
     func showPin(keepingSignup:Bool = false, completion: (() -> Void)? = nil) {
