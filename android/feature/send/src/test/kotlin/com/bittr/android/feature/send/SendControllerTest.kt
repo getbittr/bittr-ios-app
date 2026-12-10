@@ -1036,6 +1036,28 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a combined QR's address is forgotten when the recipient changes`() = runTest {
+        val combined = "bitcoin:$address?lightning=$invoice150Sats"
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste(combined)
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+
+        for (change in listOf<() -> Unit>(
+            { controller.onPaste(invoice150Sats) },
+            { controller.onToChange(invoice150Sats) },
+            { controller.onModeSelected(SendMode.Lightning) },
+        )) {
+            controller.onModeSelected(SendMode.Lightning)
+            controller.onPaste(combined)
+            change()
+            controller.onModeSelected(SendMode.Onchain)
+            assertEquals("", controller.state.value.toText)
+        }
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `a refused link clears the fields and says why`() = runTest {
         val controller = SendController(FakeSource(), this)
         for ((link, message) in mapOf(

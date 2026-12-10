@@ -230,9 +230,10 @@ class SendController(
         refreshAvailable()
     }
 
-    /** Any edit to the address drops a pending LNURL request. */
+    /** Any edit to the address drops a pending LNURL request and a combined QR's address. */
     fun onToChange(text: String) {
         clearPendingLnurl()
+        bitcoinQr = ""
         _state.update { it.copy(toText = text) }
     }
 
@@ -477,9 +478,10 @@ class SendController(
         pendingNote = null
     }
 
-    /** An LNURL, a tap on Available and an amount the app filled in don't belong to a new code; a typed amount stays. */
+    /** An LNURL, a combined QR's address, a tap on Available and an amount the app filled in don't belong to a new code; a typed amount stays. */
     private fun forgetEarlierCode() {
         clearPendingLnurl()
+        bitcoinQr = ""
         didTapAvailable = false
         _state.update { if (it.amountText == filledInAmount) it.copy(amountText = "") else it }
     }
@@ -497,6 +499,7 @@ class SendController(
     /** `resetFields`. */
     private fun resetFields() {
         didTapAvailable = false
+        bitcoinQr = ""
         _state.update { it.copy(toText = "", amountText = "") }
     }
 
