@@ -11,6 +11,7 @@ import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.ldk.lightning.BittrPeerConnection
 import com.bittr.android.core.wallet.ldk.lightning.Bolt11DescriptionView
 import com.bittr.android.core.wallet.ldk.lightning.LightningNodePort
+import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.BindsOptionalOf
 import dagger.Module
 import dagger.Provides
@@ -79,6 +80,7 @@ object PushHandlingModule {
         payoutTracker: BittrPayoutTracker,
         customers: BittrCustomerStore,
         descriptions: TransactionDescriptionStore,
+        removal: WalletRemovalCoordinator,
     ): PushCoordinator = PushCoordinator(
         // Main, like every iOS handler (`DispatchQueue.main`): one thread owns the
         // pending push and the dedup record. Node and network work hops to IO.
@@ -86,6 +88,7 @@ object PushHandlingModule {
         io = Dispatchers.IO,
         walletState = wallet.state,
         overview = overview.overview,
+        walletIsBeingRemoved = removal.walletIsBeingRemoved,
         signer = signer,
         node = node,
         http = http,

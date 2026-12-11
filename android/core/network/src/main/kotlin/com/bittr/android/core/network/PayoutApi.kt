@@ -70,10 +70,6 @@ object LightningPayout {
 
     private const val PATH = "payout/lightning"
 
-    /** `payoutLightning`'s transport-failure copy, which is also its only non-2xx copy. */
-    const val COULD_NOT_CONNECT =
-        "Couldn't connect to Bittr to complete payout. Please try again or check your connection."
-
     /** Empty body, everything in the query — iOS's `URLComponents.queryItems`. */
     fun request(
         environment: BittrEnvironment,
@@ -98,7 +94,7 @@ object LightningPayout {
         /** `CHANNEL_FULL` with a suggestion: offer on-chain or a swap. */
         data class ChannelFull(val message: String, val suggestedSwapSats: String) : Outcome
 
-        /** `PAYMENT_PROCESSING`: committed and ambiguous. Never offer a retry. */
+        /** `PAYMENT_PROCESSING`: still being paid, so there's nothing to retry. */
         data class Processing(val message: String) : Outcome
 
         /** `PAYMENT_TOO_LARGE`: permanent. */
@@ -106,13 +102,16 @@ object LightningPayout {
 
         /** `serverError` and friends: [message] is shown as-is; "try again" in it earns a retry. */
         data class Error(val message: String) : Outcome
+
+        /** `unclearPayoutResponse`, a network error or an unreadable answer: the payout may still be retried. */
+        data object Unclear : Outcome
     }
 
     fun parse(response: HttpResponse): Outcome {
-        if (!response.isSuccessful) return Outcome.Error(COULD_NOT_CONNECT)
+        if (!response.isSuccessful) return Outcome.Unclear
         val root = BittrEnvelope.parse(response.body)
         val success = root?.let { BittrEnvelope.boolean(it, "success") }
-        if (root == null || success == null) return Outcome.Error(DECODING_FAILED)
+        if (root == null || success == null) return Outcome.Unclear
         val error = BittrEnvelope.string(root, "error")
         if (success) {
             val preimage = BittrEnvelope.string(root, "pre_image") ?: return Outcome.Error(NO_DATA)
