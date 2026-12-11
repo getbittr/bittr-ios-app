@@ -71,6 +71,12 @@ sealed interface Destination : Serializable {
      * `?.let` that shows the user nothing at all.
      */
     data object Unrecognised : Destination
+
+    /** A BIP21 link with a `req-` parameter, which this wallet doesn't understand. */
+    data object UnsupportedLink : Destination
+
+    /** A BIP21 link with a malformed amount, or with its amount or lightning code given twice. */
+    data object InvalidLink : Destination
 }
 
 /** Where an LNURL points once decoded. See [Lnurl] for the case-sensitivity note. */

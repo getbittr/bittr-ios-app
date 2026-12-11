@@ -7,16 +7,14 @@ overlay and transaction notes without someone to ask. Status: **Decided** · **Q
 
 1. **Decided — every LNURL service URL and callback goes through `LnurlEndpoint.validate` first**
    (https only, no private/loopback hosts). A rejected URL shows iOS's `lnurlfail3`, not the validator's
-   own reason, to keep iOS's copy. iOS fetches any URL.
+   own reason, to keep iOS's copy. Without https it shows `lnurlinsecure`, as iOS does since PR #137.
 2. **Decided — new `LnurlSource.ManualEntry`** for typed and pasted input, allowed for pay, withdraw and
    auth like a QR scan. Web pages stay blocked from pay and withdraw.
 3. **Decided — callback parameters are appended properly** (`&` when the callback already has a
-   query, values URL-encoded, a same-named parameter replaced). iOS appends `?amount=` as a raw
-   string, which breaks callbacks that already carry a query.
-4. **Decided — the pay callback's invoice must be for the requested amount on this network** before the
-   Confirm page opens. Otherwise: "Pay request" / `lnurlfail2` + "The invoice we received doesn't match
-   the requested amount." **Question:** is that new sentence OK? iOS pays whatever invoice comes back.
-   The description hash is not checked, same as iOS.
+   query, values URL-encoded, a same-named parameter replaced). iOS does the same since PR #137.
+4. **Decided — the pay callback's invoice must be for the exact amount, on this network, with a description hash
+   of the service's metadata** before the Confirm page opens. Otherwise: "Pay request" / `lnurlinvoicemismatch`,
+   as iOS does since PR #137.
 5. **Decided — the Confirm page is the consent for a range pay request.** Same as iOS: the amount is typed,
    then Done fetches the invoice and opens Confirm showing the typed address.
 6. **Decided — a service's non-2xx answer counts as a failure** (`lnurlfail3`), like iOS's
@@ -25,10 +23,10 @@ overlay and transaction notes without someone to ask. Status: **Decided** · **Q
    mnemonic with `bittr-lnurl-auth-seed-v1`; the linking key is HMAC-SHA256 of the seed and the host; the
    signature is DER over k1. This isn't LUD-05, but it is what iOS does, so an iOS user keeps their
    identity on a site after moving to Android. Not tested against a live LNURL-auth site.
-8. **Decided — a pay request with min > max or min ≤ 0 is refused** (`lnurlfail3`). iOS would show an
-   impossible range.
-9. **Gap — the in-app browser (`WebsiteScreen`) still drops `lightning:`/`lnurl` links.** iOS's
-   `WebsiteViewController` handles LNURL-auth from pages. Not ported.
+8. **Decided — a pay request with min > max or min ≤ 0 is refused** (`lnurlinvalidamounts`), and so is a
+   withdraw request without a valid range, as iOS does since PR #137.
+9. **Closed — the in-app browser hands `lightning:`/`lnurl` links of first-party pages to the wallet.** See items
+   19 to 23.
 
 ## Lightning-address push (`lightning_address_notification`)
 

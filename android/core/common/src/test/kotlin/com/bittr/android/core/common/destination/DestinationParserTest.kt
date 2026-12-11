@@ -165,13 +165,69 @@ class DestinationParserTest {
     }
 
     @Test
-    fun `the URI scheme is not required`() {
-        // iOS splits on `&:?=` rather than parsing a URI, so a payee whose QR omits
-        // the scheme still gets paid. That leniency is deliberate; keep it.
+    fun `an address with parameters but no scheme is not a link`() {
+        assertEquals(Destination.Unrecognised, DestinationParser.parse("$regtestP2wpkh?amount=0.0015", network))
+    }
+
+    @Test
+    fun `a label or message never names the recipient`() {
+        for (parameter in listOf("label=shop@evil.com", "message=$invoice150Sats", "label=$PAY_LNURL", "lnurl=$PAY_LNURL")) {
+            assertEquals(
+                parameter,
+                Destination.OnChain(regtestP2wpkh, amountSats = 1_000_000L),
+                DestinationParser.parse("bitcoin:$regtestP2wpkh?amount=0.01&$parameter", network),
+            )
+        }
+    }
+
+    @Test
+    fun `the scheme in capitals and the double slash are read too`() {
+        for (link in listOf("BITCOIN:${regtestP2wpkh.uppercase()}?AMOUNT=0.0015", "bitcoin://$regtestP2wpkh?amount=0.0015#top")) {
+            assertEquals(link, Destination.OnChain(regtestP2wpkh, 150_000L), DestinationParser.parse(link, network))
+        }
+    }
+
+    @Test
+    fun `percent-encoded values are decoded`() {
         assertEquals(
-            Destination.OnChain(regtestP2wpkh, amountSats = 150_000L),
-            DestinationParser.parse("$regtestP2wpkh?amount=0.0015", network),
+            Destination.Lightning(invoice150Sats, 150L, Destination.OnChain(regtestP2wpkh, 150_000L)),
+            DestinationParser.parse("bitcoin:%62${regtestP2wpkh.drop(1)}?amount=0%2E0015&lightning=%6C${invoice150Sats.drop(1)}", network),
         )
+    }
+
+    @Test
+    fun `an invoice for another chain leaves the link's address`() {
+        assertEquals(
+            Destination.OnChain(mainnetP2wpkh, 150_000L),
+            DestinationParser.parse("bitcoin:$mainnetP2wpkh?amount=0.0015&lightning=$invoice150Sats", BitcoinNetwork.MAINNET),
+        )
+    }
+
+    @Test
+    fun `a malformed amount refuses the whole link`() {
+        val malformed = listOf("50,000", "0.000000001", "1e3", "1e999999999", "-1", "+1", ".", "1.2.3", "0x1", "\u0661", "21000001", "1%")
+        for (amount in malformed) {
+            assertEquals(amount, Destination.InvalidLink, DestinationParser.parse("bitcoin:$regtestP2wpkh?amount=$amount", network))
+        }
+        assertEquals(Destination.OnChain(regtestP2wpkh, 50_000_000L), DestinationParser.parse("bitcoin:$regtestP2wpkh?amount=.5", network))
+    }
+
+    @Test
+    fun `an amount or lightning code given twice refuses the whole link`() {
+        for (parameters in listOf("amount=0.1&amount=0.2", "amount=0&AMOUNT=1", "lightning=$invoice150Sats&lightning=$invoiceNoAmount")) {
+            assertEquals(parameters, Destination.InvalidLink, DestinationParser.parse("bitcoin:$regtestP2wpkh?$parameters", network))
+        }
+    }
+
+    @Test
+    fun `a required parameter refuses the whole link`() {
+        for (parameter in listOf("req-somethingyoudontunderstand=50", "REQ-x", "req%2Dx=1")) {
+            assertEquals(
+                parameter,
+                Destination.UnsupportedLink,
+                DestinationParser.parse("bitcoin:$regtestP2wpkh?amount=0.1&$parameter", network),
+            )
+        }
     }
 
     // ------------------------------------------------------------------
@@ -251,6 +307,13 @@ class DestinationParserTest {
             LnurlTarget.Service("https://getbittr.com/.well-known/lnurlp/satoshi"),
             parsed.target,
         )
+    }
+
+    @Test
+    fun `a lightning address is read in lower case`() {
+        val parsed = DestinationParser.parse("Satoshi@GetBittr.com", network) as Destination.Lnurl
+        assertEquals("satoshi@getbittr.com", parsed.raw)
+        assertEquals(LnurlTarget.Service("https://getbittr.com/.well-known/lnurlp/satoshi"), parsed.target)
     }
 
     @Test
@@ -340,11 +403,15 @@ class DestinationParserTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `LNURL wins over an invoice, which wins over an address`() {
-        // iOS's order (AddressParsing.swift:25-77). A unified QR offers the cheapest
-        // rail first.
-        val everything = "bitcoin:$regtestP2wpkh?lightning=$invoice150Sats&lnurl=$PAY_LNURL"
-        assertTrue(DestinationParser.parse(everything, network) is Destination.Lnurl)
+    fun `an LNURL in the lightning parameter wins over the address`() {
+        assertTrue(DestinationParser.parse("bitcoin:$regtestP2wpkh?lightning=$PAY_LNURL", network) is Destination.Lnurl)
+    }
+
+    @Test
+    fun `an LNURL behind a lightning or lnurl scheme is the same LNURL`() {
+        for (scheme in listOf("lightning:", "LIGHTNING:", "lnurl:")) {
+            assertEquals(scheme, DestinationParser.parse(PAY_LNURL, network), DestinationParser.parse(scheme + PAY_LNURL, network))
+        }
     }
 
     @Test

@@ -62,6 +62,9 @@ interface SendSource {
     /** A GET to an LNURL service or callback: the body of a 2xx or of any JSON answer, a failure otherwise. */
     suspend fun lnurlGet(url: String): Result<String> = Result.failure(UnsupportedOperationException("No LNURL client"))
 
+    /** What a pay request's [invoice] commits to; null when it can't be read, so it isn't paid. */
+    suspend fun decodeInvoice(invoice: String): InvoiceFacts? = null
+
     /** A BOLT11 invoice for an LNURL withdraw — `getInvoice(amountMsat:description:expirySecs: 3600)`. */
     suspend fun createInvoice(amountMsat: Long, description: String): Result<String> =
         Result.failure(UnsupportedOperationException("No node"))
@@ -76,6 +79,9 @@ interface SendSource {
     /** `CacheManager.storeTransactionNote` — an LNURL pay request's description, once paid. */
     fun storeTransactionNote(transactionId: String, note: String) = Unit
 }
+
+/** A BOLT11 invoice's exact amount and description hash, each null when it has none. */
+data class InvoiceFacts(val amountMsat: Long?, val descriptionHashHex: String?)
 
 /** An LNURL service answered with an HTTP error status and no JSON body. */
 class LnurlHttpException(val code: Int) : Exception("HTTP $code") {
