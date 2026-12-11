@@ -29,8 +29,9 @@ sealed interface SwapLaunchRequest {
 }
 
 /**
- * The push coordinator has no navigation, so it posts here; and the swap screen says here whether
- * it is showing, which a swap push checks before opening another (iOS `swapVC != nil`).
+ * The push coordinator has no navigation, so it posts here; and each swap screen says here that it
+ * is showing and which swap it shows, which a swap push checks before opening another (iOS
+ * `swapScreenIsVisible` and `swapIsOnScreen`).
  */
 @Singleton
 class SwapLaunchRequests @Inject constructor() {
@@ -44,10 +45,20 @@ class SwapLaunchRequests @Inject constructor() {
     private val _swapScreenOpen = MutableStateFlow(false)
     val swapScreenOpen: StateFlow<Boolean> = _swapScreenOpen.asStateFlow()
 
+    private val screens = LinkedHashMap<String, () -> String?>()
+
+    fun showsSwap(boltzId: String): Boolean = screens.values.any { it() == boltzId }
+
     fun post(request: SwapLaunchRequest): Boolean = _requests.tryEmit(request)
 
-    fun setSwapScreenOpen(open: Boolean) {
-        _swapScreenOpen.value = open
+    fun swapScreenOpened(screen: String, swapOnScreen: () -> String?) {
+        screens[screen] = swapOnScreen
+        _swapScreenOpen.value = true
+    }
+
+    fun swapScreenClosed(screen: String) {
+        screens.remove(screen)
+        _swapScreenOpen.value = screens.isNotEmpty()
     }
 }
 

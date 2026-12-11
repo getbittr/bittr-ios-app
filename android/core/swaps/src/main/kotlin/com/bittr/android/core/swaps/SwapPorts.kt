@@ -109,19 +109,6 @@ interface SwapPushGate {
     suspend fun webhookUrl(): String?
 }
 
-/**
- * **For the notifications port:** what a `swap_notification` push is handed to.
- *
- * `PushEnvelope.Swap(swapId, status)` goes straight here. [swapId] is Boltz's hashed id (the swap
- * file's stem, with `hashSwapId` on) or a plaintext id for older swaps; both resolve. The swap is
- * loaded, its status fetched, a claim or refund run if the status calls for one, and
- * `SwapCoordinator.events` emits `SwapEvent.ShowSwap` so an open screen can show the status card.
- * An unknown id is ignored. Safe to call before any screen exists.
- */
-interface SwapPushHandler {
-    suspend fun onSwapPush(swapId: String?, status: String?)
-}
-
 /** The cached webhook URL and the device token it was minted for. */
 interface WebhookUrlCache {
     fun urlFor(deviceToken: String): String?
