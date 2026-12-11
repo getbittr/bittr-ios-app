@@ -2,12 +2,19 @@ package com.bittr.android
 
 import kotlinx.coroutines.Dispatchers
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -19,13 +26,16 @@ import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.SecureStore
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedWalletService
+import com.bittr.android.feature.signup.SignupStrings
 import com.bittr.android.navigation.UnlockScreen
 import com.bittr.android.navigation.UnlockViewModel
 import com.bittr.android.core.wallet.ldk.lightning.ChannelView
 import com.bittr.android.core.wallet.ldk.lightning.WalletNodeReading
 import com.bittr.android.removal.RemovalFlagStore
 import com.bittr.android.removal.RemovalNode
+import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalCoordinator
 import com.bittr.android.removal.WalletRemovalHost
 import kotlinx.coroutines.CompletableDeferred
@@ -42,8 +52,12 @@ import org.robolectric.annotation.Config
 /** In-memory [SecureStore] — the Keystore's behaviour minus the encryption. */
 private class GateStore : SecureStore {
     private val values = mutableMapOf<String, ByteArray>()
+    var failWrites = false
     override fun read(key: String): ByteArray? = values[key]
-    override fun write(key: String, value: ByteArray) { values[key] = value }
+    override fun write(key: String, value: ByteArray) {
+        if (failWrites) throw WalletStorageException("Injected failure for $key")
+        values[key] = value
+    }
     override fun contains(key: String): Boolean = key in values
     override fun remove(key: String) { values.remove(key) }
 }
@@ -85,7 +99,7 @@ class PinGateFlowTest {
     )
 
     private val store = GateStore()
-    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
 
     /** The wallet the flows start from: restored, PIN 1234, no failed attempts. */
     private fun aWalletWithPin1234() = runBlocking {
@@ -263,7 +277,8 @@ class PinGateFlowTest {
     fun `forgot PIN confirms first, then resets against the phrase`() {
         aWalletWithPin1234()
         var unlocked = false
-        gate(onUnlocked = { unlocked = true })
+        val slow = SlowStartWallet(wallet)
+        gate(onUnlocked = { unlocked = true }, over = slow)
 
         composeRule.onNodeWithTag(TestID.Unlock.topLabel).assertIsDisplayed()
         // - tapOn: id: "pin.restoreButton"
@@ -278,11 +293,93 @@ class PinGateFlowTest {
         resetPinWithThePhrase()
 
         composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+        composeRule.waitUntil(TIMEOUT_MS) { slow.startRequested }
         assertEquals(WalletState.Ready, wallet.state.value)
         assertTrue(
             "The reset must keep the same wallet",
             runBlocking { wallet.holdsSeed(Mnemonic(flowWords)) },
         )
+    }
+
+    @Test
+    fun `a new PIN that cannot be saved stays on the confirm page for another try`() {
+        aWalletWithPin1234()
+        var unlocked = false
+        val viewModel = gate(onUnlocked = { unlocked = true })
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        awaitTag(TestID.Signup.Restore.topLabel)
+        store.failWrites = true
+        resetPinWithThePhrase()
+
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithText(SignupStrings.PIN_SAVE_FAIL).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        assertFalse(unlocked)
+
+        store.failWrites = false
+        composeRule.onNodeWithTag(TestID.Signup.Restore.PinConfirm.topLabel).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestID.Pin.confirmButton).performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+    }
+
+    @Test
+    fun `a wallet without its PIN opens on the phrase, without Cancel, and gets a new PIN`() {
+        aWalletWithPin1234()
+        store.remove(SeedWalletService.KEY_PIN)
+        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        var unlocked = false
+        gate(onUnlocked = { unlocked = true }, over = relaunched)
+
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        awaitTag(TestID.Signup.Restore.topLabel)
+        assertTrue(composeRule.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty())
+        resetPinWithThePhrase()
+
+        composeRule.waitUntil(TIMEOUT_MS) { unlocked }
+        assertEquals(WalletState.Ready, relaunched.state.value)
+        assertTrue(runBlocking { relaunched.holdsSeed(Mnemonic(flowWords)) })
+    }
+
+    @Test
+    fun `a rotation does not repeat the missing PIN, reopening the app does`() {
+        aWalletWithPin1234()
+        store.remove(SeedWalletService.KEY_PIN)
+        val removal = WalletRemovalCoordinator(
+            scope = CoroutineScope(Dispatchers.Main.immediate),
+            wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false }),
+            node = NoNode,
+            flag = object : RemovalFlagStore { override var inProgress = false },
+            io = Dispatchers.Unconfined,
+        )
+        var registry by mutableStateOf(SaveableStateRegistry(null) { true })
+        var shown by mutableStateOf(true)
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (shown) WalletLaunchCheck(removal)
+                }
+            }
+        }
+        fun dismiss() = composeRule.runOnIdle {
+            val alert = removal.uiState.value.alert!!
+            removal.press(alert, alert.buttons[0])
+        }
+        fun recreate(saved: Map<String, List<Any?>>?) {
+            composeRule.runOnIdle { shown = false }
+            composeRule.runOnIdle {
+                registry = SaveableStateRegistry(saved) { true }
+                shown = true
+            }
+            composeRule.waitForIdle()
+        }
+        dismiss()
+
+        recreate(saved = composeRule.runOnIdle { registry.performSave() })
+        assertEquals(null, removal.uiState.value.alert)
+
+        recreate(saved = null)
+        dismiss()
     }
 
     /** Cancel on that alert is Cancel: nothing is reset and nothing is erased. */
@@ -320,7 +417,8 @@ class PinGateFlowTest {
         // Still on the fields, and the old PIN still works.
         composeRule.onNodeWithTag(TestID.Signup.Restore.topLabel).assertExists()
         composeRule.onNodeWithTag(TestID.Signup.Restore.PinSet.topLabel).assertDoesNotExist()
-        assertTrue(runBlocking { SeedWalletService(store, derivation = Dispatchers.Unconfined).unlock(CORRECT_PIN) })
+        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        assertTrue(runBlocking { relaunched.unlock(CORRECT_PIN) })
     }
 
     // -----------------------------------------------------------------------
@@ -455,7 +553,7 @@ class PinGateFlowTest {
         aWalletWithPin1234()
         runBlocking { repeat(PinLockout.WIPE_AT) { wallet.unlock(WRONG_PIN) } }
         // A fresh service over the same storage is the relaunch.
-        val afterRelaunch = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+        val afterRelaunch = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
         assertEquals(WalletState.Locked, afterRelaunch.state.value)
 
         var wiped = false

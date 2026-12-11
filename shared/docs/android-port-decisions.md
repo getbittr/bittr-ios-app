@@ -131,9 +131,9 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
     backup doesn't offer to remove a wallet it never started removing. The launch prompt (`removalinprogress`)
     matches iOS.
 
-16. **Decided — removing a wallet still leaves the LDK state directory on the device** (as before). It is only
-    ever reached once channels are closed and swept, and a later wallet with a different seed quarantines it
-    (`SeedImportGuard`) rather than deleting it. iOS deletes its documents directory.
+16. **Decided — removing a wallet keeps its LDK state on the device.** It is only ever reached once channels are
+    closed and swept. Since `4a69d49e` the removal itself quarantines it rather than deleting it. iOS deletes its
+    documents directory.
 
 17. **Decided — the "lightning connection closed" Question card** (`question.yellowCard` after a close, which the
     channel branch of `remove_wallet.yaml` / `forgot_pin_remove_wallet.yaml` dismisses) opens from LDK's
@@ -328,10 +328,14 @@ for the next seed? Both touch material that a force-close needs, so this is not 
 `restoreWallet` now take the node down, write the seed, and run `SeedImportGuard.prepareStateFor` on the new
 phrase: state that is this seed's is kept, anything else (a mismatched or missing discriminator) is moved to
 `no_backup/wallet/foreign_ldk_state/<n>-<random>/`, and the new seed's discriminator is recorded. Nothing is
-deleted, and removal itself still leaves the state where it is. The guard runs after the seed write rather
-than before (the reverse of `SeedImporter`) because a seed with no PIN is not a wallet and starts no node,
-so a crash between the two only means doing the signup again. A quarantine is logged (`WalletModule` tag) and not
+deleted, and removal itself still leaves the state where it is. The guard ran after the seed write, because
+a seed with no PIN was not a wallet. A quarantine is logged (`WalletModule` tag) and not
 yet shown to the user; iOS's `didQuarantineForeignState` isn't read by any screen either.
+
+**Changed 2026-12-03, with iOS PR #129's counterpart.** A seed without a PIN is now kept
+(`WalletState.PinMissing`), so old state has to be out of the way before the seed is written. `restoreWallet`
+runs the guard first. `createWallet` quarantines any Lightning state first, since a new seed never owns it, and
+runs the guard afterwards to record the discriminator. Since `4a69d49e`, removal quarantines the state too.
 
 ## 38. Design review, pass 1 — where the build departs from the review
 
@@ -757,3 +761,16 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   dialogs while they are open.
 - **Raising the minimum to Android 13 instead** was considered and declined (Tom): in October 2026 about a
   third of active Android devices ran something older.
+
+## 58. A wallet without its PIN, where Android differs from iOS PR #129
+
+**2026-12-03.**
+
+- **The "PIN missing" alert shows again when the app is reopened** while its process is still alive, because
+  Android keeps the process running behind a closed app. A rotation doesn't repeat it.
+- **The signup pages are blocked for such a wallet**, also when Android restores an old back stack, because
+  signup could replace its seed.
+- **Creating or restoring is refused while a wallet is on the device.** Both move the node state aside first,
+  which would cut a finished wallet off from its channels.
+- **An abandoned creation is not deleted at launch**, as iOS does, but replaced by the next one. One abandoned
+  on a build without the fingerprint shows "PIN missing", because it can't be told from a real wallet.

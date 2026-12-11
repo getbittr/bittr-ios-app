@@ -154,7 +154,7 @@ interface WalletService {
      *
      * **Order matters, and it is the implementation's contract.** The counter and the
      * PIN go first and the seed goes last, so a failure part-way through leaves a
-     * wallet that can still be unlocked rather than a seed with no way in. iOS makes
+     * wallet that its PIN or its recovery phrase still opens. iOS makes
      * the same choice — `CacheManager.deleteClientInfo()` runs only after the node has
      * stopped and the files are gone.
      *
@@ -197,15 +197,18 @@ interface WalletService {
 
 /**
  * Coarse wallet lifecycle. Mirrors the states the iOS app's entry point branches on:
- * no wallet yet (→ signup), wallet present but locked (→ PIN), wallet usable (→ home).
+ * no wallet yet (→ signup), wallet present but locked (→ PIN), wallet present without its PIN
+ * (→ recovery phrase, then a new PIN), wallet usable (→ home).
  */
 enum class WalletState {
     /**
      * No usable key material on the device. The user has not created or restored a
-     * wallet — or started the arc and abandoned it before setting a PIN, which counts
-     * as not having one.
+     * wallet — or is still in the arc, or abandoned a creation before setting a PIN.
      */
     Uninitialized,
+
+    // Found at launch without its PIN.
+    PinMissing,
 
     /** Key material exists but is not unlocked for use. */
     Locked,
@@ -243,7 +246,7 @@ interface SecureStore {
 /**
  * Secure storage failed.
  *
- * Signup surfaces this as the iOS `mnemonicsavefail` alert and refuses to advance.
+ * Signup surfaces this as the iOS `mnemonicsavefail` or `pinsavefail` alert and refuses to advance.
  * The message is for logs; it must never carry key material.
  */
 class WalletStorageException(message: String, cause: Throwable? = null) :

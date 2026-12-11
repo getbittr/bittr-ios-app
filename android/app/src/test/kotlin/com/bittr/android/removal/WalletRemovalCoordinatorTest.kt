@@ -81,10 +81,12 @@ class WalletRemovalCoordinatorTest {
     }
 
     private val store = MemoryStore()
-    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
     private val node = FakeNode()
     private val flag = Flag()
-    private val removal = WalletRemovalCoordinator(
+    private val removal = coordinator(wallet)
+
+    private fun coordinator(wallet: SeedWalletService) = WalletRemovalCoordinator(
         scope = CoroutineScope(Dispatchers.Unconfined),
         wallet = wallet,
         node = node,
@@ -382,6 +384,78 @@ class WalletRemovalCoordinatorTest {
         tap(0)
         assertFalse(flag.inProgress)
         assertTrue(seedIsThere)
+    }
+
+    private fun relaunchedWithoutPin(): WalletRemovalCoordinator {
+        store.values.remove(SeedWalletService.KEY_PIN)
+        return coordinator(SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false }))
+    }
+
+    @Test
+    fun `launch explains a missing PIN`() {
+        val relaunched = relaunchedWithoutPin()
+        relaunched.checkOnLaunch()
+        assertEquals(RemovalStrings.PIN_MISSING_2, relaunched.uiState.value.alert?.message)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a missing PIN is explained again when the app reopens`() {
+        val relaunched = relaunchedWithoutPin()
+        relaunched.checkOnLaunch()
+        relaunched.appOpened()
+        val first = relaunched.uiState.value.alert!!
+        relaunched.press(first, first.buttons[0])
+        assertNull(relaunched.uiState.value.alert)
+
+        relaunched.checkOnLaunch()
+        assertNull(relaunched.uiState.value.alert)
+        relaunched.appOpened()
+        assertEquals(RemovalStrings.PIN_MISSING_2, relaunched.uiState.value.alert?.message)
+    }
+
+    @Test
+    fun `reopening offers to finish a removal before it explains the missing PIN`() {
+        val relaunched = relaunchedWithoutPin()
+        relaunched.checkOnLaunch()
+        val explained = relaunched.uiState.value.alert!!
+        relaunched.press(explained, explained.buttons[0])
+        flag.inProgress = true
+
+        relaunched.appOpened()
+        assertEquals(RemovalStrings.REMOVAL_IN_PROGRESS, relaunched.uiState.value.alert?.message)
+    }
+
+    @Test
+    fun `opening the app does not replace a removal alert with the missing PIN`() {
+        flag.inProgress = true
+        val relaunched = relaunchedWithoutPin()
+        relaunched.checkOnLaunch()
+        relaunched.appOpened()
+        assertEquals(RemovalStrings.REMOVAL_IN_PROGRESS, relaunched.uiState.value.alert?.message)
+    }
+
+    @Test
+    fun `a locked-out wallet without its PIN is removed, not asked for a new PIN`() {
+        runBlocking { repeat(PinLockout.WIPE_AT) { wallet.unlock("1111") } }
+        val relaunched = relaunchedWithoutPin()
+        val stored = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        assertEquals(WalletState.Locked, stored.state.value)
+        relaunched.checkOnLaunch()
+        assertEquals(RemovalStrings.PIN_LOCK, relaunched.uiState.value.alert?.message)
+        assertFalse(seedIsThere)
+    }
+
+    @Test
+    fun `a missing PIN is explained after cancelling the removal, not in place of it`() {
+        flag.inProgress = true
+        val relaunched = relaunchedWithoutPin()
+        relaunched.checkOnLaunch()
+        val resume = relaunched.uiState.value.alert!!
+        assertEquals(RemovalStrings.REMOVAL_IN_PROGRESS, resume.message)
+        relaunched.press(resume, resume.buttons[0])
+        assertEquals(RemovalStrings.PIN_MISSING_2, relaunched.uiState.value.alert?.message)
+        assertFalse(flag.inProgress)
     }
 
     @Test
