@@ -2,6 +2,7 @@ package com.bittr.android.core.wallet.ldk.host
 
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.WalletExistsException
+import com.bittr.android.core.wallet.WalletRemovalBlockedException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
@@ -193,9 +194,9 @@ class NodeBackedWalletServiceTest {
             assertEquals(1, seed.removals)
         }
 
-    /** A channel opened after the coordinator's own check still stops the erase. */
+    /** A channel opened after the coordinator's own check still stops the erase, read from the stopped node. */
     @Test
-    fun `an unsafe wipe erases nothing and leaves the node running`() =
+    fun `an unsafe wipe on the stopped node erases nothing and leaves the node down`() =
         runTest(UnconfinedTestDispatcher()) {
             val log = mutableListOf<String>()
             val seed = RecordingSeed(log)
@@ -204,15 +205,36 @@ class NodeBackedWalletServiceTest {
                 seed = seed,
                 host = host,
                 wipeNodeState = { log += "node state erased" },
-                wipeIsSafe = { false },
+                wipeIsSafe = { stopped ->
+                    log += if (stopped?.isRunning() == false) "checked the stopped node" else "checked something else"
+                    false
+                },
             )
 
             wallet.start()
             val failure = runCatching { wallet.removeWallet() }.exceptionOrNull()
 
-            assertTrue(failure is IllegalStateException)
-            assertEquals(listOf("node started"), log)
-            assertTrue(host.isRunning)
+            assertTrue(failure is WalletRemovalBlockedException)
+            assertEquals(listOf("node started", "node stopped", "checked the stopped node"), log)
+            assertEquals(0, seed.removals)
+            assertFalse(host.isRunning)
+        }
+
+    @Test
+    fun `a wipe with no node running is checked without one`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val log = mutableListOf<String>()
+            val wallet = NodeBackedWalletService(
+                seed = RecordingSeed(log),
+                host = hostOf(this, log),
+                wipeIsSafe = { stopped ->
+                    log += "checked with ${if (stopped == null) "no node" else "a node"}"
+                    false
+                },
+            )
+
+            assertTrue(runCatching { wallet.removeWallet() }.exceptionOrNull() is WalletRemovalBlockedException)
+            assertEquals(listOf("checked with no node"), log)
         }
 
     /**

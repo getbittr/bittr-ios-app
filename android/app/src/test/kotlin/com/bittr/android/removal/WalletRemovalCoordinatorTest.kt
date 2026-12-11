@@ -3,6 +3,8 @@ package com.bittr.android.removal
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.WalletRemovalBlockedException
+import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.ldk.lightning.BalanceView
@@ -51,9 +53,11 @@ class WalletRemovalCoordinatorTest {
         var onRead: () -> Unit = {}
         val closed = mutableListOf<String>()
         val forceClosed = mutableListOf<String>()
+        var startCalls = 0
 
         override fun isSynced() = synced
         override suspend fun startAndSync(): Boolean {
+            startCalls++
             startGate?.await()
             return starts
         }
@@ -84,14 +88,31 @@ class WalletRemovalCoordinatorTest {
     private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
     private val node = FakeNode()
     private val flag = Flag()
-    private val removal = coordinator(wallet)
+    private val logged = mutableListOf<String>()
 
-    private fun coordinator(wallet: SeedWalletService) = WalletRemovalCoordinator(
+    // The erase finds a channel on the stopped node this many times, and runs [onBlocked] each time.
+    private var blockedErases = 0
+    private var onBlocked: () -> Unit = {}
+    private val removal = coordinator(
+        object : WalletService by wallet {
+            override suspend fun removeWallet() {
+                if (blockedErases > 0) {
+                    blockedErases--
+                    onBlocked()
+                    throw WalletRemovalBlockedException()
+                }
+                wallet.removeWallet()
+            }
+        },
+    )
+
+    private fun coordinator(wallet: WalletService) = WalletRemovalCoordinator(
         scope = CoroutineScope(Dispatchers.Unconfined),
         wallet = wallet,
         node = node,
         flag = flag,
         io = Dispatchers.Unconfined,
+        log = { logged += it },
     )
 
     init {
@@ -308,7 +329,7 @@ class WalletRemovalCoordinatorTest {
     }
 
     @Test
-    fun `an unreachable bittr node force-closes straight away on a manual removal, as iOS does`() {
+    fun `an unreachable bittr node asks before a force close on a manual removal`() {
         node.reading = reading(channels = listOf(openChannel()))
         node.peerConnected = false
         node.connects = false
@@ -316,11 +337,69 @@ class WalletRemovalCoordinatorTest {
         tap(1)
         tap(1)
 
+        assertEquals(RemovalStrings.CLOSE_CHANNEL_7, alert?.message)
+        assertFalse(removal.uiState.value.busy)
+        assertTrue(node.forceClosed.isEmpty())
+
+        tap(1)
         assertTrue(node.closed.isEmpty())
         assertEquals(listOf("user-1"), node.forceClosed)
         assertEquals(RemovalStrings.FORCE_CLOSE_4, alert?.message)
         assertTrue(flag.inProgress)
         assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a channel found on the stopped node erases nothing, says so and brings the node back`() {
+        blockedErases = 1
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+
+        assertEquals(RemovalStrings.REMOVAL_FAILED, alert?.message)
+        assertEquals(listOf(RemovalStrings.OKAY), alert?.buttons?.map { it.label })
+        assertFalse(removal.uiState.value.busy)
+        assertEquals(1, node.startCalls)
+        assertTrue(seedIsThere)
+        assertFalse(removal.handOff.value)
+    }
+
+    @Test
+    fun `a node that does not come back after a blocked removal is logged`() {
+        blockedErases = 1
+        onBlocked = { node.starts = false }
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+
+        assertEquals(RemovalStrings.REMOVAL_FAILED, alert?.message)
+        assertTrue(logged.any { "did not come back" in it })
+        assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a blocked lockout removal carries on behind the spinner once the wallet has synced`() {
+        blockedErases = 1
+        onBlocked = { node.reading = reading(channels = listOf(openChannel())) }
+        removal.lockedOut()
+
+        assertEquals("started at the lockout, then again after the blocked erase", 2, node.startCalls)
+        assertEquals(listOf("user-1"), node.closed)
+        assertEquals(RemovalStrings.STILL_CLOSING, alert?.message)
+        assertTrue(removal.isLockoutRemoval)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a blocked forgot-PIN removal carries on and erases once the stopped node is clear`() {
+        blockedErases = 1
+        removal.removeWalletTapped(RemovalOrigin.ForgotPin)
+        tap(1)
+
+        assertEquals(2, node.startCalls)
+        assertNull(alert)
+        assertFalse(seedIsThere)
+        assertTrue(removal.handOff.value)
     }
 
     @Test
