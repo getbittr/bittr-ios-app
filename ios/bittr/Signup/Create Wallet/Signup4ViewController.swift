@@ -108,7 +108,7 @@ class Signup4ViewController: UIViewController, UITextFieldDelegate {
     }
     
     func setMnemonic() {
-        guard let actualMnemonic = self.signupVC?.newMnemonicWords(retry: { self.setMnemonic() }) else { return }
+        guard let actualMnemonic = self.signupVC?.newMnemonicWords() else { return }
         
         var indicesSet = Set<Int>()
         while indicesSet.count < 3 {

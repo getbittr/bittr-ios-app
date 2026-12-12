@@ -57,350 +57,221 @@ class SeedWalletServiceTest {
 
     @Test
     fun `a fresh install is uninitialized`() {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
+        val service = SeedWalletService(FakeStore())
 
         assertEquals(WalletState.Uninitialized, service.state.value)
     }
 
     @Test
-    fun `creating a wallet persists the phrase before returning it`() = runTest {
+    fun `a new mnemonic is not stored`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
+        val service = SeedWalletService(store)
 
-        val mnemonic = service.createWallet()
+        val mnemonic = service.newMnemonic()
 
         assertEquals(12, mnemonic.words.size)
+        assertTrue(store.values.isEmpty())
+        assertEquals(WalletState.Uninitialized, service.state.value)
+        assertEquals(WalletState.Uninitialized, SeedWalletService(store).state.value)
+    }
+
+    @Test
+    fun `storing a wallet stores its seed and PIN and locks it`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        val mnemonic = service.newMnemonic()
+
+        service.storeWallet(mnemonic, "1234")
+
         assertEquals(
             mnemonic.phrase,
             String(store.values.getValue(SeedWalletService.KEY_SEED), Charsets.UTF_8),
         )
-    }
-
-    /**
-     * The iOS `Signup1` contract: if the seed cannot be stored, the arc stops. A user
-     * who is walked through backing up a phrase that was never written to the device
-     * has a wallet that vanishes on the next launch.
-     */
-    @Test
-    fun `a storage failure aborts creation instead of returning an unsaved phrase`() = runTest {
-        val store = FakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED))
-        val service = SeedWalletService(store, hasLightningState = { false })
-
-        assertFails<WalletStorageException> { service.createWallet() }
-
-        assertEquals(emptySet<String>(), store.values.keys)
-        assertEquals(WalletState.Uninitialized, service.state.value)
-    }
-
-    @Test
-    fun `a second creation that fails leaves no wallet behind`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        store.failWritesFor = setOf(SeedWalletService.KEY_SEED)
-
-        assertFails<WalletStorageException> { service.createWallet() }
-
-        assertEquals(emptySet<String>(), store.values.keys)
-    }
-
-    @Test
-    fun `an unfinished creation is replaced by a new one`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-
-        val second = service.createWallet()
-
-        assertEquals(second.phrase, String(store.values.getValue(SeedWalletService.KEY_SEED), Charsets.UTF_8))
-    }
-
-    @Test
-    fun `an unfinished creation with Lightning state is not replaced`() = runTest {
-        val store = FakeStore()
-        var lightningState = false
-        val service = SeedWalletService(store, hasLightningState = { lightningState })
-        val first = service.createWallet()
-        lightningState = true
-
-        assertFails<WalletStorageException> { service.createWallet() }
-
-        assertEquals(first.phrase, String(store.values.getValue(SeedWalletService.KEY_SEED), Charsets.UTF_8))
-    }
-
-    @Test
-    fun `a stored PIN protects its seed while setup still looks unfinished`() = runTest {
-        val store = FakeStore(failRemovesFor = setOf(SeedWalletService.KEY_PENDING_CREATION))
-        val service = SeedWalletService(store, hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        assertFails<WalletStorageException> { service.setPin("1234") }
-        assertEquals(WalletState.Uninitialized, service.state.value)
-
-        assertFails<WalletStorageException> { service.createWallet() }
-        service.discardUnfinishedRestore()
-
-        assertEquals(mnemonic.phrase, String(store.values.getValue(SeedWalletService.KEY_SEED), Charsets.UTF_8))
         assertTrue(store.contains(SeedWalletService.KEY_PIN))
+        assertEquals(WalletState.Locked, service.state.value)
+        assertTrue(service.unlock("1234"))
     }
 
     @Test
-    fun `a PIN left without its seed does not lock a new wallet`() = runTest {
-        val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).run {
-            createWallet()
-            setPin("1234")
-        }
-        store.values.remove(SeedWalletService.KEY_SEED)
+    fun `a restored phrase is stored as given`() = runTest {
+        val service = SeedWalletService(FakeStore())
 
-        val pin = store.values.getValue(SeedWalletService.KEY_PIN)
-        SeedWalletService(store, hasLightningState = { false }).createWallet()
-        assertFalse(store.contains(SeedWalletService.KEY_PIN))
+        service.storeWallet(SOME_OTHER_PHRASE, "1234")
 
-        store.values.remove(SeedWalletService.KEY_SEED)
-        store.values[SeedWalletService.KEY_PIN] = pin
-        SeedWalletService(store, hasLightningState = { false }).restoreWallet(SOME_OTHER_PHRASE)
-        assertFalse(store.contains(SeedWalletService.KEY_PIN))
-        assertEquals(WalletState.Uninitialized, SeedWalletService(store, hasLightningState = { false }).state.value)
+        assertTrue(service.holdsSeed(SOME_OTHER_PHRASE))
     }
 
     @Test
-    fun `nothing is created or restored while a PIN left without its seed cannot be removed`() = runTest {
-        val store = FakeStore(failRemovesFor = setOf(SeedWalletService.KEY_PIN))
-        store.values[SeedWalletService.KEY_PIN] = byteArrayOf(1)
-        val service = SeedWalletService(store, hasLightningState = { false })
-
-        assertFails<WalletStorageException> { service.createWallet() }
-        assertFails<WalletStorageException> { service.restoreWallet(SOME_OTHER_PHRASE) }
-
-        assertEquals(setOf(SeedWalletService.KEY_PIN), store.values.keys)
-    }
-
-    @Test
-    fun `nothing is created while the stored wallet cannot be read`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        val first = service.createWallet()
-        store.failReadsFor = setOf(SeedWalletService.KEY_SEED)
-
-        assertFails<WalletStorageException> { service.createWallet() }
-
-        assertEquals(first.phrase, String(store.values.getValue(SeedWalletService.KEY_SEED), Charsets.UTF_8))
-    }
-
-    @Test
-    fun `a restore left before its PIN is discarded`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.restoreWallet(SOME_OTHER_PHRASE)
-
-        service.discardUnfinishedRestore()
-
-        assertEquals(emptySet<String>(), store.values.keys)
-    }
-
-    @Test
-    fun `a restore killed before its PIN goes back to signup and can be replaced`() = runTest {
-        val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).restoreWallet(SOME_OTHER_PHRASE)
-
-        val relaunched = SeedWalletService(store, hasLightningState = { false })
-
-        assertEquals(WalletState.Uninitialized, relaunched.state.value)
-        val created = relaunched.createWallet()
-        assertTrue(relaunched.holdsSeed(created))
-    }
-
-    @Test
-    fun `a restore that cannot be saved leaves nothing behind`() = runTest {
+    fun `a seed that cannot be stored leaves nothing behind`() = runTest {
         val store = FakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED))
-        val service = SeedWalletService(store, hasLightningState = { false })
+        val service = SeedWalletService(store)
 
-        assertFails<WalletStorageException> { service.restoreWallet(SOME_OTHER_PHRASE) }
+        assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "1234") }
 
         assertEquals(emptySet<String>(), store.values.keys)
+        assertEquals(WalletState.Uninitialized, service.state.value)
     }
 
     @Test
-    fun `a finished wallet is not replaced by a restore`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        service.setPin("1234")
+    fun `a PIN that cannot be stored removes the seed again`() = runTest {
+        val store = FakeStore(failWritesFor = setOf(SeedWalletService.KEY_PIN))
+        val service = SeedWalletService(store)
 
-        assertFails<WalletExistsException> { service.restoreWallet(SOME_OTHER_PHRASE) }
-        assertFails<WalletExistsException> { service.restoreWallet(mnemonic) }
+        assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "1234") }
+
+        assertEquals(emptySet<String>(), store.values.keys)
+        assertEquals(WalletState.Uninitialized, service.state.value)
+        assertEquals(WalletState.Uninitialized, SeedWalletService(store).state.value)
+    }
+
+    @Test
+    fun `a seed that cannot be removed again is left without its PIN`() = runTest {
+        val store = FakeStore(
+            failWritesFor = setOf(SeedWalletService.KEY_PIN),
+            failRemovesFor = setOf(SeedWalletService.KEY_SEED),
+        )
+        val service = SeedWalletService(store)
+
+        val thrown = assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "1234") }
+
+        assertTrue(thrown.message!!.contains(SeedWalletService.KEY_PIN))
+        assertEquals(setOf(SeedWalletService.KEY_SEED), store.values.keys)
+        assertEquals(WalletState.PinMissing, SeedWalletService(store).state.value)
+    }
+
+    @Test
+    fun `PIN length follows the iOS four-to-eight rule`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+
+        assertFails<IllegalArgumentException> { service.storeWallet(SOME_OTHER_PHRASE, "123") }
+        assertFails<IllegalArgumentException> { service.storeWallet(SOME_OTHER_PHRASE, "123456789") }
+        assertFails<IllegalArgumentException> { service.storeWallet(SOME_OTHER_PHRASE, "12a4") }
+        assertTrue(store.values.isEmpty())
+        assertEquals(WalletState.Uninitialized, service.state.value)
+
+        service.storeWallet(SOME_OTHER_PHRASE, "1234")
+        assertEquals(WalletState.Locked, service.state.value)
+    }
+
+    @Test
+    fun `a stored wallet is not replaced`() = runTest {
+        val service = SeedWalletService(FakeStore())
+        val mnemonic = service.storeNewWallet()
+
+        assertFails<WalletExistsException> { service.ensureNoWalletExists() }
+        assertFails<WalletExistsException> { service.newMnemonic() }
+        assertFails<WalletExistsException> { service.storeWallet(SOME_OTHER_PHRASE, "5678") }
+        assertFails<WalletExistsException> { service.storeWallet(mnemonic, "5678") }
 
         assertTrue(service.holdsSeed(mnemonic))
         assertTrue(service.unlock("1234"))
     }
 
     @Test
-    fun `a restored seed with Lightning state accepts only its own phrase again`() = runTest {
+    fun `a seed without its PIN is not replaced`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { true })
-        service.restoreWallet(SOME_OTHER_PHRASE)
-        store.failWritesFor = setOf(SeedWalletService.KEY_SEED, SeedWalletService.KEY_PENDING_CREATION)
+        store.values[SeedWalletService.KEY_SEED] = SOME_OTHER_PHRASE.phrase.toByteArray()
+        val service = SeedWalletService(store)
 
-        service.restoreWallet(SOME_OTHER_PHRASE)
-        assertFails<WalletExistsException> { service.restoreWallet(Bip39.generate()) }
-        assertFails<WalletExistsException> { service.createWallet() }
+        assertFails<WalletExistsException> { service.ensureNoWalletExists() }
+        assertFails<WalletExistsException> { service.newMnemonic() }
+        assertFails<WalletExistsException> { service.storeWallet(Bip39.generate(), "1234") }
 
         assertTrue(service.holdsSeed(SOME_OTHER_PHRASE))
-        service.setPin("1234")
-        assertTrue(service.unlock("1234"))
+        assertFalse(store.contains(SeedWalletService.KEY_PIN))
     }
 
     @Test
-    fun `leaving the restore flow keeps every other seed`() = runTest {
-        val finished = FakeStore()
-        SeedWalletService(finished, hasLightningState = { false }).run {
-            restoreWallet(SOME_OTHER_PHRASE)
-            setPin("1234")
-            discardUnfinishedRestore()
-        }
-        assertTrue(finished.contains(SeedWalletService.KEY_SEED))
+    fun `an unreadable seed is a storage failure, not an existing wallet`() = runTest {
+        val store = FakeStore(failReadsFor = setOf(SeedWalletService.KEY_SEED))
+        val service = SeedWalletService(store)
 
-        finished.values.remove(SeedWalletService.KEY_PIN)
-        SeedWalletService(finished, hasLightningState = { false }).discardUnfinishedRestore()
-        assertTrue(finished.contains(SeedWalletService.KEY_SEED))
+        val thrown = assertFails<WalletStorageException> { service.ensureNoWalletExists() }
 
-        val withLightning = FakeStore()
-        SeedWalletService(withLightning, hasLightningState = { true }).run {
-            restoreWallet(SOME_OTHER_PHRASE)
-            discardUnfinishedRestore()
-        }
-        assertTrue(withLightning.contains(SeedWalletService.KEY_SEED))
-
-        val unreadable = FakeStore()
-        SeedWalletService(unreadable, hasLightningState = { false }).run {
-            restoreWallet(SOME_OTHER_PHRASE)
-            unreadable.failReadsFor = setOf(SeedWalletService.KEY_SEED)
-            discardUnfinishedRestore()
-        }
-        assertTrue(unreadable.contains(SeedWalletService.KEY_SEED))
+        assertFalse(thrown is WalletExistsException)
     }
 
     @Test
-    fun `a creation abandoned before its PIN goes back to signup`() = runTest {
+    fun `nothing is stored while the stored seed cannot be read`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
+        val service = SeedWalletService(store)
+        val first = service.storeNewWallet()
+        store.failReadsFor = setOf(SeedWalletService.KEY_SEED)
 
-        service.createWallet()
+        assertFails<WalletStorageException> { service.newMnemonic() }
+        assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "5678") }
 
+        assertEquals(first.phrase, String(store.values.getValue(SeedWalletService.KEY_SEED), Charsets.UTF_8))
+    }
+
+    @Test
+    fun `a PIN left without its seed is replaced by the new wallet's`() = runTest {
+        val store = FakeStore()
+        SeedWalletService(store).storeNewWallet("1234")
+        store.values.remove(SeedWalletService.KEY_SEED)
+        val service = SeedWalletService(store)
         assertEquals(WalletState.Uninitialized, service.state.value)
-        assertEquals(WalletState.Uninitialized, SeedWalletService(store, hasLightningState = { false }).state.value)
+
+        service.storeWallet(SOME_OTHER_PHRASE, "5678")
+
+        assertFalse(service.unlock("1234"))
+        assertTrue(service.unlock("5678"))
     }
 
     @Test
-    fun `an unfinished creation with Lightning state is kept`() = runTest {
+    fun `a seed found without a PIN launches as PIN missing`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).createWallet()
+        store.values[SeedWalletService.KEY_SEED] = SOME_OTHER_PHRASE.phrase.toByteArray()
 
-        val relaunched = SeedWalletService(store, hasLightningState = { true })
-
-        assertEquals(WalletState.PinMissing, relaunched.state.value)
+        assertEquals(WalletState.PinMissing, SeedWalletService(store).state.value)
     }
 
     @Test
     fun `a finished wallet that lost its PIN is kept`() = runTest {
         val store = FakeStore()
-        val mnemonic = SeedWalletService(store, hasLightningState = { false }).run { createWallet().also { setPin("1234") } }
+        val mnemonic = SeedWalletService(store).storeNewWallet()
         store.values.remove(SeedWalletService.KEY_PIN)
 
-        val relaunched = SeedWalletService(store, hasLightningState = { false })
+        val relaunched = SeedWalletService(store)
         assertEquals(WalletState.PinMissing, relaunched.state.value)
 
         relaunched.resetPin(mnemonic, "5678")
         assertEquals(WalletState.Ready, relaunched.state.value)
-        assertEquals(WalletState.Locked, SeedWalletService(store, hasLightningState = { false }).state.value)
-    }
-
-    @Test
-    fun `another wallet's creation fingerprint does not discard this one`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        store.values[SeedWalletService.KEY_SEED] = SOME_OTHER_PHRASE.phrase.toByteArray()
-
-        assertEquals(WalletState.PinMissing, SeedWalletService(store, hasLightningState = { false }).state.value)
+        assertEquals(WalletState.Locked, SeedWalletService(store).state.value)
     }
 
     @Test
     fun `a locked-out wallet that lost its PIN still takes the lockout path`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).apply {
-            createWallet()
-            setPin("1234")
+        SeedWalletService(store).apply {
+            storeNewWallet()
             repeat(10) { unlock("0000") }
         }
         store.values.remove(SeedWalletService.KEY_PIN)
 
-        assertEquals(WalletState.Locked, SeedWalletService(store, hasLightningState = { false }).state.value)
+        assertEquals(WalletState.Locked, SeedWalletService(store).state.value)
     }
 
     @Test
-    fun `a seed that cannot be read is kept`() = runTest {
+    fun `a seed that cannot be read is not replaced`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).createWallet()
+        store.values[SeedWalletService.KEY_SEED] = SOME_OTHER_PHRASE.phrase.toByteArray()
         store.failReadsFor = setOf(SeedWalletService.KEY_SEED)
+        val service = SeedWalletService(store)
 
-        assertEquals(WalletState.PinMissing, SeedWalletService(store, hasLightningState = { false }).state.value)
-    }
+        val thrown = assertFails<WalletStorageException> { service.newMnemonic() }
+        assertFails<WalletStorageException> { service.storeWallet(SOME_OTHER_PHRASE, "1234") }
 
-    @Test
-    fun `launch clears a fingerprint left beside a PIN`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        val fingerprint = store.values.getValue(SeedWalletService.KEY_PENDING_CREATION)
-        service.setPin("1234")
-        store.values[SeedWalletService.KEY_PENDING_CREATION] = fingerprint
-
-        assertEquals(WalletState.Locked, SeedWalletService(store, hasLightningState = { false }).state.value)
-        assertFalse(store.contains(SeedWalletService.KEY_PENDING_CREATION))
-    }
-
-    @Test
-    fun `removing an unfinished creation leaves nothing behind`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-
-        service.removeWallet()
-
-        assertTrue(store.values.isEmpty())
-    }
-
-    @Test
-    fun `storing the PIN fails while the creation fingerprint cannot be removed`() = runTest {
-        val store = FakeStore(failRemovesFor = setOf(SeedWalletService.KEY_PENDING_CREATION))
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-
-        assertFails<WalletStorageException> { service.setPin("1234") }
-        assertEquals(WalletState.Uninitialized, service.state.value)
-
-        store.failRemovesFor = emptySet()
-        service.setPin("1234")
-        assertFalse(store.contains(SeedWalletService.KEY_PENDING_CREATION))
-        assertEquals(WalletState.Locked, service.state.value)
-    }
-
-    @Test
-    fun `setting the PIN completes setup and locks the wallet`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-
-        service.createWallet()
-        service.setPin("1234")
-
-        assertEquals(WalletState.Locked, service.state.value)
+        assertFalse(thrown is WalletExistsException)
+        assertEquals(WalletState.PinMissing, service.state.value)
+        assertFalse(store.contains(SeedWalletService.KEY_PIN))
     }
 
     @Test
     fun `the correct PIN unlocks`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-        service.createWallet()
-        service.setPin("482913")
+        val service = SeedWalletService(FakeStore())
+        service.storeNewWallet("482913")
 
         assertTrue(service.unlock("482913"))
         assertEquals(WalletState.Ready, service.state.value)
@@ -408,9 +279,8 @@ class SeedWalletServiceTest {
 
     @Test
     fun `a wrong PIN does not unlock and does not change state`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(FakeStore())
+        service.storeNewWallet()
 
         assertFalse(service.unlock("1235"))
         assertFalse(service.unlock(""))
@@ -426,13 +296,9 @@ class SeedWalletServiceTest {
     @Test
     fun `the wallet survives a force-quit and comes back locked`() = runTest {
         val store = FakeStore()
-        val created = SeedWalletService(store, hasLightningState = { false }).let { service ->
-            val mnemonic = service.createWallet()
-            service.setPin("9182")
-            mnemonic
-        }
+        val created = SeedWalletService(store).storeNewWallet("9182")
 
-        val afterRelaunch = SeedWalletService(store, hasLightningState = { false })
+        val afterRelaunch = SeedWalletService(store)
 
         assertEquals(WalletState.Locked, afterRelaunch.state.value)
         assertTrue(afterRelaunch.unlock("9182"))
@@ -445,10 +311,7 @@ class SeedWalletServiceTest {
     @Test
     fun `the PIN itself is never stored`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).apply {
-            createWallet()
-            setPin("135790")
-        }
+        SeedWalletService(store).storeNewWallet("135790")
 
         val verifier = store.values.getValue(SeedWalletService.KEY_PIN)
 
@@ -460,58 +323,14 @@ class SeedWalletServiceTest {
     @Test
     fun `verifiers are salted`() = runTest {
         val first = FakeStore()
-        SeedWalletService(first, hasLightningState = { false }).apply { createWallet(); setPin("1111") }
+        SeedWalletService(first).storeNewWallet("1111")
         val second = FakeStore()
-        SeedWalletService(second, hasLightningState = { false }).apply { createWallet(); setPin("1111") }
+        SeedWalletService(second).storeNewWallet("1111")
 
         assertNotEquals(
             first.values.getValue(SeedWalletService.KEY_PIN).toList(),
             second.values.getValue(SeedWalletService.KEY_PIN).toList(),
         )
-    }
-
-    @Test
-    fun `PIN length follows the iOS four-to-eight rule`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-        service.createWallet()
-
-        assertFails<IllegalArgumentException> { service.setPin("123") }
-        assertFails<IllegalArgumentException> { service.setPin("123456789") }
-        assertFails<IllegalArgumentException> { service.setPin("12a4") }
-
-        service.setPin("1234")
-        assertEquals(WalletState.Locked, service.state.value)
-    }
-
-    @Test
-    fun `a restore killed before its PIN is not locked out by an earlier wallet's failures`() = runTest {
-        val store = FakeStore()
-        store.values[SeedWalletService.KEY_PIN_ATTEMPTS] = "10".toByteArray()
-        SeedWalletService(store, hasLightningState = { true }).restoreWallet(SOME_OTHER_PHRASE)
-
-        val relaunched = SeedWalletService(store, hasLightningState = { true })
-
-        assertEquals(WalletState.PinMissing, relaunched.state.value)
-        assertEquals(0, relaunched.failedUnlockAttempts())
-    }
-
-    @Test
-    fun `a PIN cannot be set before a wallet exists`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-
-        assertFails<WalletStorageException> { service.setPin("1234") }
-    }
-
-    @Test
-    fun `a finished wallet is not replaced by a new one`() = runTest {
-        val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
-
-        assertFails<WalletStorageException> { service.createWallet() }
-
-        assertTrue(service.unlock("1234"))
     }
 
     // ---------------------------------------------------------------------------
@@ -521,9 +340,8 @@ class SeedWalletServiceTest {
 
     @Test
     fun `wrong PINs count up and a correct one clears the count`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(FakeStore())
+        service.storeNewWallet()
 
         assertEquals(0, service.failedUnlockAttempts())
         service.unlock("1111")
@@ -541,13 +359,12 @@ class SeedWalletServiceTest {
     @Test
     fun `the failure count survives a force-quit`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).let { service ->
-            service.createWallet()
-            service.setPin("1234")
+        SeedWalletService(store).let { service ->
+            service.storeNewWallet()
             repeat(9) { service.unlock("0000") }
         }
 
-        assertEquals(9, SeedWalletService(store, hasLightningState = { false }).failedUnlockAttempts())
+        assertEquals(9, SeedWalletService(store).failedUnlockAttempts())
     }
 
     @Test
@@ -555,23 +372,21 @@ class SeedWalletServiceTest {
         // A device wiped for ten wrong PINs and then set up again must not come back
         // already locked out.
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
         repeat(4) { service.unlock("0000") }
         val attempts = store.values.getValue(SeedWalletService.KEY_PIN_ATTEMPTS)
         service.removeWallet()
         store.values[SeedWalletService.KEY_PIN_ATTEMPTS] = attempts
 
-        service.createWallet()
-        service.setPin("5678")
+        service.storeNewWallet("5678")
 
         assertEquals(0, service.failedUnlockAttempts())
     }
 
     @Test
     fun `unlocking a device with no wallet does not accumulate a lockout`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
+        val service = SeedWalletService(FakeStore())
 
         assertFalse(service.unlock("1234"))
 
@@ -582,9 +397,8 @@ class SeedWalletServiceTest {
     @Test
     fun `a PIN record of the wrong size counts as missing`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
         store.write(SeedWalletService.KEY_PIN, ByteArray(3))
 
         assertFalse(service.unlock("1234"))
@@ -595,8 +409,8 @@ class SeedWalletServiceTest {
     @Test
     fun `a PIN that cannot be read is not a wrong PIN`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).apply { createWallet(); setPin("1234") }
-        val service = SeedWalletService(store, hasLightningState = { false })
+        SeedWalletService(store).storeNewWallet()
+        val service = SeedWalletService(store)
 
         store.failReadsFor = setOf(SeedWalletService.KEY_PIN)
         assertFails<WalletStorageException> { service.unlock("1234") }
@@ -610,9 +424,8 @@ class SeedWalletServiceTest {
     @Test
     fun `a PIN that is gone when one is entered is missing, not wrong`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        val mnemonic = service.storeNewWallet()
         store.remove(SeedWalletService.KEY_PIN)
 
         assertFalse(service.unlock("1234"))
@@ -629,9 +442,8 @@ class SeedWalletServiceTest {
         // storage error that read as "lots of failures" would erase a wallet that was
         // never attacked.
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
         store.values[SeedWalletService.KEY_PIN_ATTEMPTS] = "not a number".toByteArray()
 
         assertEquals(0, service.failedUnlockAttempts())
@@ -644,9 +456,8 @@ class SeedWalletServiceTest {
     @Test
     fun `removing the wallet erases the seed, the PIN and the counter`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
         repeat(10) { service.unlock("0000") }
 
         service.removeWallet()
@@ -661,9 +472,35 @@ class SeedWalletServiceTest {
     @Test
     fun `a removed wallet does not come back`() = runTest {
         val store = FakeStore()
-        SeedWalletService(store, hasLightningState = { false }).removeWalletAfterSetup()
+        SeedWalletService(store).removeWalletAfterSetup()
 
-        assertEquals(WalletState.Uninitialized, SeedWalletService(store, hasLightningState = { false }).state.value)
+        assertEquals(WalletState.Uninitialized, SeedWalletService(store).state.value)
+    }
+
+    @Test
+    fun `removing the wallet erases a leftover pending-creation key`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        store.values[SeedWalletService.RETIRED_KEY_PENDING_CREATION] = byteArrayOf(1)
+
+        service.removeWallet()
+
+        assertTrue(store.values.isEmpty())
+    }
+
+    @Test
+    fun `a pending-creation key that cannot be removed does not stop the wipe`() = runTest {
+        val store = FakeStore(failRemovesFor = setOf(SeedWalletService.RETIRED_KEY_PENDING_CREATION))
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        store.values[SeedWalletService.RETIRED_KEY_PENDING_CREATION] = byteArrayOf(1)
+
+        service.removeWallet()
+
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+        assertFalse(store.contains(SeedWalletService.KEY_PIN))
+        assertEquals(WalletState.Uninitialized, service.state.value)
     }
 
     // ---------------------------------------------------------------------------
@@ -672,9 +509,8 @@ class SeedWalletServiceTest {
 
     @Test
     fun `holdsSeed recognises this wallet's phrase and no other`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(FakeStore())
+        val mnemonic = service.storeNewWallet()
 
         assertTrue(service.holdsSeed(mnemonic))
         assertFalse(service.holdsSeed(SOME_OTHER_PHRASE))
@@ -682,7 +518,7 @@ class SeedWalletServiceTest {
 
     @Test
     fun `holdsSeed says no on a device with no wallet`() = runTest {
-        assertFalse(SeedWalletService(FakeStore(), hasLightningState = { false }).holdsSeed(SOME_OTHER_PHRASE))
+        assertFalse(SeedWalletService(FakeStore()).holdsSeed(SOME_OTHER_PHRASE))
     }
 
     /**
@@ -692,25 +528,23 @@ class SeedWalletServiceTest {
     @Test
     fun `resetting the PIN keeps the same seed and unlocks`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        val mnemonic = service.storeNewWallet()
         val seedBefore = store.values.getValue(SeedWalletService.KEY_SEED).copyOf()
 
         service.resetPin(mnemonic, "5678")
 
         assertEquals(WalletState.Ready, service.state.value)
         assertArrayEquals(seedBefore, store.values.getValue(SeedWalletService.KEY_SEED))
-        assertTrue(SeedWalletService(store, hasLightningState = { false }).unlock("5678"))
-        assertFalse(SeedWalletService(store, hasLightningState = { false }).unlock("1234"))
+        assertTrue(SeedWalletService(store).unlock("5678"))
+        assertFalse(SeedWalletService(store).unlock("1234"))
     }
 
     @Test
     fun `resetting the PIN clears the failures that led to it`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        val mnemonic = service.storeNewWallet()
         repeat(9) { service.unlock("0000") }
 
         service.resetPin(mnemonic, "5678")
@@ -723,36 +557,36 @@ class SeedWalletServiceTest {
     @Test
     fun `the wrong phrase cannot reset the PIN`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
 
         assertFails<WrongSeedException> { service.resetPin(SOME_OTHER_PHRASE, "5678") }
 
         assertEquals(WalletState.Locked, service.state.value)
-        assertTrue(SeedWalletService(store, hasLightningState = { false }).unlock("1234"))
+        assertTrue(SeedWalletService(store).unlock("1234"))
     }
 
     @Test
     fun `a PIN cannot be reset on a device with no wallet`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
+        val service = SeedWalletService(FakeStore())
 
         assertFails<WrongSeedException> { service.resetPin(SOME_OTHER_PHRASE, "5678") }
     }
 
     @Test
     fun `a reset PIN still follows the four-to-eight rule`() = runTest {
-        val service = SeedWalletService(FakeStore(), hasLightningState = { false })
-        val mnemonic = service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(FakeStore())
+        val mnemonic = service.storeNewWallet()
 
         assertFails<IllegalArgumentException> { service.resetPin(mnemonic, "123") }
         assertFails<IllegalArgumentException> { service.resetPin(mnemonic, "123456789") }
     }
 
+    private suspend fun SeedWalletService.storeNewWallet(pin: String = "1234"): Mnemonic =
+        newMnemonic().also { storeWallet(it, pin) }
+
     private suspend fun SeedWalletService.removeWalletAfterSetup() {
-        createWallet()
-        setPin("1234")
+        storeNewWallet()
         removeWallet()
     }
 
@@ -765,9 +599,8 @@ class SeedWalletServiceTest {
     @Test
     fun `lock puts a ready wallet back behind its PIN`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
-        service.createWallet()
-        service.setPin("1234")
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
         assertTrue(service.unlock("1234"))
         assertEquals(WalletState.Ready, service.state.value)
 
@@ -780,13 +613,12 @@ class SeedWalletServiceTest {
     @Test
     fun `lock does nothing to a wallet that is not ready`() = runTest {
         val store = FakeStore()
-        val service = SeedWalletService(store, hasLightningState = { false })
+        val service = SeedWalletService(store)
         assertEquals(WalletState.Uninitialized, service.state.value)
         service.lock()
         assertEquals(WalletState.Uninitialized, service.state.value)
 
-        service.createWallet()
-        service.setPin("1234")
+        service.storeNewWallet()
         assertEquals(WalletState.Locked, service.state.value)
         service.lock()
         assertEquals(WalletState.Locked, service.state.value)

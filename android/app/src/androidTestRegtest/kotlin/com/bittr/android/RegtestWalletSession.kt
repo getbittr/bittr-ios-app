@@ -70,8 +70,7 @@ internal object RegtestWallet {
                     "then fail for a reason that has nothing to do with Doze.",
                 mayCreate,
             )
-            wallet.createWallet()
-            wallet.setPin(PIN)
+            wallet.storeWallet(wallet.newMnemonic(), PIN)
         }
         if (wallet.state.value != WalletState.Ready) {
             assertTrue(

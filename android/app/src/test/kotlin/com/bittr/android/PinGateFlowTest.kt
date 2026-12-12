@@ -30,6 +30,7 @@ import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
+import com.bittr.android.navigation.UnlockAlert
 import com.bittr.android.navigation.UnlockScreen
 import com.bittr.android.navigation.UnlockStep
 import com.bittr.android.navigation.UnlockStrings
@@ -107,12 +108,11 @@ class PinGateFlowTest {
     )
 
     private val store = GateStore()
-    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
 
     /** The wallet the flows start from: restored, PIN 1234, no failed attempts. */
     private fun aWalletWithPin1234() = runBlocking {
-        wallet.restoreWallet(Mnemonic(flowWords))
-        wallet.setPin(CORRECT_PIN)
+        wallet.storeWallet(Mnemonic(flowWords), CORRECT_PIN)
     }
 
     /**
@@ -334,7 +334,7 @@ class PinGateFlowTest {
     fun `a wallet without its PIN opens on the phrase, without Cancel, and gets a new PIN`() {
         aWalletWithPin1234()
         store.remove(SeedWalletService.KEY_PIN)
-        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined)
         var unlocked = false
         gate(onUnlocked = { unlocked = true }, over = relaunched)
 
@@ -418,7 +418,7 @@ class PinGateFlowTest {
         store.remove(SeedWalletService.KEY_PIN)
         val removal = WalletRemovalCoordinator(
             scope = CoroutineScope(Dispatchers.Main.immediate),
-            wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false }),
+            wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined),
             node = NoNode,
             flag = object : RemovalFlagStore { override var inProgress = false },
             io = Dispatchers.Unconfined,
@@ -490,7 +490,7 @@ class PinGateFlowTest {
         // Still on the fields, and the old PIN still works.
         composeRule.onNodeWithTag(TestID.Signup.Restore.topLabel).assertExists()
         composeRule.onNodeWithTag(TestID.Signup.Restore.PinSet.topLabel).assertDoesNotExist()
-        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined)
         assertTrue(runBlocking { relaunched.unlock(CORRECT_PIN) })
     }
 
@@ -502,11 +502,9 @@ class PinGateFlowTest {
 
         store.failReads = true
         assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel))
+        assertTrue(viewModel.uiState.value.alert is UnlockAlert.WalletUnreadable)
         store.failReads = false
-        composeRule.runOnUiThread {
-            viewModel.dismissAlert()
-            viewModel.submitResetPhrase(flowWords)
-        }
+        composeRule.runOnUiThread { viewModel.retry {} }
 
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.step == UnlockStep.ResetPinSet }
     }
@@ -589,13 +587,13 @@ class PinGateFlowTest {
         composeRule.runOnUiThread { viewModel.dismissAlert() }
         store.failReads = true
         assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel, mistyped))
+        assertTrue(viewModel.uiState.value.alert is UnlockAlert.WalletUnreadable)
     }
 
     private fun resetPhraseError(viewModel: UnlockViewModel, words: List<String> = flowWords): String? {
         composeRule.runOnUiThread { viewModel.submitResetPhrase(words) }
         composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.alert != null }
         assertFalse(viewModel.uiState.value.busy)
-        assertEquals(SignupStrings.OOPS, viewModel.uiState.value.alert?.title)
         return viewModel.uiState.value.alert?.message
     }
 
@@ -731,7 +729,7 @@ class PinGateFlowTest {
         aWalletWithPin1234()
         runBlocking { repeat(PinLockout.WIPE_AT) { wallet.unlock(WRONG_PIN) } }
         // A fresh service over the same storage is the relaunch.
-        val afterRelaunch = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val afterRelaunch = SeedWalletService(store, derivation = Dispatchers.Unconfined)
         assertEquals(WalletState.Locked, afterRelaunch.state.value)
 
         var wiped = false

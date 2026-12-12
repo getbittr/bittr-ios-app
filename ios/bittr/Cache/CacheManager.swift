@@ -27,11 +27,11 @@ class CacheManager: NSObject {
         for retired in ["cache", "bittraddress", "pin", "mnemonic"] {
             CacheStore.remove(CacheKey<String>(retired))
         }
+        SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "pendingcreation"))
         
         // Remove the secrets from the Keychain.
         SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
         SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "pin"))
-        SecureStore.remove(account: pendingCreationAccount)
         
         // Clear the ongoing-swap record and sweep the per-swap refund keys out of the Keychain.
         CacheStore.remove(CacheKeys.ongoingSwap)
@@ -415,77 +415,42 @@ class CacheManager: NSObject {
         try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
     }
     
-    // MARK: - Pending wallet creation
-    
-    // Holds a fingerprint of a new or restored mnemonic until its PIN is stored.
-    private static var pendingCreationAccount: String {
-        EnvironmentConfig.cacheKey(for: "pendingcreation")
-    }
+    // MARK: - Wallet creation
     
     enum WalletCreationError: Error {
         case walletExists
     }
     
-    static func storeMnemonicAwaitingPin(_ mnemonic:String) throws {
+    static func storeWallet(mnemonic:String, pin:String) throws {
         
         try ensureNoWalletExists()
         
         do {
-            try persistSecret(fingerprint(of: mnemonic), account: pendingCreationAccount, label: "pending creation", accessibility: .afterFirstUnlockThisDeviceOnly)
             try storeMnemonic(mnemonic)
+            try storePin(pin: pin)
         } catch {
-            // Remove both halves of the failed creation, so the next launch finds no wallet.
-            SecureStore.remove(account: pendingCreationAccount)
-            SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
+            if !SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic")) {
+                SentryManager.capture("Could not remove the mnemonic after a failed wallet store.", context: "removing mnemonic after failed wallet store")
+            }
             throw error
         }
     }
     
-    // Removes a restored mnemonic that never got its PIN, when the user leaves the restore flow.
-    static func discardUnfinishedRestore() {
-        do {
-            guard try storedWallet() == .unfinishedCreation else { return }
-            SecureStore.remove(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
-            SecureStore.remove(account: pendingCreationAccount)
-        } catch {
-            // Nothing is removed while the Keychain can't be read.
-            SentryManager.capture(error, context: "CacheManager:459")
-        }
-    }
-    
-    private static func ensureNoWalletExists() throws {
-        
-        // Only an unfinished creation may be replaced.
-        switch try storedWallet() {
-        case .none, .unfinishedCreation:
-            break
-        case .complete, .pinMissing:
-            throw WalletCreationError.walletExists
-        }
+    static func ensureNoWalletExists() throws {
+        guard try storedWallet() == .none else { throw WalletCreationError.walletExists }
     }
     
     private enum StoredWallet {
         case none
         case complete
-        case unfinishedCreation
         case pinMissing
     }
     
     // What the Keychain holds, from one read of each secret.
     private static func storedWallet() throws -> StoredWallet {
-        guard let mnemonic = try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "mnemonic")) else { return .none }
+        guard try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "mnemonic")) != nil else { return .none }
         guard try readSecretOrThrow(account: EnvironmentConfig.cacheKey(for: "pin")) == nil else { return .complete }
-        // A mnemonic still awaiting its PIN may be replaced, unless Lightning state says otherwise.
-        if try isPendingCreation(mnemonic), !LightningStorage.hasLightningState() { return .unfinishedCreation }
         return .pinMissing
-    }
-    
-    private static func isPendingCreation(_ mnemonic:String) throws -> Bool {
-        try SecureStore.getString(account: pendingCreationAccount) == fingerprint(of: mnemonic)
-    }
-    
-    private static func fingerprint(of mnemonic:String) -> String {
-        SHA256.hash(data: Data(mnemonic.utf8)).map { String(format: "%02x", $0) }.joined()
     }
     
     // MARK: - Pin
@@ -501,12 +466,6 @@ class CacheManager: NSObject {
     // straggler on its next successful entry.
     static func storePin(pin:String) throws {
         try persistSecret(hashedPinRecord(for: pin), account: EnvironmentConfig.cacheKey(for: "pin"), label: "pin", accessibility: .whenUnlockedThisDeviceOnly)
-        // A leftover fingerprint would let launch take this wallet for an abandoned creation.
-        guard SecureStore.remove(account: pendingCreationAccount) else {
-            let error = SecureStore.SecureStoreError.writeVerificationFailed
-            SentryManager.capture(error, context: "removing pending creation from keychain")
-            throw error
-        }
     }
 
     enum PinCheck {
@@ -568,11 +527,9 @@ class CacheManager: NSObject {
         
         do {
             switch try storedWallet() {
-            case .none, .unfinishedCreation:
+            case .none:
                 return .absent
             case .complete:
-                // Any fingerprint still left from creation goes.
-                SecureStore.remove(account: pendingCreationAccount)
                 return .present
             case .pinMissing:
                 return .pinMissing

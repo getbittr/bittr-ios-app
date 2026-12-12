@@ -199,10 +199,7 @@ object WalletModule {
         http: HttpClient,
         foreground: AppForeground,
     ): WalletComposition {
-        val seed = SeedWalletService(
-            store,
-            hasLightningState = { LdkStateStore(WalletPaths.forContext(context)).hasLightningState() },
-        )
+        val seed = SeedWalletService(store)
 
         /*
          * The wallet's scope: process-lifetime, and nothing above it.
@@ -717,11 +714,6 @@ object WalletModule {
                     CachedChannelClosureStore.KEY_CLOSURE_TX_IDS,
                 ).forEach(cache::remove)
             },
-            quarantineNodeState = {
-                importGuard.quarantineForNewSeed()?.let { directory ->
-                    Log.w(TAG, "Quarantined earlier node state in ${directory.name}")
-                }
-            },
             // The last word on the removal's hard rule, read with the node still up. No wallet
             // means no channel to lose; a node that cannot answer is not safe.
             wipeIsSafe = {
@@ -729,10 +721,9 @@ object WalletModule {
                     lightning.readWalletState()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
-            // Restore keeps the state whose discriminator matches the phrase and quarantines the rest
-            // — BIT-20's design. After a create there is none left, so this only records the discriminator.
+            // Keeps the state whose discriminator matches the phrase and quarantines the rest, BIT-20's design.
             prepareNodeState = { mnemonic ->
-                val decision = importGuard.prepareStateFor(mnemonic.phrase, seedIsStored = seed.holdsSeed(mnemonic))
+                val decision = importGuard.prepareStateFor(mnemonic.phrase)
                 when (decision) {
                     is SeedImportDecision.Abort -> throw WalletStorageException(
                         "Could not quarantine the previous wallet's node state",

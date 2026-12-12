@@ -39,16 +39,15 @@ private class CountingDispatcher : CoroutineDispatcher() {
 class SeedWalletServiceDispatchTest {
 
     @Test
-    fun `setting and checking the PIN derive the verifier on the derivation dispatcher`() = runTest {
+    fun `storing and checking the PIN derive the verifier on the derivation dispatcher`() = runTest {
         val derivation = CountingDispatcher()
-        val service = SeedWalletService(MapStore(), derivation = derivation, hasLightningState = { false })
+        val service = SeedWalletService(MapStore(), derivation = derivation)
 
-        service.createWallet()
-        service.setPin("1234")
-        val afterSetPin = derivation.dispatches.get()
-        assertTrue("setPin derived on the caller's dispatcher", afterSetPin > 0)
+        service.storeWallet(service.newMnemonic(), "1234")
+        val afterStore = derivation.dispatches.get()
+        assertTrue("storeWallet derived on the caller's dispatcher", afterStore > 0)
 
         assertTrue("the right PIN should unlock", service.unlock("1234"))
-        assertTrue("unlock derived on the caller's dispatcher", derivation.dispatches.get() > afterSetPin)
+        assertTrue("unlock derived on the caller's dispatcher", derivation.dispatches.get() > afterStore)
     }
 }

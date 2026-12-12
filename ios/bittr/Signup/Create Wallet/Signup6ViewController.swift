@@ -14,6 +14,7 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
     weak var signupVC:SignupViewController?
     
     var previousPIN:String?
+    private var walletIsStored = false
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,6 +35,8 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
     
     func nextButtonTapped(enteredPin:String) {
         
+        guard !self.walletIsStored else { return }
+        
         // Check whether the confirmed pin is correct.
         
         self.setPreviousPin()
@@ -41,19 +44,22 @@ class Signup6ViewController: UIViewController, UITextFieldDelegate {
             if actualPreviousPin == enteredPin {
                 // Pin is correct.
                 
-                // Store pin in cache.
+                guard let mnemonic = self.signupVC?.newMnemonicWords()?.joined(separator: " ") else { return }
                 do {
-                    try CacheManager.storePin(pin: actualPreviousPin)
+                    try CacheManager.storeWallet(mnemonic: mnemonic, pin: actualPreviousPin)
                 } catch {
-                    self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "pinsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    let message = error as? CacheManager.WalletCreationError == .walletExists ? "walletexists" : "mnemonicsavefail"
+                    self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     return
                 }
+                self.walletIsStored = true
+                self.signupVC?.mnemonicAwaitingPin = nil
                 
                 self.signupVC?.coreVC?.didSignIn()
                 self.signupVC?.enteredPin = ""
                 
                 // Move to next page.
-                self.signupVC?.moveToPage(9)
+                self.signupVC?.moveToPage(9, checkConnection: false)
                 
                 // Count successful wallet creation.
                 SentryManager.countMetric("app.launch.newwallet.success")

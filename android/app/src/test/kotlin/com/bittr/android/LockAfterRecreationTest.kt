@@ -45,7 +45,7 @@ class LockAfterRecreationTest {
 
     private fun readyWallet() = StubWalletService().also {
         runBlocking {
-            it.setPin("1234")
+            it.storeWallet(it.newMnemonic(), "1234")
             it.unlock("1234")
         }
     }
