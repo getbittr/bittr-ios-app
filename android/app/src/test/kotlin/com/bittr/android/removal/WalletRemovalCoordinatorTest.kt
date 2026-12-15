@@ -391,6 +391,17 @@ class WalletRemovalCoordinatorTest {
     }
 
     @Test
+    fun `a lockout removal blocked twice in a row stops with try again rather than looping`() {
+        blockedErases = 10
+        removal.lockedOut()
+
+        assertEquals("started at the lockout, after the first block, and brought back after the second", 3, node.startCalls)
+        assertEquals(RemovalStrings.REMOVAL_FAILED, alert?.message)
+        assertEquals(RemovalStrings.TRY_AGAIN, alert?.buttons?.last()?.label)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
     fun `a blocked forgot-PIN removal carries on and erases once the stopped node is clear`() {
         blockedErases = 1
         removal.removeWalletTapped(RemovalOrigin.ForgotPin)

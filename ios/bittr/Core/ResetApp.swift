@@ -379,8 +379,9 @@ extension CoreViewController {
                         BitcoinManager.shared.endWalletRemoval()
                     }
                     
-                    // A locked-out or Forgot PIN removal carries on once the wallet has synced again, while the spinner runs.
-                    let removalCarriesOn = removalBlocked && (wasResettingPin || wasRemovingWalletForIncorrectPin)
+                    // A locked-out or Forgot PIN removal carries on once the wallet has synced again, while the spinner runs, but not twice in a row.
+                    let removalCarriesOn = removalBlocked && (wasResettingPin || wasRemovingWalletForIncorrectPin) && !self.removalCarriedOnAfterBlock
+                    self.removalCarriedOnAfterBlock = removalCarriesOn
                     if !removalCarriesOn {
                         self.genericSpinner.stopAnimating()
                         self.fullViewCover.alpha = 0
@@ -398,6 +399,7 @@ extension CoreViewController {
             
             // Relaunch the create-wallet flow on main.
             DispatchQueue.main.async {
+                self.removalCarriedOnAfterBlock = false
                 // Node stopped and files removed, so the seed can go now, last, which completes the removal.
                 self.forgetWallet()
                 BitcoinManager.shared.endWalletRemoval()

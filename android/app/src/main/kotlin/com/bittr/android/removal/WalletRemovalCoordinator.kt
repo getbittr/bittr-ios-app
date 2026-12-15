@@ -150,6 +150,8 @@ class WalletRemovalCoordinator(
     /** iOS's `isRemovalInFlight` — one automatic channel close at a time. */
     private var closeInFlight = false
 
+    private var carriedOnAfterBlock = false
+
     private var launchCheck: Job? = null
 
     /**
@@ -470,11 +472,21 @@ class WalletRemovalCoordinator(
             log("blocked: a channel or its funds appeared on the stopped node")
             resettingPin = wasResettingPin
             lockout = wasLockout
-            if (wasResettingPin || wasLockout) {
+            // Carry on once; blocked again right after, the user decides.
+            if ((wasResettingPin || wasLockout) && !carriedOnAfterBlock) {
+                carriedOnAfterBlock = true
                 startInBackground()
             } else {
                 setBusy(false)
-                show(RemovalStrings.REMOVE_WALLET, RemovalStrings.REMOVAL_FAILED, RemovalButton(RemovalStrings.OKAY))
+                show(
+                    RemovalStrings.REMOVE_WALLET,
+                    RemovalStrings.REMOVAL_FAILED,
+                    if (wasLockout) {
+                        RemovalButton(RemovalStrings.TRY_AGAIN, RemovalStep.StartInBackground)
+                    } else {
+                        RemovalButton(RemovalStrings.OKAY)
+                    },
+                )
                 scope.launch {
                     val restarted = withContext(io) { runCatching { node.startAndSync() }.getOrDefault(false) }
                     if (!restarted) log("the node did not come back after a blocked removal")
@@ -524,6 +536,7 @@ class WalletRemovalCoordinator(
     }
 
     private fun show(title: String, message: String, vararg buttons: RemovalButton) {
+        carriedOnAfterBlock = false
         _uiState.value = _uiState.value.copy(alert = RemovalAlert(title, message, buttons.toList()))
     }
 }
