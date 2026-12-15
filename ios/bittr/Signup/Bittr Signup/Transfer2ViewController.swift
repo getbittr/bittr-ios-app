@@ -111,9 +111,7 @@ class Transfer2ViewController: UIViewController, UITextFieldDelegate, UNUserNoti
         
         if self.nextView.backgroundColor == UIColor.black {
             // Field has been filled.
-            self.nextButtonLabel.alpha = 0
-            self.nextButtonArrow.alpha = 0
-            self.nextButtonActivityIndicator.startAnimating()
+            self.startLoading()
             self.checkPushNotificationStatus()
         } else {
             // Field has not been filled.
@@ -153,6 +151,12 @@ class Transfer2ViewController: UIViewController, UITextFieldDelegate, UNUserNoti
         }
     }
     
+    
+    func startLoading() {
+        self.nextButtonLabel.alpha = 0
+        self.nextButtonArrow.alpha = 0
+        self.nextButtonActivityIndicator.startAnimating()
+    }
     
     func cancelLoading() {
         DispatchQueue.main.async {
@@ -209,8 +213,14 @@ class Transfer2ViewController: UIViewController, UITextFieldDelegate, UNUserNoti
         self.start2Fa = false
         DispatchQueue.main.async {
             self.cancelLoading()
-            self.showAlert(title: Language.getWord(withID: "receivenotifications"), message: Language.getWord(withID: "tokenregistrationfail"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.askForPushNotifications() }, .action(Language.getWord(withID: "continue")) { self.proceedWithoutNotifications() }])
+            self.showAlert(title: Language.getWord(withID: "receivenotifications"), message: Language.getWord(withID: "tokenregistrationfail"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.retryAfterTokenFailure() }, .action(Language.getWord(withID: "continue")) { self.proceedWithoutNotifications() }])
         }
+    }
+    
+    // As Next: a token that arrived after the deadline is used, or a new one is asked for.
+    func retryAfterTokenFailure() {
+        self.startLoading()
+        self.checkPushNotificationStatus()
     }
     
     func sendCodeToBittr() {
