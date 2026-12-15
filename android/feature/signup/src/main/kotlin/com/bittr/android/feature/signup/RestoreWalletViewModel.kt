@@ -146,8 +146,9 @@ class RestoreWalletViewModel @Inject constructor(
         submitPhrase(words)
     }
 
+    // Without a phrase, a tap on the page sliding away after a discard doesn't move between the PIN pages.
     fun submitFirstPin(pin: String) {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || mnemonic == null) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -157,7 +158,7 @@ class RestoreWalletViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || mnemonic == null) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = RestoreWalletStep.PinSet)
     }
@@ -180,7 +181,8 @@ class RestoreWalletViewModel @Inject constructor(
      * where the first emulator run of `restore_wallet.yaml` ended.
      */
     fun submitConfirmationPin(pin: String, onDone: () -> Unit) {
-        if (_uiState.value.busy) return
+        val entered = mnemonic
+        if (_uiState.value.busy || entered == null) return
         val expected = firstPin
         if (expected == null) {
             backToPinSet()
@@ -188,12 +190,6 @@ class RestoreWalletViewModel @Inject constructor(
         }
         if (pin != expected) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.REPEAT_NUMBER)
-            return
-        }
-        val entered = mnemonic
-        if (entered == null) {
-            firstPin = null
-            _uiState.value = RestoreWalletUiState(alert = SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL))
             return
         }
         _uiState.value = _uiState.value.copy(busy = true)

@@ -418,7 +418,11 @@ class PinGateFlowTest {
         composeRule.onNodeWithTag(TestID.Signup.Restore.PinConfirm.topLabel).assertDoesNotExist()
         assertEquals("", typedText(fieldTags.first()))
 
-        // A Confirm that lands as the page leaves goes back to the phrase, not to Set a PIN.
+        // A Next, Back or Confirm that lands as the page leaves goes back to the phrase, not to Set a PIN.
+        composeRule.runOnUiThread { viewModel.submitFirstPin(CORRECT_PIN) }
+        assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)
+        composeRule.runOnUiThread { viewModel.backToPinSet() }
+        assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)
         composeRule.runOnUiThread { viewModel.submitConfirmationPin(CORRECT_PIN) { unlocked = true } }
         composeRule.waitForIdle()
         assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)

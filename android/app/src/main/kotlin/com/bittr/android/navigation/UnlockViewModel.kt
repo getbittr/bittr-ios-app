@@ -381,8 +381,9 @@ class UnlockViewModel @Inject constructor(
         else -> UnlockStrings.NO_WALLET_ON_DEVICE
     }
 
+    // Without a proven phrase, a tap on the page sliding away after a discard doesn't move between the PIN pages.
     fun submitFirstPin(pin: String) {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || provenSeed == null) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -392,7 +393,7 @@ class UnlockViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || provenSeed == null) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = UnlockStep.ResetPinSet)
     }
