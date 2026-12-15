@@ -157,6 +157,10 @@ class WalletRemovalCoordinator(
 
     private var carriedOnAfterBlock = false
 
+    // A Settings removal's alert, up at the lock or raised after it, comes back after the unlock.
+    private var alertsWaitForPin = false
+    private var heldAlert: RemovalAlert? = null
+
     private var launchCheck: Job? = null
 
     init {
@@ -165,7 +169,16 @@ class WalletRemovalCoordinator(
             wallet.state.collect { state ->
                 val ready = state == WalletState.Ready
                 // iOS `lockForReauthentication`: a removal alert left up must not be tapped past the PIN pad.
-                if (wasReady && !ready && !lockout && !resettingPin) _uiState.value = _uiState.value.copy(alert = null)
+                if (wasReady && !ready && !lockout && !resettingPin) {
+                    alertsWaitForPin = true
+                    heldAlert = _uiState.value.alert
+                    _uiState.value = _uiState.value.copy(alert = null)
+                }
+                if (ready && alertsWaitForPin) {
+                    alertsWaitForPin = false
+                    heldAlert?.let { _uiState.value = _uiState.value.copy(alert = it) }
+                    heldAlert = null
+                }
                 wasReady = ready
             }
         }
@@ -219,6 +232,7 @@ class WalletRemovalCoordinator(
     fun lockedOut() {
         if (lockout) return
         lockout = true
+        forgetHeldAlert()
         // iOS shows `pinlock` first and works behind it; the flows wait for this Okay.
         show(RemovalStrings.RESTORE_WALLET, RemovalStrings.PIN_LOCK, RemovalButton(RemovalStrings.OKAY))
         startInBackground()
@@ -229,6 +243,7 @@ class WalletRemovalCoordinator(
         when (origin) {
             RemovalOrigin.ForgotPin -> {
                 resettingPin = true
+                forgetHeldAlert()
                 // Always asked here, node or not: this is the only confirmation this path gets.
                 show(
                     RemovalStrings.REMOVE_WALLET,
@@ -561,8 +576,19 @@ class WalletRemovalCoordinator(
         _uiState.value = _uiState.value.copy(busy = busy)
     }
 
+    // A removal from the PIN pad replaces the Settings one.
+    private fun forgetHeldAlert() {
+        alertsWaitForPin = false
+        heldAlert = null
+    }
+
     private fun show(title: String, message: String, vararg buttons: RemovalButton) {
         carriedOnAfterBlock = false
-        _uiState.value = _uiState.value.copy(alert = RemovalAlert(title, message, buttons.toList()))
+        val alert = RemovalAlert(title, message, buttons.toList())
+        if (alertsWaitForPin && !lockout && !resettingPin) {
+            heldAlert = alert
+            return
+        }
+        _uiState.value = _uiState.value.copy(alert = alert)
     }
 }
