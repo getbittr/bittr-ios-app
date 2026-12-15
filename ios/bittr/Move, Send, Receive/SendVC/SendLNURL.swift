@@ -443,11 +443,11 @@ extension UIViewController {
                 }
             }
             
-            await self.withdraw(to: invoice.description, callbackURL: callbackURL, k1: k1)
+            await self.withdraw(to: invoice.description, createdAt: Date(), amount: amount, callbackURL: callbackURL, k1: k1)
         }
     }
     
-    func withdraw(to invoice:String, callbackURL:String, k1:String) async {
+    func withdraw(to invoice:String, createdAt:Date, amount:Int, callbackURL:String, k1:String) async {
         
         let sendVC = self as? SendViewController
         
@@ -472,8 +472,13 @@ extension UIViewController {
                     Log.info("Error: \(error.localizedDescription)")
                     SentryManager.countMetric("lnurl.withdraw.failure.3")
                     self.showLNURLRequestFailed(error) {
+                        // The invoice expires after an hour, so leave the service time to pay it.
+                        guard Date().timeIntervalSince(createdAt) < 50 * 60 else {
+                            self.sendWithdrawRequest(callbackURL: callbackURL, amount: amount, k1: k1)
+                            return
+                        }
                         sendVC?.startLNURLSpinner()
-                        Task { await self.withdraw(to: invoice, callbackURL: callbackURL, k1: k1) }
+                        Task { await self.withdraw(to: invoice, createdAt: createdAt, amount: amount, callbackURL: callbackURL, k1: k1) }
                     }
                 }
             }
