@@ -273,7 +273,16 @@ class UnlockViewModel @Inject constructor(
 
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
-            if (!wallet.holdsSeed(mnemonic)) {
+            val holdsSeed = try {
+                wallet.holdsSeed(mnemonic)
+            } catch (e: WalletStorageException) {
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
+                    alert = UnlockAlert.Message(SignupStrings.ERROR, UnlockStrings.SEED_UNREADABLE),
+                )
+                return@launch
+            }
+            if (!holdsSeed) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
                     alert = UnlockAlert.Message(

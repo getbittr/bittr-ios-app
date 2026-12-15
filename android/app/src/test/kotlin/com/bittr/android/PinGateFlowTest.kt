@@ -30,6 +30,7 @@ import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
 import com.bittr.android.navigation.UnlockScreen
+import com.bittr.android.navigation.UnlockStrings
 import com.bittr.android.navigation.UnlockViewModel
 import com.bittr.android.core.wallet.ldk.lightning.ChannelView
 import com.bittr.android.core.wallet.ldk.lightning.WalletNodeReading
@@ -53,7 +54,11 @@ import org.robolectric.annotation.Config
 private class GateStore : SecureStore {
     private val values = mutableMapOf<String, ByteArray>()
     var failWrites = false
-    override fun read(key: String): ByteArray? = values[key]
+    var failReadsFor = emptySet<String>()
+    override fun read(key: String): ByteArray? {
+        if (key in failReadsFor) throw WalletStorageException("Injected failure for $key")
+        return values[key]
+    }
     override fun write(key: String, value: ByteArray) {
         if (failWrites) throw WalletStorageException("Injected failure for $key")
         values[key] = value
@@ -339,6 +344,27 @@ class PinGateFlowTest {
         composeRule.waitUntil(TIMEOUT_MS) { unlocked }
         assertEquals(WalletState.Ready, relaunched.state.value)
         assertTrue(runBlocking { relaunched.holdsSeed(Mnemonic(flowWords)) })
+    }
+
+    @Test
+    fun `a phrase checked against a seed that cannot be read explains it instead of crashing`() {
+        aWalletWithPin1234()
+        store.remove(SeedWalletService.KEY_PIN)
+        store.failReadsFor = setOf(SeedWalletService.KEY_SEED)
+        val relaunched = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        assertEquals(WalletState.PinMissing, relaunched.state.value)
+        gate(over = relaunched)
+
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        awaitTag(TestID.Signup.Restore.topLabel)
+        typePhrase(flowWords)
+        composeRule.onNodeWithTag(TestID.Signup.Restore.nextButton).performScrollTo().performClick()
+
+        composeRule.waitUntil(TIMEOUT_MS) {
+            composeRule.onAllNodesWithText(UnlockStrings.SEED_UNREADABLE).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(composeRule.onAllNodesWithTag(TestID.Signup.Restore.PinSet.topLabel).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
