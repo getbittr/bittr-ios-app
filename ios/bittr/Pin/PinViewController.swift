@@ -134,19 +134,12 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
                 return
             }
             
-            // Counted before the check, so a count that can't be saved never gives a free guess.
-            guard let failedAttempts = CacheManager.increaseFailedPinAttempts() else {
-                Log.info("The failed PIN attempts count could not be saved.")
-                self.coreVC?.showKeychainUnavailableAlert { self.confirmPinButtonTapped(sender) }
-                return
-            }
-            
+            // Checked first, so nothing slow sits between the count and its reset.
             let pinCheck:CacheManager.PinCheck
             do {
                 pinCheck = try CacheManager.verifyPin(self.pinTextField.text ?? "")
             } catch {
                 // A PIN that can't be read is not a wrong PIN.
-                CacheManager.decreaseFailedPinAttempts(from: failedAttempts)
                 SentryManager.capture(error, context: "PinViewController row 149")
                 self.coreVC?.showKeychainUnavailableAlert { self.confirmPinButtonTapped(sender) }
                 return
@@ -154,10 +147,16 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
             
             guard pinCheck != .missing else {
                 Log.info("No pin found in storage.")
-                CacheManager.decreaseFailedPinAttempts(from: failedAttempts)
                 self.clearPinField()
                 self.coreVC?.pinIsMissing = true
                 self.coreVC?.showPinMissingAlert { self.coreVC?.startPinReset() }
+                return
+            }
+            
+            // Counted before the result is used, so a count that can't be saved never gives a free guess.
+            guard let failedAttempts = CacheManager.increaseFailedPinAttempts() else {
+                Log.info("The failed PIN attempts count could not be saved.")
+                self.coreVC?.showKeychainUnavailableAlert { self.confirmPinButtonTapped(sender) }
                 return
             }
             

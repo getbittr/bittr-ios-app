@@ -776,7 +776,7 @@ class CacheManager: NSObject {
         return max((try? storedFailedPinAttempts()) ?? 0, legacyFailedPinAttempts)
     }
     
-    // Count a PIN attempt before it is checked, and return the new count, or nil if it couldn't be saved.
+    // Count a PIN attempt before its result is used, and return the new count, or nil if it couldn't be saved.
     static func increaseFailedPinAttempts() -> Int? {
         // A count that couldn't be read is not saved over.
         guard let stored = try? storedFailedPinAttempts() else { return nil }
@@ -784,11 +784,6 @@ class CacheManager: NSObject {
         let next = max(stored, legacyFailedPinAttempts) + 1
         guard (try? SecureStore.setString("\(next)", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)) != nil else { return nil }
         return next
-    }
-    
-    // Take back an attempt counted for a PIN that turned out not to be wrong.
-    static func decreaseFailedPinAttempts(from count: Int) {
-        try? SecureStore.setString("\(max(count - 1, 0))", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)
     }
     
     // Reset failed PIN attempts after correct PIN.
