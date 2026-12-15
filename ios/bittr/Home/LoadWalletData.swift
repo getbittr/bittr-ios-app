@@ -350,11 +350,15 @@ extension CoreViewController {
         guard self.userHasSignedIn else { return }
         
         // Check whether swap Dynamic Island tap is waiting to present.
-        var choiceWasForWaitingPayout = false
         if let deferred = self.deferredPresentation {
             self.deferredPresentation = nil
-            choiceWasForWaitingPayout = self.lightningNotification?.type == .lightningPayout && self.lightningNotification?.notificationID == self.pendingNotificationId
             deferred()
+        }
+        var choiceWasForWaitingPayout = false
+        if let choice = self.deferredPayoutChoice {
+            self.deferredPayoutChoice = nil
+            choiceWasForWaitingPayout = self.lightningNotification?.type == .lightningPayout && self.lightningNotification?.notificationID == self.pendingNotificationId
+            choice()
         }
         self.presentWaitingTransactionScreen()
         

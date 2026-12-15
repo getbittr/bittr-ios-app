@@ -851,7 +851,7 @@ extension CoreViewController {
         // The alert can outlive a lock, so this choice waits for the PIN.
         guard self.userHasSignedIn else {
             Log.info("receiveOnchainForNotification while locked. Deferring until the PIN is entered.")
-            self.deferredPresentation = { [weak self] in self?.receiveOnchainForNotification() }
+            self.deferredPayoutChoice = { [weak self] in self?.receiveOnchainForNotification() }
             return
         }
         
@@ -935,7 +935,7 @@ extension CoreViewController {
         // The alert can outlive a lock, so the swap screen waits for the PIN.
         guard self.userHasSignedIn else {
             Log.info("swapAndPayForNotification while locked. Deferring until the PIN is entered.")
-            self.deferredPresentation = { [weak self] in self?.swapAndPayForNotification() }
+            self.deferredPayoutChoice = { [weak self] in self?.swapAndPayForNotification() }
             return
         }
         
