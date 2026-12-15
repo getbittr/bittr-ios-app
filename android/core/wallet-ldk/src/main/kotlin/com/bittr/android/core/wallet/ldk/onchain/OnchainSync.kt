@@ -473,6 +473,11 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
             return SyncOutcome.NotApplied(SyncStep.FetchUpdate, failure)
         }
 
+        // A full scan may have started while this one fetched.
+        if (!scans.mayLightSync()) {
+            return SyncOutcome.NotApplied(SyncStep.FullScanInProgress)
+        }
+
         return applyAndPersist(wallet, update)
     }
 

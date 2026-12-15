@@ -1,6 +1,8 @@
 package com.bittr.android.core.wallet.ldk.onchain
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
@@ -335,6 +337,23 @@ class OnchainSyncTest {
 
         release.complete(Unit)
         running.await()
+    }
+
+    @Test
+    fun `a light sync that a full scan overtook while it fetched is not applied`() = runTest {
+        val scans = ScanCoordinator(this)
+        val port = FakeSyncPort()
+        val release = CompletableDeferred<Unit>()
+        var running: Deferred<Boolean>? = null
+        port.onFetch = { running = async(start = CoroutineStart.UNDISPATCHED) { scans.fullScan { release.await(); true } } }
+
+        val outcome = sync(port, scans).runLightSync()
+
+        assertEquals(SyncStep.FullScanInProgress, stepOf(outcome, "The scan updates the same wallet."))
+        assertFalse(port.calls.any { it.startsWith("applyUpdate") })
+
+        release.complete(Unit)
+        running?.await()
     }
 
     @Test

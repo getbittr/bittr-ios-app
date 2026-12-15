@@ -778,6 +778,11 @@ extension BitcoinManager {
             return .failed
         }
         
+        // A full scan may have started while this one fetched.
+        guard !self.bdkWalletIsScanning else {
+            return .skippedForFullScan
+        }
+        
         // Ensure bdkWallet hasn't been cleared in the meantime.
         guard self.bdkWallet === bdkWallet else {
             return .failed
