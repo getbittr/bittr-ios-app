@@ -485,16 +485,21 @@ class BitcoinManager {
             if self.bittrWallet.satoshisOnchain != Int(balances.totalOnchainBalanceSats) || self.bittrWallet.pendingBalancesFromChannelClosures != pendingClosureSatoshis || self.bittrWallet.allTransactions.count != self.listPayments().count {
                 Log.info("Did find updates in light sync.")
                 
+                DispatchQueue.main.async {
+                    // Update HomeVC, MoveVC and SendVC data.
+                    self.coreVC!.homeVC!.loadWalletData()
+                    self.coreVC!.homeVC!.moveVC?.updateLabels()
+                    self.coreVC!.homeVC!.sendVC?.setSendAllLabel()
+                    completion(true)
+                }
+                
                 Task {
                     // Get latest block height.
-                    let _ = await self.didGetLatestBlockHeight()
+                    guard await self.didGetLatestBlockHeight() else { return }
                     
+                    // Reset HomeVC table with latest block height.
                     DispatchQueue.main.async {
-                        // Update HomeVC, MoveVC and SendVC data.
-                        self.coreVC!.homeVC!.loadWalletData()
-                        self.coreVC!.homeVC!.moveVC?.updateLabels()
-                        self.coreVC!.homeVC!.sendVC?.setSendAllLabel()
-                        completion(true)
+                        self.coreVC?.homeVC?.homeTableView?.reloadData()
                     }
                 }
             } else {
