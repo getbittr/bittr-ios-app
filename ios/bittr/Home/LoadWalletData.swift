@@ -364,6 +364,9 @@ extension CoreViewController {
         
         if self.incomingPaymentIsWaiting {
             self.handleHTLCNotification()
+            
+            // Leave the rest for the next pass, so nothing runs over the incoming payment.
+            if self.isHandlingIncomingHTLC { return }
         }
         
         if self.needsToHandleURI() {
