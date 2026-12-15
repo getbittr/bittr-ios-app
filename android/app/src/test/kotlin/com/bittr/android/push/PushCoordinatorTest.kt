@@ -382,6 +382,31 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `an HTLC that could not reach bittr tries again after the lock took its alert away, unless closed`() {
+        unlockAndSync()
+        depositCode = "DEP1"
+        connected = false
+        connectFailures = BittrPeerConnection.ATTEMPTS
+        reply = HttpResponse(200, """{"success":true,"action":"resumed"}""")
+        coordinator.receive(PushEnvelope.HtlcIncoming)
+        assertEquals(PushStrings.COULDNT_CONNECT, state.alert?.message)
+
+        walletState.value = WalletState.Locked
+        assertNull(state.alert)
+        walletState.value = WalletState.Ready
+        assertEquals(1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
+
+        connectFailures = BittrPeerConnection.ATTEMPTS
+        connected = false
+        now += 11_000
+        coordinator.receive(PushEnvelope.HtlcIncoming)
+        coordinator.onAlertButton(state.alert!!.buttons.first())
+        walletState.value = WalletState.Locked
+        walletState.value = WalletState.Ready
+        assertEquals("Close gives the payment up.", 1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
+    }
+
+    @Test
     fun `an HTLC that throws before the post clears the card and lets the next one through`() {
         unlockAndSync()
         depositCode = "DEP1"

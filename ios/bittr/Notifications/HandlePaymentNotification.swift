@@ -114,7 +114,10 @@ extension CoreViewController {
                     await MainActor.run {
                         self.hideLoading()
                         self.isHandlingIncomingHTLC = false
-                        self.showAlert(title: Language.getWord(withID: "incomingpayment"), message: Language.getWord(withID: "couldntconnect"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "tryagain")) { self.handleHTLCNotification() }])
+                        
+                        // Still waiting, so the next unlock tries again if the lock takes this alert away.
+                        self.incomingPaymentIsWaiting = true
+                        self.showAlert(title: Language.getWord(withID: "incomingpayment"), message: Language.getWord(withID: "couldntconnect"), buttons: [.dismiss(Language.getWord(withID: "close")) { self.incomingPaymentIsWaiting = false }, .action(Language.getWord(withID: "tryagain")) { self.handleHTLCNotification() }])
                     }
                     return
                 }

@@ -653,13 +653,17 @@ class PushCoordinator(
         }
         when (problem) {
             null -> Unit
-            PushStrings.COULDNT_CONNECT -> alert(
-                TestID.Alert.incomingPayment,
-                PushStrings.INCOMING_PAYMENT,
-                problem,
-                close(),
-                PushAlertButton(PushStrings.TRY_AGAIN, dismisses = false) { handleHtlc() },
-            )
+            PushStrings.COULDNT_CONNECT -> {
+                // Still waiting, so the next unlock tries again if the lock takes this alert away.
+                htlcWaiting = true
+                alert(
+                    TestID.Alert.incomingPayment,
+                    PushStrings.INCOMING_PAYMENT,
+                    problem,
+                    PushAlertButton(PushStrings.CLOSE, dismisses = true) { htlcWaiting = false },
+                    PushAlertButton(PushStrings.TRY_AGAIN, dismisses = false) { handleHtlc() },
+                )
+            }
             else -> incomingPaymentAlert(problem)
         }
     }
