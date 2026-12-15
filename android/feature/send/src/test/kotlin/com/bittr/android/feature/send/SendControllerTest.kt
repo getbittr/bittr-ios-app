@@ -767,7 +767,6 @@ class SendControllerTest {
         val matching = FakeSource().invoiceFacts!!
         val refused = listOf(
             matching.copy(descriptionHashHex = sha256("other")),
-            matching.copy(descriptionHashHex = null),
             matching.copy(amountMsat = 150_999),
             matching.copy(amountMsat = null),
             null,
@@ -784,6 +783,20 @@ class SendControllerTest {
             assertEquals(SendStrings.LNURL_INVOICE_MISMATCH, controller.state.value.alert?.message)
             assertEquals(null, controller.state.value.confirm)
         }
+    }
+
+    @Test
+    fun `an invoice with a plain description is paid at the requested amount`() = runTest {
+        val source = rangeSource().apply { invoiceFacts = FakeSource().invoiceFacts!!.copy(descriptionHashHex = null) }
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+
+        assertEquals(null, controller.state.value.alert)
+        assertEquals(150L, controller.state.value.confirm!!.amountSats)
     }
 
     @Test

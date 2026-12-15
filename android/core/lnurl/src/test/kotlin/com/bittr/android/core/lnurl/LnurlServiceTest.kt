@@ -38,7 +38,7 @@ class LnurlServiceTest {
     }
 
     @Test
-    fun `an invoice matches only for the exact amount and the metadata's hash`() {
+    fun `an invoice matches only for the exact amount, and a description hash only for the metadata's`() {
         // SHA-256 of "abc", from FIPS 180-2.
         val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         assertEquals(true, LnurlService.invoiceMatches(1_500, "abc", 1_500, hash))
@@ -46,8 +46,10 @@ class LnurlServiceTest {
         assertEquals(false, LnurlService.invoiceMatches(1_500, "abc", 1_000, hash))
         assertEquals(false, LnurlService.invoiceMatches(1_500, "abc", null, hash))
         assertEquals(false, LnurlService.invoiceMatches(1_500, "abd", 1_500, hash))
-        assertEquals(false, LnurlService.invoiceMatches(1_500, "abc", 1_500, null))
+        assertEquals(true, LnurlService.invoiceMatches(1_500, "abc", 1_500, null))
+        assertEquals(true, LnurlService.invoiceMatches(1_500, null, 1_500, null))
         assertEquals(false, LnurlService.invoiceMatches(1_500, null, 1_500, hash))
+        assertEquals(false, LnurlService.invoiceMatches(1_500, null, 1_000, null))
     }
 
     @Test

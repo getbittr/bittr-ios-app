@@ -388,7 +388,7 @@ extension UIViewController {
                         // Invoice received.
                         Log.debug("Invoice: \(receivedInvoice)")
                         
-                        // The invoice must be for the requested amount and this service's metadata.
+                        // The invoice must be for the requested amount, and a description hash for this service's metadata.
                         guard receivedInvoice.matchesLNURLPayRequest(amountMsat: amount, metadata: metadata) else {
                             Log.info("LNURL invoice doesn't match the pay request.")
                             SentryManager.countMetric("lnurl.pay.failure.3")
@@ -695,10 +695,10 @@ extension String {
     func matchesLNURLPayRequest(amountMsat:Int, metadata:String?) -> Bool {
         guard let invoice = self.bolt11Invoice(),
               let requestedMsat = UInt64(exactly: amountMsat),
-              invoice.amountMilliSatoshis() == requestedMsat,
-              let metadata,
-              case .hash(let descriptionHash) = invoice.invoiceDescription()
+              invoice.amountMilliSatoshis() == requestedMsat
         else { return false }
+        guard case .hash(let descriptionHash) = invoice.invoiceDescription() else { return true }
+        guard let metadata else { return false }
         let metadataHash = SHA256.hash(data: Data(metadata.utf8)).map { String(format: "%02x", $0) }.joined()
         return descriptionHash.lowercased() == metadataHash
     }

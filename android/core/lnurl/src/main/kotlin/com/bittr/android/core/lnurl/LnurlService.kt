@@ -132,9 +132,11 @@ object LnurlService {
         }
     }
 
-    /** The invoice is for exactly the requested amount and has the hash of [metadata], which LUD-06 no longer asks for. */
+    /** The invoice is for exactly the requested amount, and a description hash it carries is that of [metadata]. */
     fun invoiceMatches(requestedMsat: Long, metadata: String?, invoiceMsat: Long?, descriptionHashHex: String?): Boolean {
-        if (metadata == null || invoiceMsat != requestedMsat) return false
+        if (invoiceMsat != requestedMsat) return false
+        if (descriptionHashHex == null) return true
+        if (metadata == null) return false
         val metadataHash = MessageDigest.getInstance("SHA-256").digest(metadata.toByteArray())
             .joinToString("") { "%02x".format(it) }
         return metadataHash.equals(descriptionHashHex, ignoreCase = true)
