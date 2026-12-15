@@ -74,8 +74,8 @@ extension CoreViewController {
         // Make sure the cover is up for the app switcher snapshot.
         self.showPrivacyCover()
         
-        // Keep track of when the app was backgrounded.
-        self.backgroundedAt = Date()
+        // Keep track of when the app was backgrounded, on a clock the device time can't move.
+        self.backgroundedAt = ContinuousClock.now
         // Interrupt BDK scan if ongoing.
         BitcoinManager.shared.markBdkScanInterrupted()
     }
@@ -87,7 +87,7 @@ extension CoreViewController {
         self.backgroundedAt = nil
         
         // If app was backgrounded for more than 120s, user needs to reauthenticate.
-        guard Date().timeIntervalSince(wentAway) >= 120 else { return }
+        guard ContinuousClock.now - wentAway >= .seconds(120) else { return }
         if self.userHasSignedIn {
             self.lockForReauthentication()
         } else {

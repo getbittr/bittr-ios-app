@@ -19,7 +19,7 @@ class CoreViewController: UIViewController {
     var walletHasSynced = false
     
     // Backgrounded app
-    var backgroundedAt:Date?
+    var backgroundedAt:ContinuousClock.Instant?
     var deferredPresentation:(() -> Void)? // A screen someone asked for while the PIN was up.
     var deferredPayoutChoice:(() -> Void)? // A channel-full choice made while the PIN was up.
     var loadingMessageAfterSignIn:String? // A loading card someone asked for while the PIN was up.
