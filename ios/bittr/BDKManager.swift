@@ -145,6 +145,13 @@ final class BdkScanState {
         return lightSyncIsStuckHoldingLock
     }
     
+    var lightSyncIsRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = _lightSync else { return false }
+        return Date().timeIntervalSince(current.startedAt) < BdkScanState.lightSyncClaimLimit
+    }
+    
     func releaseStuckLightSync() {
         lock.lock()
         defer { lock.unlock() }
@@ -460,6 +467,7 @@ extension BitcoinManager {
     // MARK: Manage BDK scanning.
     
     var bdkWalletIsScanning: Bool { self.bdkScan.isScanning }
+    var bdkLightSyncIsRunning: Bool { self.bdkScan.lightSyncIsRunning }
     var bdkWalletHasBeenScanned: Bool { self.bdkScan.hasBeenScanned }
     var bdkFullScanTimedOut: Bool { self.bdkScan.timedOut }
 
