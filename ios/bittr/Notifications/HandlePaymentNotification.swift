@@ -603,7 +603,7 @@ extension CoreViewController {
         
         guard notification.swapID != nil else {
             Log.info("Swap ID is nil.")
-            self.lightningNotification = nil
+            self.forgetHeldSwapPush()
             return
         }
             
@@ -612,7 +612,7 @@ extension CoreViewController {
         // Leave an open swap screen as it is; while locked, the push waits for the PIN.
         if self.userHasSignedIn, self.swapScreenIsVisible() {
             Log.info("A swap screen is already on screen. Only alert about the update.")
-            self.lightningNotification = nil
+            self.forgetHeldSwapPush()
             self.alertAboutSwapUpdate(notification)
             return
         }
@@ -635,7 +635,7 @@ extension CoreViewController {
     }
     
     func handleSwapNotificationImmediately() {
-        self.lightningNotification = nil
+        self.forgetHeldSwapPush()
         self.hideLoading()
         
         guard CacheManager.getLatestSwap() != nil else { return }
@@ -647,6 +647,13 @@ extension CoreViewController {
         }
         
         self.presentSwapStatus()
+    }
+    
+    // A payout's push stays held; only a swap's is let go here.
+    func forgetHeldSwapPush() {
+        if self.lightningNotification?.type == .swap {
+            self.lightningNotification = nil
+        }
     }
     
     func swapScreenIsVisible() -> Bool {

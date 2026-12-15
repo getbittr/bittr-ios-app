@@ -469,6 +469,19 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `a swap push leaves a payout waiting for its tap`() {
+        unlockAndSync()
+        reply = HttpResponse(200, """{"success":true,"pre_image":"pre"}""")
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 5_000_000))
+        now += 11_000
+        coordinator.receive(PushEnvelope.Swap("hashed-id", "transaction.confirmed"))
+        assertEquals(PushStrings.BITTR_PAYOUT, state.alert?.title)
+
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun `a payout without its data fails with the data message`() {
         unlockAndSync()
         coordinator.receive(PushEnvelope.LightningPayout(null, 0))

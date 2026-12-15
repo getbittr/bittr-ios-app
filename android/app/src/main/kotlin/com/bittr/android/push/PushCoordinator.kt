@@ -248,7 +248,7 @@ class PushCoordinator(
             }
             else -> {
                 // `handleSwapNotificationImmediately`.
-                pending = null
+                if (pending === push) pending = null
                 hideLoading()
                 scope.launch { handler.onSwapPush(push) }
             }
