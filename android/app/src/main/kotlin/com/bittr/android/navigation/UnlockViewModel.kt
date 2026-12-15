@@ -167,17 +167,31 @@ class UnlockViewModel @Inject constructor(
     private var firstPin: String? = null
     // What Try again on [UnlockAlert.WalletUnreadable] runs.
     private var retryUnread: ((onUnlocked: () -> Unit) -> Unit)? = null
+    private var discardOwed = false
 
     init {
         viewModelScope.launch {
             appForeground.timeAwayExpiries.drop(1).collect { discardUnfinishedUnlock() }
+        }
+        viewModelScope.launch {
+            _uiState.collect {
+                if (!it.busy && discardOwed) {
+                    discardOwed = false
+                    discardUnfinishedUnlock()
+                }
+            }
         }
     }
 
     // iOS's `clearUnlockAfterTimeAway`: a proven phrase, or a PIN typed for Try again, doesn't outlast two minutes away.
     private fun discardUnfinishedUnlock() {
         val state = _uiState.value
-        if (state.busy || removal.uiState.value.busy || removal.isLockoutRemoval) return
+        if (removal.uiState.value.busy || removal.isLockoutRemoval) return
+        // A check still running would otherwise finish as if no time had passed.
+        if (state.busy) {
+            discardOwed = true
+            return
+        }
         retryUnread = null
         if (state.step == UnlockStep.Pin) {
             _uiState.value = state.copy(

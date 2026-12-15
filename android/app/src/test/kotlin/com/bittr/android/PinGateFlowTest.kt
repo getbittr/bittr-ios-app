@@ -428,6 +428,34 @@ class PinGateFlowTest {
     }
 
     @Test
+    fun `a phrase still being checked when two minutes away end is dropped once the check ends`() {
+        aWalletWithPin1234()
+        val foreground = AppForeground()
+        val checked = CompletableDeferred<Unit>()
+        val held = object : WalletService by wallet {
+            override suspend fun holdsSeed(mnemonic: Mnemonic): Boolean {
+                checked.await()
+                return wallet.holdsSeed(mnemonic)
+            }
+        }
+        val viewModel = gate(over = held, foreground = foreground)
+        composeRule.runOnUiThread { viewModel.startPinReset() }
+        awaitTag(TestID.Signup.Restore.topLabel)
+        typePhrase(flowWords)
+        composeRule.onNodeWithTag(TestID.Signup.Restore.nextButton).performScrollTo().performClick()
+        composeRule.waitUntil(TIMEOUT_MS) { viewModel.uiState.value.busy }
+        val restarts = viewModel.uiState.value.restarts
+
+        composeRule.runOnUiThread { foreground.expireTimeAway() }
+        checked.complete(Unit)
+        composeRule.waitForIdle()
+
+        assertEquals(UnlockStep.ResetPhrase, viewModel.uiState.value.step)
+        assertEquals(restarts + 1, viewModel.uiState.value.restarts)
+        composeRule.onNodeWithTag(TestID.Signup.Restore.PinSet.topLabel).assertDoesNotExist()
+    }
+
+    @Test
     fun `typed words on the Forgot PIN phrase page are cleared after two minutes away`() {
         aWalletWithPin1234()
         val foreground = AppForeground()

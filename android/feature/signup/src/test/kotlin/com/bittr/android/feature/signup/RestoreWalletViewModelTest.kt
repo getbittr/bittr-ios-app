@@ -86,6 +86,20 @@ class RestoreWalletViewModelTest {
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
+    @Test
+    fun `a phrase still being checked when two minutes away end is dropped once the check ends`() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.noteTimeAway(0)
+        vm.submitPhrase(flowPhrase)
+        assertTrue(vm.uiState.value.busy)
+
+        vm.noteTimeAway(1)
+        advanceUntilIdle()
+
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        assertEquals(1, vm.uiState.value.restarts)
+    }
+
     // --- Rejection path 1: a word that is not BIP-39 -------------------------
 
     @Test

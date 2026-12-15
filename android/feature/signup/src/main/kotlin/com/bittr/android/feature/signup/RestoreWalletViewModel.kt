@@ -75,6 +75,18 @@ class RestoreWalletViewModel @Inject constructor(
     private var firstPin: String? = null
     private var leaving = false
     private var timeAwaySeen: Int? = null
+    private var discardOwed = false
+
+    init {
+        viewModelScope.launch {
+            _uiState.collect {
+                if (!it.busy && discardOwed) {
+                    discardOwed = false
+                    discardPhrase()
+                }
+            }
+        }
+    }
 
     /**
      * Check the twelve typed words and, if they are a phrase, keep them for [submitConfirmationPin].
@@ -232,7 +244,12 @@ class RestoreWalletViewModel @Inject constructor(
 
     // After two minutes away the entered phrase is dropped and the arc starts over, as on iOS.
     private fun discardPhrase() {
-        if (_uiState.value.busy || leaving) return
+        if (leaving) return
+        // A check still running would otherwise finish as if no time had passed.
+        if (_uiState.value.busy) {
+            discardOwed = true
+            return
+        }
         mnemonic = null
         unreadWords = null
         firstPin = null
