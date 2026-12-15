@@ -395,9 +395,11 @@ class SendController(
     // ---- The confirm page. ----
 
     /** `backButtonTapped`. */
-    fun onBack() {
+    fun onBack() = closeConfirm()
+
+    // Every way off the confirm page catches up on balances that moved behind it.
+    private fun closeConfirm() {
         _state.update { it.copy(confirm = null) }
-        // iOS refreshes the label behind its confirm page too.
         if (balancesMovedWhileConfirming) {
             balancesMovedWhileConfirming = false
             refreshAvailable(quiet = true)
@@ -839,7 +841,7 @@ class SendController(
             val note = pendingNote
             pendingNote = null
             val paymentId = result.getOrElse { failure ->
-                _state.update { it.copy(confirm = null) }
+                closeConfirm()
                 if (failure is LightningPaymentFailedException) {
                     // The network gave up on it: the node's `paymentFailed` alert explains why, as on
                     // iOS, where Send only resets its fields. A second alert here would stack on it.
@@ -864,6 +866,7 @@ class SendController(
         if (note != null) source.storeTransactionNote(historyId ?: id, note)
         resetFields()
         _state.update { it.copy(confirm = null) }
+        balancesMovedWhileConfirming = false
         refreshAvailable(quiet = true)
         if (historyId != null) {
             _effects.send(SendEffect.OpenTransaction(historyId))

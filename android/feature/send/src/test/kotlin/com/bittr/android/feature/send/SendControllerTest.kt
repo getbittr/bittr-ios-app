@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,7 +82,8 @@ class SendControllerTest {
         override suspend fun awaitOnchainReady() = true
         override fun onchainSpendableSats() = 294_424L
         var lightning = lightningBalance
-        override fun lightningSendableSats() = lightning
+        var lightningReads = 0
+        override fun lightningSendableSats() = lightning.also { lightningReads++ }
         override fun hasLightningChannel() = hasChannel
         override suspend fun feeEstimates(): FeeEstimates {
             underWay("fees")
@@ -94,7 +96,8 @@ class SendControllerTest {
             sent = Triple(address, amountSats, sendAll)
             return Result.success("txid")
         }
-        override suspend fun payInvoice(invoice: String, amountSats: Long?) = Result.success("hash")
+        var payment: Result<String> = Result.success("hash")
+        override suspend fun payInvoice(invoice: String, amountSats: Long?) = payment
         override suspend fun settledTransactionId(id: String) = id
         override fun fiatCurrency() = FiatCurrency("EUR", "€")
         var price: Double? = 100_000.0
@@ -563,6 +566,56 @@ class SendControllerTest {
         controller.onBack()
         advanceUntilIdle()
         assertEquals(SendMath.availableLabel(390_000), controller.state.value.available)
+        updates.close()
+    }
+
+    @Test
+    fun `balances that moved while confirming update what you can send after a failed lightning payment`() = runTest {
+        val updates = Channel<Any>(Channel.UNLIMITED).apply { trySend(0) }
+        val source = FakeSource(lightningBalance = 10_000, walletUpdates = updates.receiveAsFlow())
+        val controller = SendController(source, this)
+        controller.start()
+        controller.onModeSelected(SendMode.Lightning)
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        assertNotNull(controller.state.value.confirm)
+
+        source.lightning = 20_000
+        updates.trySend(1)
+        advanceUntilIdle()
+        source.payment = Result.failure(LightningPaymentFailedException())
+        controller.onConfirm()
+        advanceUntilIdle()
+        assertNull(controller.state.value.confirm)
+        assertEquals(SendMath.availableLabel(20_000), controller.state.value.available)
+        updates.close()
+    }
+
+    @Test
+    fun `a finished send catches up on moved balances, so the next Back refreshes nothing`() = runTest {
+        val updates = Channel<Any>(Channel.UNLIMITED).apply { trySend(0) }
+        val source = FakeSource(lightningBalance = 10_000, walletUpdates = updates.receiveAsFlow())
+        val controller = SendController(source, this)
+        controller.start()
+        controller.onModeSelected(SendMode.Lightning)
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        updates.trySend(1)
+        advanceUntilIdle()
+        controller.onConfirm()
+        advanceUntilIdle()
+        assertNull(controller.state.value.confirm)
+
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        assertNotNull(controller.state.value.confirm)
+        val reads = source.lightningReads
+        controller.onBack()
+        advanceUntilIdle()
+        assertEquals(reads, source.lightningReads)
         updates.close()
     }
 
