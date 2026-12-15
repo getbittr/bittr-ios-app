@@ -736,10 +736,9 @@ extension CoreViewController {
     func holdLoadingUntilSignIn() {
         DispatchQueue.main.async {
             let subviews = self.view.subviews
-            let alertPosition = self.view.liveAlertOverlay.flatMap { subviews.firstIndex(of: $0) } ?? -1
             for overlay in subviews.compactMap({ $0 as? LoadingOverlayView }) where !overlay.isDismissing {
-                // A card under an alert would come back over it, and fromPinToHome shows the syncing card again.
-                if let message = overlay.messageLabel?.text, message != Language.getWord(withID: "syncingwallet3"), let position = subviews.firstIndex(of: overlay), position > alertPosition {
+                // fromPinToHome shows the syncing card again.
+                if let message = overlay.messageLabel?.text, message != Language.getWord(withID: "syncingwallet3") {
                     self.loadingMessageAfterSignIn = message
                 }
                 self.slideOut(overlay, from: self)
