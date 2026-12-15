@@ -243,7 +243,7 @@ interface SecureStore {
  * Signup surfaces this as the iOS `mnemonicsavefail` alert, a PIN reset as `pinsavefail`, and neither advances.
  * The message is for logs; it must never carry key material.
  */
-open class WalletStorageException(message: String, cause: Throwable? = null) :
+open class WalletStorageException(message: String, cause: Throwable? = null, val damaged: Boolean = false) :
     Exception(message, cause)
 
 // The stopped node still had a channel or channel funds, so nothing was erased and the node is down.

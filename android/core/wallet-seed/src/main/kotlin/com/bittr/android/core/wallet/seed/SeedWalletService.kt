@@ -160,9 +160,15 @@ class SeedWalletService(
         return salt + derive(pin, salt)
     }
 
-    // Throws instead of saving over a count it couldn't read.
+    // Throws instead of saving over a count it couldn't read; a damaged one counts as 0, as on iOS.
     private fun countAttempt() {
-        val stored = store.read(KEY_PIN_ATTEMPTS)?.toString(Charsets.UTF_8)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val read = try {
+            store.read(KEY_PIN_ATTEMPTS)
+        } catch (e: WalletStorageException) {
+            if (!e.damaged) throw e
+            null
+        }
+        val stored = read?.toString(Charsets.UTF_8)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         store.write(KEY_PIN_ATTEMPTS, (stored + 1).toString().toByteArray(Charsets.UTF_8))
     }
 
