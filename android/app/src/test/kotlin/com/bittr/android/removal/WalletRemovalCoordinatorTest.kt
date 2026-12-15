@@ -49,6 +49,7 @@ class WalletRemovalCoordinatorTest {
         var peerConnected = true
         var connects = true
         var closeFails = false
+        var forceCloseFails = false
         var onClose: () -> Unit = {}
         var reading: WalletNodeReading? = reading()
         var onRead: () -> Unit = {}
@@ -77,6 +78,7 @@ class WalletRemovalCoordinatorTest {
             closed += channel.userChannelId
         }
         override fun forceCloseChannel(channel: ChannelView) {
+            if (forceCloseFails) error("force close refused")
             forceClosed += channel.userChannelId
         }
         override fun didCloseChannel() = Unit
@@ -464,6 +466,54 @@ class WalletRemovalCoordinatorTest {
         assertEquals(listOf("user-1"), node.forceClosed)
         assertEquals(RemovalStrings.FORCE_CLOSE_4, alert?.message)
         assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `cancelling after a failed close leaves no removal under way`() {
+        node.reading = reading(channels = listOf(openChannel()))
+        node.closeFails = true
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+        assertEquals(RemovalStrings.CLOSE_CHANNEL_7, alert?.message)
+        assertTrue(removal.removalIsUnderWay.value)
+
+        tap(0)
+        assertFalse(removal.removalIsUnderWay.value)
+        assertFalse(flag.inProgress)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a failed force close leaves no removal under way once acknowledged`() {
+        node.reading = reading(channels = listOf(openChannel()))
+        node.closeFails = true
+        node.forceCloseFails = true
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+        tap(1)
+        assertEquals(RemovalStrings.FORCE_CLOSE_3, alert?.message)
+
+        tap(0)
+        assertFalse(removal.removalIsUnderWay.value)
+        assertFalse(flag.inProgress)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a close still settling keeps the removal under way`() {
+        node.reading = reading(channels = listOf(openChannel()))
+        node.closeFails = true
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+        tap(1)
+        assertEquals(RemovalStrings.FORCE_CLOSE_4, alert?.message)
+
+        tap(0)
+        assertTrue(removal.removalIsUnderWay.value)
+        assertTrue(flag.inProgress)
     }
 
     @Test

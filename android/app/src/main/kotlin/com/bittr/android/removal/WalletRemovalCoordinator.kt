@@ -39,6 +39,7 @@ enum class RemovalStep {
     ResumeRemoval,
     RemoveForPinReset,
     CancelResume,
+    GiveUpRemoval,
 }
 
 /** @property destructive the step erases the wallet or closes its connections — drawn red (review S22). */
@@ -332,6 +333,8 @@ class WalletRemovalCoordinator(
                 removalCommitted = false
                 explainMissingPin()
             }
+            // The removal stopped short with the wallet intact.
+            RemovalStep.GiveUpRemoval -> removalCommitted = false
         }
     }
 
@@ -487,7 +490,7 @@ class WalletRemovalCoordinator(
             show(
                 RemovalStrings.CLOSE_CHANNEL_6,
                 RemovalStrings.CLOSE_CHANNEL_7,
-                RemovalButton(RemovalStrings.CANCEL),
+                RemovalButton(RemovalStrings.CANCEL, RemovalStep.GiveUpRemoval),
                 RemovalButton(RemovalStrings.FORCE_CLOSE, RemovalStep.ForceClose, destructive = true),
             )
         }
@@ -505,7 +508,7 @@ class WalletRemovalCoordinator(
         val closed = withContext(io) { runCatching { node.forceCloseChannel(channel) } }
         setBusy(false)
         if (closed.isFailure) {
-            show(RemovalStrings.CLOSE_CHANNEL, RemovalStrings.FORCE_CLOSE_3, RemovalButton(RemovalStrings.OKAY))
+            show(RemovalStrings.CLOSE_CHANNEL, RemovalStrings.FORCE_CLOSE_3, RemovalButton(RemovalStrings.OKAY, RemovalStep.GiveUpRemoval))
             return
         }
         scope.launch(io) { runCatching { node.didCloseChannel() } }
