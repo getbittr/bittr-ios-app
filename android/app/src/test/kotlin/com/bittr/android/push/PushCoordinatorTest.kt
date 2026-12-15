@@ -634,6 +634,19 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `a result alert up at the lock is shown again after the unlock`() {
+        unlockAndSync()
+        reply = HttpResponse(200, """{"success":false,"error":"Unknown deposit."}""")
+        coordinator.handlePendingPayout("n1", 1_000)
+        assertEquals("Unknown deposit.", state.alert?.message)
+
+        walletState.value = WalletState.Locked
+        assertNull(state.alert)
+        walletState.value = WalletState.Ready
+        assertEquals("Unknown deposit.", state.alert?.message)
+    }
+
+    @Test
     fun `a swap chosen over the PIN pad opens at the unlock without the payout coming back`() {
         unlockAndSync()
         swapOpens = true

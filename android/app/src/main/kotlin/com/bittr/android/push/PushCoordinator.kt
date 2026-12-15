@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
 data class PushLoading(val testTag: String?, val message: String)
 
 /** One alert button, in iOS `buttons:` order, which is `alert.button.N` order. */
-data class PushAlertButton(val label: String, val dismisses: Boolean, val onClick: () -> Unit = {})
+data class PushAlertButton(val label: String, val dismisses: Boolean, val onClick: (() -> Unit)? = null)
 
 /** An alert — iOS `showAlert(id:title:message:buttons:)`. [testTag] sits on the card. */
 data class PushAlert(val testTag: String?, val title: String, val message: String, val buttons: List<PushAlertButton>)
@@ -146,6 +146,8 @@ class PushCoordinator(
     // iOS `deferredPresentation`: a channel-full choice made over the PIN pad, carried out once signed in and synced.
     private var afterSignIn: (() -> Unit)? = null
 
+    private var resultAfterUnlock: PushAlert? = null
+
     private val signedIn: Boolean get() = walletState.value == WalletState.Ready
     private val synced: Boolean get() = overview.value.hasSynced
 
@@ -163,7 +165,13 @@ class PushCoordinator(
                     if (wasSignedIn && !nowSignedIn) {
                         // iOS `lockForReauthentication`: nothing left on screen can be tapped past the PIN pad.
                         closeQuestion()
+                        // An alert that only reports a result is shown again after the unlock.
+                        resultAfterUnlock = _uiState.value.alert?.takeIf { alert -> alert.buttons.all { it.onClick == null } }
                         _uiState.update { it.copy(alert = null) }
+                    }
+                    if (nowSignedIn && !wasSignedIn) {
+                        resultAfterUnlock?.let { result -> _uiState.update { if (it.alert == null) it.copy(alert = result) else it } }
+                        resultAfterUnlock = null
                     }
                     if ((waiting != null || htlc) && nowSignedIn && !wasSignedIn && !nowSynced) {
                         // lowerPinView: a push will be handled once the wallet has synced.
@@ -216,7 +224,7 @@ class PushCoordinator(
 
     fun onAlertButton(button: PushAlertButton) {
         _uiState.update { it.copy(alert = null) }
-        button.onClick()
+        button.onClick?.invoke()
     }
 
     fun closeQuestion() {
@@ -231,6 +239,7 @@ class PushCoordinator(
             handlingPayout = false
             wasNotified = false
             channelFullPayout = null
+            resultAfterUnlock = null
             hideLoading()
         }
     }
