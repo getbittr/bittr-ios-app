@@ -73,7 +73,7 @@ extension CoreViewController {
         // Payment already failed; don't show any "incoming payment" modal.
         self.lightningNotification = nil
         let title = notification.headerText ?? Language.getWord(withID: "htlc_expired_title")
-        let body = notification.bodyText ?? Language.getWord(withID: "htlc_expired_body")
+        let body = notification.bodyText?.escapedForAttributed() ?? Language.getWord(withID: "htlc_expired_body")
         self.launchQuestion(question: title, answer: body, type: nil)
     }
     
@@ -347,7 +347,7 @@ extension CoreViewController {
                         case .fundingTimedOut:
                             answer = answer.replacingOccurrences(of: "<reason>", with: Language.getWord(withID: "closedlightningchannel3") + Language.getWord(withID: "fundingTimedOut"))
                         case .processingError(err: let err):
-                            answer = answer.replacingOccurrences(of: "<reason>", with: Language.getWord(withID: "closedlightningchannel3") + err.lowercased())
+                            answer = answer.replacingOccurrences(of: "<reason>", with: Language.getWord(withID: "closedlightningchannel3") + err.lowercased().escapedForAttributed())
                         case .disconnectedPeer:
                             answer = answer.replacingOccurrences(of: "<reason>", with: Language.getWord(withID: "closedlightningchannel3") + Language.getWord(withID: "disconnectedPeer"))
                         case .outdatedChannelManager:
