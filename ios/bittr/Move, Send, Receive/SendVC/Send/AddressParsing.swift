@@ -186,6 +186,9 @@ extension String {
             paymentCode.lightningInvoice = single
         } else if single.isValidEmail() || single.hasPrefix("lnurl") {
             paymentCode.lnurl = single
+        } else if single.hasPrefix("https://") || single.hasPrefix("http://"), let lnurl = URLComponents(string: single)?.queryItems?.first(where: { $0.name == "lightning" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), lnurl.hasPrefix("lnurl") {
+            // LUD-01's fallback: a web link that carries its LNURL in a lightning parameter.
+            paymentCode.lnurl = lnurl
         } else {
             paymentCode.bitcoinAddress = code.asBitcoinAddress()
         }

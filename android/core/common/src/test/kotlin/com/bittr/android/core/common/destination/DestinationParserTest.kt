@@ -300,6 +300,14 @@ class DestinationParserTest {
     }
 
     @Test
+    fun `a web link's lightning parameter is read as its LNURL`() {
+        val parsed = DestinationParser.parse("https://service.com/redeem?id=1&lightning=${PAY_LNURL.uppercase()}", network)
+        assertEquals(PAY_LNURL, (parsed as Destination.Lnurl).raw)
+        assertEquals(Destination.Unrecognised, DestinationParser.parse("https://service.com/redeem?lightning=$invoice150Sats", network))
+        assertEquals(Destination.Unrecognised, DestinationParser.parse("https://service.com/redeem?id=1", network))
+    }
+
+    @Test
     fun `a lightning address becomes an lnurlp endpoint`() {
         // iOS constructs the well-known URL by hand (SendLNURL.swift:125-129).
         val parsed = DestinationParser.parse("satoshi@getbittr.com", network) as Destination.Lnurl

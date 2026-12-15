@@ -47,7 +47,18 @@ object DestinationParser {
         val single = code.substring(scheme.length)
         Bolt11.parse(single, network)?.let { return Destination.Lightning(it.invoice, it.amountSats) }
         Lnurl.parse(single)?.let { return Destination.Lnurl(it.raw, it.target) }
+        lnurlInWebLink(code)?.let { return it }
         return BitcoinAddress.normalise(code, network)?.let { Destination.OnChain(it) } ?: Destination.Unrecognised
+    }
+
+    // LUD-01's fallback: a web link that carries its LNURL in a `lightning` parameter.
+    private fun lnurlInWebLink(code: String): Destination? {
+        if (!code.startsWith("https://", ignoreCase = true) && !code.startsWith("http://", ignoreCase = true)) return null
+        val value = code.substringBefore('#').substringAfter('?', "").split('&')
+            .firstOrNull { decoded(it.substringBefore('=')).lowercase() == "lightning" }
+            ?.let { decoded(it.substringAfter('=', "")).trim() }
+        if (value == null || !value.startsWith("lnurl", ignoreCase = true)) return null
+        return Lnurl.parse(value)?.let { Destination.Lnurl(it.raw, it.target) }
     }
 
     private fun parseBitcoinLink(link: String, network: BitcoinNetwork): Destination {
