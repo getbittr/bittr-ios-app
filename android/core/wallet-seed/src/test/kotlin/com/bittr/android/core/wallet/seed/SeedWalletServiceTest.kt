@@ -465,6 +465,19 @@ class SeedWalletServiceTest {
     }
 
     @Test
+    fun `a correct PIN whose count can't be removed leaves no count`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        repeat(9) { service.unlock("0000") }
+        store.failRemovesFor = setOf(SeedWalletService.KEY_PIN_ATTEMPTS)
+
+        assertTrue(service.unlock("1234"))
+
+        assertEquals(0, service.failedUnlockAttempts())
+    }
+
+    @Test
     fun `a count that can't be saved stops the PIN from being checked`() = runTest {
         val store = FakeStore()
         val service = SeedWalletService(store)

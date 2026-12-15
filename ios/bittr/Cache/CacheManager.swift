@@ -794,7 +794,10 @@ class CacheManager: NSObject {
     // Reset failed PIN attempts after correct PIN.
     static func resetFailedPinAttempts() {
         // Reset Keychain count.
-        SecureStore.remove(account: failedAttemptsAccount)
+        if !SecureStore.remove(account: failedAttemptsAccount) {
+            // Couldn't remove failed attempts count. Set count to 0.
+            try? SecureStore.setString("0", account: failedAttemptsAccount, accessibility: .whenUnlockedThisDeviceOnly)
+        }
         // Remove old UserDefaults value.
         UserDefaults.standard.removeObject(forKey: failedAttemptsAccount)
     }

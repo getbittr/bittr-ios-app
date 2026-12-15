@@ -166,8 +166,10 @@ class SeedWalletService(
         store.write(KEY_PIN_ATTEMPTS, (stored + 1).toString().toByteArray(Charsets.UTF_8))
     }
 
+    // Zeroed when it can't be removed, so the attempt a correct PIN counted never stays.
     private fun resetFailedAttempts() {
         runCatching { store.removeIfPresent(KEY_PIN_ATTEMPTS) }
+            .onFailure { runCatching { store.write(KEY_PIN_ATTEMPTS, "0".toByteArray(Charsets.UTF_8)) } }
     }
 
     /**
