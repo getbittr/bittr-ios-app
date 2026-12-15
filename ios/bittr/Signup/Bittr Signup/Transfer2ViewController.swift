@@ -213,7 +213,7 @@ class Transfer2ViewController: UIViewController, UITextFieldDelegate, UNUserNoti
         self.start2Fa = false
         DispatchQueue.main.async {
             self.cancelLoading()
-            self.showAlert(title: Language.getWord(withID: "receivenotifications"), message: Language.getWord(withID: "tokenregistrationfail"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.retryAfterTokenFailure() }, .action(Language.getWord(withID: "continue")) { self.proceedWithoutNotifications() }])
+            self.showAlert(id: TestID.Alert.tokenRegistrationFailed, title: Language.getWord(withID: "receivenotifications"), message: Language.getWord(withID: "tokenregistrationfail"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.retryAfterTokenFailure() }, .action(Language.getWord(withID: "continue")) { self.proceedWithoutNotifications() }])
         }
     }
     

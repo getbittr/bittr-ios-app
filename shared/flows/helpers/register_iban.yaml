@@ -77,7 +77,7 @@ appId: ${APP_ID}
       - runFlow:
           when:
             visible:
-              text: "We couldn't register this device for notifications.*"
+              id: "alert.tokenRegistrationFailed"
           commands:
             - tapOn:
                 id: "alert.button.0"
