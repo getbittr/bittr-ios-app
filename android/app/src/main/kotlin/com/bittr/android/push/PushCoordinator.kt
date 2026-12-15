@@ -171,9 +171,12 @@ class PushCoordinator(
                     }
                     if (nowSignedIn && nowSynced && !(wasSignedIn && wasSynced)) {
                         // finalizeSync: payout, HTLC, swap and LNURL pushes are replayed.
-                        afterSignIn?.also { afterSignIn = null }?.invoke()
+                        val choice = afterSignIn?.also { afterSignIn = null }
+                        choice?.invoke()
                         if (htlc) handleHtlc()
-                        if (waiting != null) dispatch(waiting)
+                        // A channel-full choice made over the PIN pad has just been carried out for this payout.
+                        val choiceWasForWaitingPayout = choice != null && (waiting as? PushEnvelope.LightningPayout)?.notificationId == channelFullPayout
+                        if (waiting != null && !choiceWasForWaitingPayout) dispatch(waiting)
                     }
                     wasSignedIn = nowSignedIn
                     wasSynced = nowSynced

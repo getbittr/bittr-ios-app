@@ -39,6 +39,8 @@ class PushCoordinatorTest {
     private var connectCalls = 0
     private val loadingWhileConnecting = mutableListOf<PushLoading?>()
     private val requests = mutableListOf<HttpRequest>()
+    private val swapsStarted = mutableListOf<String>()
+    private var swapOpens = false
     private var reply = HttpResponse(200, """{"success":false,"error":"no_held_htlc"}""")
     private var replyHeld: CompletableDeferred<Unit>? = null
     private var signingThrows = false
@@ -178,7 +180,7 @@ class PushCoordinatorTest {
             answered += push
             answerSucceeds
         },
-        payoutSwap = null,
+        payoutSwap = PayoutSwapLauncher { notificationId, _ -> swapsStarted += notificationId; swapOpens },
         payoutTracker = tracker,
         onPayoutFinished = { finishedPayouts += it },
         onPayoutInvoice = { invoice, notificationId ->
@@ -629,6 +631,30 @@ class PushCoordinatorTest {
         walletState.value = WalletState.Ready
         assertEquals(1, requests.count { "/payout/onchain" in it.url })
         assertEquals(PushStrings.ONCHAIN_PAYOUT_SCHEDULED, state.alert?.title)
+    }
+
+    @Test
+    fun `a swap chosen over the PIN pad opens at the unlock without the payout coming back`() {
+        unlockAndSync()
+        swapOpens = true
+        reply = HttpResponse(
+            200,
+            """{"success":false,"error":"Channel full.","error_code":"CHANNEL_FULL","suggested_swap_amount":"60000"}""",
+        )
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        walletState.value = WalletState.Locked
+        replyHeld = null
+        held.complete(Unit)
+        coordinator.onAlertButton(state.alert!!.buttons[1])
+        assertTrue(swapsStarted.isEmpty())
+
+        walletState.value = WalletState.Ready
+        assertEquals(listOf("n1"), swapsStarted)
+        assertEquals("The payout is not requested again.", 1, requests.size)
+        assertNull(state.alert)
     }
 
     @Test

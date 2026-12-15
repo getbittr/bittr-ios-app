@@ -350,8 +350,10 @@ extension CoreViewController {
         guard self.userHasSignedIn else { return }
         
         // Check whether swap Dynamic Island tap is waiting to present.
+        var choiceWasForWaitingPayout = false
         if let deferred = self.deferredPresentation {
             self.deferredPresentation = nil
+            choiceWasForWaitingPayout = self.lightningNotification?.type == .lightningPayout && self.lightningNotification?.notificationID == self.pendingNotificationId
             deferred()
         }
         self.presentWaitingTransactionScreen()
@@ -367,8 +369,10 @@ extension CoreViewController {
                 // It's a swap notification.
                 self.handleSwapNotificationFromBackground(actualNotification)
             } else if actualNotification.type == .lightningPayout {
-                // It's a payout notification.
-                self.handlePayoutNotification(actualNotification)
+                // A channel-full choice made over the PIN pad has just been carried out for this payout.
+                if !choiceWasForWaitingPayout {
+                    self.handlePayoutNotification(actualNotification)
+                }
             } else if actualNotification.type == .htlcIncoming {
                 self.handleHTLCNotification(actualNotification)
             } else if actualNotification.type == .lnUrl {
