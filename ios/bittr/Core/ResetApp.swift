@@ -408,6 +408,8 @@ extension CoreViewController {
                 self.userHasSignedIn = false
                 self.walletHasSynced = false
                 self.loadingMessageAfterSignIn = nil
+                self.deferredPresentation = nil
+                self.deferredPayoutChoice = nil
                 self.transactionScreensWaiting.removeAll()
                 self.lightningNotification = nil
                 self.isHandlingPayout = false
