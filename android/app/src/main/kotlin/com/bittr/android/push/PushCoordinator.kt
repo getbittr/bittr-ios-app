@@ -227,7 +227,7 @@ class PushCoordinator(
             if (pending === push) pending = null
             return
         }
-        if (handler.swapScreenOpen()) {
+        if (signedIn && handler.swapScreenOpen()) {
             log("A swap screen is already open; only alerting about the update.")
             if (pending === push) pending = null
             scope.launch {

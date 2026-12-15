@@ -609,8 +609,8 @@ extension CoreViewController {
             
         Log.info("Received swap notification from background for ID.")
         
-        // Leave an open swap screen as it is.
-        if self.swapScreenIsVisible() {
+        // Leave an open swap screen as it is; while locked, the push waits for the PIN.
+        if self.userHasSignedIn, self.swapScreenIsVisible() {
             Log.info("A swap screen is already on screen. Only alert about the update.")
             self.lightningNotification = nil
             self.alertAboutSwapUpdate(notification)

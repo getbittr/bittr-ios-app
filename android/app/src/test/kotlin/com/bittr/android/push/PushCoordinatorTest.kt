@@ -164,6 +164,17 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `a push about another swap while locked waits for the PIN even over a swap screen`() {
+        unlockAndSync()
+        swapScreenOpen = true
+        anotherSwapMessage = "Your swap of 50 000 sats has a new status: Claiming."
+        walletState.value = WalletState.Locked
+        coordinator.receive(PushEnvelope.Swap("hashed-id", "transaction.confirmed"))
+        assertEquals(PushStrings.SWAP_STATUS_UPDATE, state.alert?.title)
+        assertEquals(PushStrings.PLEASE_SIGN_IN, state.alert?.message)
+    }
+
+    @Test
     fun `a swap push without a swap id does nothing`() {
         unlockAndSync()
         coordinator.receive(PushEnvelope.Swap("", "invoice.settled"))
