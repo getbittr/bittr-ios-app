@@ -20,6 +20,10 @@ class PaymentLinksTest {
     private var now = 1_000_000L
     private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher()), walletState, overview, receivingPayment) { now }
 
+    init {
+        links.setHomeShown(true)
+    }
+
     private fun openedLink(): String? {
         val request = links.forSend.value ?: return null
         return if (links.open(request)) links.takeToFill() else null
@@ -91,5 +95,42 @@ class PaymentLinksTest {
 
         receivingPayment.value = false
         assertEquals(link, openedLink())
+    }
+
+    @Test
+    fun `a link waits for a payment being sent`() {
+        walletState.value = WalletState.Ready
+        links.setSendInFlight(true)
+        links.receive(link)
+        assertNull(links.forSend.value)
+
+        links.setSendInFlight(false)
+        assertEquals(link, openedLink())
+    }
+
+    @Test
+    fun `a link tapped before onboarding waits for Home without covering onboarding`() {
+        links.setHomeShown(false)
+        walletState.value = WalletState.Uninitialized
+        links.receive(link)
+
+        walletState.value = WalletState.Ready
+        assertFalse(links.uiState.value.syncing)
+        overview.value = overview.value.copy(hasSynced = true)
+        assertNull(links.forSend.value)
+
+        links.setHomeShown(true)
+        assertEquals(link, openedLink())
+    }
+
+    @Test
+    fun `the syncing card shows once Home does`() {
+        links.setHomeShown(false)
+        links.receive(link)
+        walletState.value = WalletState.Ready
+        assertFalse(links.uiState.value.syncing)
+
+        links.setHomeShown(true)
+        assertTrue(links.uiState.value.syncing)
     }
 }

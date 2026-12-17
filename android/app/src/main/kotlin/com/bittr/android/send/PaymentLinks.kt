@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
@@ -45,14 +44,21 @@ class PaymentLinks(
     private val clockMillis: () -> Long = SystemClock::elapsedRealtime,
 ) {
 
+    private val homeShown = MutableStateFlow(false)
+    private val sendInFlight = MutableStateFlow(false)
+
     private val _uiState = MutableStateFlow(PaymentLinkUiState())
-    val uiState: StateFlow<PaymentLinkUiState> = _uiState.asStateFlow()
+
+    // The syncing card never covers onboarding, which unlocks the wallet before its first sync.
+    val uiState: StateFlow<PaymentLinkUiState> = combine(_uiState, homeShown) { state, home ->
+        state.copy(syncing = state.syncing && home)
+    }.stateIn(scope, SharingStarted.Eagerly, PaymentLinkUiState())
 
     private val ready = MutableStateFlow<PaymentLinkRequest?>(null)
 
-    // Nothing opens over an incoming payment, as iOS's handlePendingWork leaves the rest for the next pass.
-    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, incomingPaymentUnderWay) { request, receiving ->
-        request.takeUnless { receiving }
+    // Nothing opens over an incoming payment or a payment being sent, as iOS's handlePendingWork waits for an incoming one.
+    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, homeShown, incomingPaymentUnderWay, sendInFlight) { request, home, receiving, sending ->
+        request.takeIf { home && !receiving && !sending }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private var held: PaymentLinkRequest? = null
@@ -87,6 +93,14 @@ class PaymentLinks(
     }
 
     fun onSignInAlertClosed() = _uiState.update { it.copy(askToSignIn = false) }
+
+    fun setHomeShown(shown: Boolean) {
+        homeShown.value = shown
+    }
+
+    fun setSendInFlight(sending: Boolean) {
+        sendInFlight.value = sending
+    }
 
     // Whether Send should open for [request] now; Send then takes its link with [takeToFill].
     fun open(request: PaymentLinkRequest): Boolean {

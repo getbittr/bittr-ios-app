@@ -343,11 +343,14 @@ fun BittrNavHost(
     }
 
     // A payment link from another app opens a new Send over Home, as iOS's navigateToSendScreen does.
-    LaunchedEffect(paymentLinkForSend, backStack) {
-        val request = paymentLinkForSend ?: return@LaunchedEffect
+    LaunchedEffect(backStack) {
         @SuppressLint("RestrictedApi")
         val routes = navController.currentBackStack.value.map { it.destination.route }
-        if (Routes.HOME in routes && paymentLinks.open(request)) navController.navigate(Routes.SEND) { popUpTo(Routes.HOME) }
+        paymentLinks.setHomeShown(Routes.HOME in routes)
+    }
+    LaunchedEffect(paymentLinkForSend) {
+        val request = paymentLinkForSend ?: return@LaunchedEffect
+        if (paymentLinks.open(request)) navController.navigate(Routes.SEND) { popUpTo(Routes.HOME) }
     }
 
     val startDestination = remember {
@@ -612,6 +615,7 @@ fun BittrNavHost(
                         onScannedConsumed = { ScannerResult.consume(entry.savedStateHandle) },
                         lnurlRequest = lnurlRequest,
                         paymentLink = paymentLink,
+                        onSendingChange = paymentLinks::setSendInFlight,
                     )
                 }
 
