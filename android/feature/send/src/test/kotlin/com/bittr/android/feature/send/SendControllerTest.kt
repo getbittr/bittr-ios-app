@@ -759,6 +759,22 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a payment link from another app only fills in its LNURL, which next then pays`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.onPaymentLink("lightning:$lightningAddress")
+        advanceUntilIdle()
+        assertEquals(lightningAddress, controller.state.value.toText)
+        assertEquals(SendMode.Lightning, controller.state.value.mode)
+        assertTrue(source.fetched.isEmpty())
+
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
+    }
+
+    @Test
     fun `return puts the bare LNURL in the field, so next still pays it`() = runTest {
         val controller = SendController(rangeSource(), this)
         controller.onToChange("lightning:$lightningAddress")
