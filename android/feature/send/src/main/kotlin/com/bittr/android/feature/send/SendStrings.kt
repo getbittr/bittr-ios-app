@@ -12,6 +12,7 @@ internal object SendStrings {
     const val ADDRESS_AND_AMOUNT = "Address and amount"
     const val INVOICE_AND_AMOUNT = "Invoice and amount"
     const val ENTER_BITCOIN_ADDRESS = "Enter bitcoin address"
+    const val ENTER_BITCOIN_ADDRESS_2 = "Please enter a bitcoin address."
     const val ENTER_INVOICE = "Enter lightning address or invoice"
     const val ENTER_AMOUNT = "Enter amount"
     const val ENTER_VALID_AMOUNT = "Please enter a valid amount."
@@ -59,18 +60,34 @@ internal object SendStrings {
     const val TRANSACTION_TYPE_3 =
         "<b>Regular</b>\nEnter a bitcoin address, to send regular on-chain transactions.\n\n" +
             "<b>Instant</b>\nEnter an invoice or lightning address, to make instant lightning payments."
+    const val QUESTION_VC_13 =
+        "Your bittr wallet consists of a <b>bitcoin wallet</b> (for regular payments) and a <b>bitcoin lightning " +
+            "connection</b> (for instant payments).\n\n<b>You don't have a lightning connection.</b>\n\nTo open a " +
+            "connection with bittr, buy bitcoin worth <b>between 20 and 100 CHF/EUR</b>. Check your wallet's Buy " +
+            "section or getbittr.com for all information."
     const val MAXIMUM_ONCHAIN =
-        "Your bittr wallet consists of a bitcoin wallet (for regular payments) and a bitcoin lightning connection " +
-            "(for instant payments).\n\nThe maximum amount you can send for regular payments, is your full regular " +
+        "Your bittr wallet consists of a <b>bitcoin wallet</b> (for regular payments) and a <b>bitcoin lightning " +
+            "connection</b> (for instant payments).\n\nThe maximum amount you can send for regular payments, is your full regular " +
             "balance minus the minimum required transaction fees."
     const val NO_BITCOIN_ADDRESS_FOUND = "No bitcoin address found."
     const val PLEASE_SCAN = "Please scan a bitcoin or lightning address QR code or input the address manually."
+    const val UNSUPPORTED_PAYMENT_LINK =
+        "This payment link requires something bittr doesn't support yet. Please ask the recipient for a regular bitcoin " +
+            "address or lightning invoice."
+    const val INVALID_PAYMENT_LINK =
+        "This payment link isn't valid, so bittr won't use it. Please ask the recipient for a new one."
     const val SYNCING = "Syncing"
     const val AWAITING_BDK_SYNC = "To send a regular transaction, please wait a moment while we sync your wallet."
     /** `onchainsyncfailedtitle`. */
     const val ONCHAIN_SYNC_FAILED_TITLE = "Syncing issue"
     const val ONCHAIN_SYNC_FAILED = "We ran into an issue syncing the on-chain part of your wallet. Please try again later."
     const val SPENDABLE_BALANCE = "Make sure the amount of BTC you wish to send is within your spendable balance."
+    /** `InsufficientFunds`, with capitals. */
+    const val SEND_FEWER_SATOSHIS =
+        "You have insufficient funds available to send this amount, taking into account the minimum fee required to make " +
+            "a transaction. Try sending <less> fewer satoshis."
+    const val CONVERSION_FAIL_SEND =
+        "We couldn't fetch the latest conversion rates. Please enter the amount in bitcoin or satoshis."
     const val CANNOT_PROCEED = "We couldn't proceed to the next step"
     const val AMOUNT_MISSING = "Please enter the amount of satoshis you'd like to send."
     const val BOLT12_NOT_SUPPORTED =
@@ -118,12 +135,16 @@ internal object SendStrings {
     const val LNURL_FAIL_2 = "We could not complete your pay request. Error:"
     const val LNURL_FAIL_3 = "We've received an error while handling this request. Please try again."
     const val LNURL_FAIL_4 = "We currently only support lightning pay and withdraw requests."
+    const val LNURL_INSECURE = "This service doesn't use a secure (https) connection, so bittr won't use it."
+    const val LNURL_INVALID_AMOUNTS = "This service sent amounts that aren't valid, so bittr won't use it."
+    const val LNURL_INVOICE_MISMATCH =
+        "The invoice this service returned doesn't match your payment request, so it wasn't paid."
     const val PAY_REQUEST = "Pay request"
     const val PAY_REQUEST_1 = "Are you sure you'd like to pay <payable> satoshis?"
     const val WITHDRAW_REQUEST = "Withdraw request"
     const val WITHDRAW_REQUEST_1 =
-        "You can withdraw between <minwithdrawable> and <maxwithdrawable> satoshis. How many satoshis would you like to withdraw?"
-    const val WITHDRAW_REQUEST_3 = "Are you sure you'd like to withdraw <withdrawable> satoshis?"
+        "You can withdraw <b>between <minwithdrawable> and <maxwithdrawable> satoshis</b>. How many satoshis would you like to withdraw?"
+    const val WITHDRAW_REQUEST_3 = "Are you sure you'd like to withdraw <b><withdrawable> satoshis</b>?"
     const val WITHDRAW_OUT_OF_RANGE = "Please enter an amount within the range shown."
     const val AMOUNT_IN_SATOSHIS = "Amount"
     const val LNURL_BETWEEN = "Amount must be between <min> and <max> satoshis."
@@ -132,10 +153,4 @@ internal object SendStrings {
         "<domain> wants to <action> with your lightning wallet. No bitcoin will be sent. Would you like to proceed?"
     const val LNAUTH_2 = "You've been successfully signed in."
     const val LNAUTH_3 = "We could not sign you in. Please try again."
-
-    /**
-     * Not iOS copy: iOS pays whatever invoice the pay callback returns. Android checks it is for
-     * the amount the user confirmed, on this network, first.
-     */
-    const val LNURL_INVOICE_MISMATCH = "The invoice we received doesn't match the requested amount."
 }
