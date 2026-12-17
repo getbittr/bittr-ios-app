@@ -82,8 +82,8 @@ data class ReceiveDisplay(
  * `setLabels`, as a pure function of what it gathered.
  *
  * The Bitcoin QR's parameters follow a single `?`, with or without an amount. Older versions of
- * the iOS app handed out `bitcoin:<address>&lightning=<invoice>` when there was no amount, so the
- * Send parser on both platforms still accepts that.
+ * the iOS app handed out `bitcoin:<address>&lightning=<invoice>` when there was no amount, which
+ * the Send parser on both platforms no longer reads.
  *
  * @param onchainAddress null when there is none to show; nothing stands in for it in a code.
  * @param invoice null when none could be created, likewise.

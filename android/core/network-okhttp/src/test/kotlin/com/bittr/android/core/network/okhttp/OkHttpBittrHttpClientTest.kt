@@ -37,6 +37,13 @@ class OkHttpBittrHttpClientTest {
     private val RecordedRequest.bodyText: String get() = body?.utf8().orEmpty()
 
     @Test
+    fun `a redirect between http and https isn't followed`() = withServer { server ->
+        server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "https://localhost:${server.port}/").build())
+        val response = OkHttpBittrHttpClient().execute(HttpRequest(HttpMethod.GET, server.url("/").toString()))
+        assertEquals(302, response.code)
+    }
+
+    @Test
     fun `a PATCH reaches the wire with its verb and body intact`() = withServer { server ->
         // The test this module exists for. api-contract §2.3 is
         // `PATCH /customer/device-token`, and HttpURLConnection cannot send that

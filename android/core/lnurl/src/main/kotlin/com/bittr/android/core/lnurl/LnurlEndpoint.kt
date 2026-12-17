@@ -14,8 +14,11 @@ sealed interface LnurlEndpointCheck {
      */
     data class Usable(val url: String, val host: String) : LnurlEndpointCheck
 
-    /** @param reason user-facing; shown when an LNURL points somewhere we will not go. */
-    data class Rejected(val reason: String) : LnurlEndpointCheck
+    /**
+     * @param reason user-facing; shown when an LNURL points somewhere we will not go.
+     * @param insecure the URL isn't https.
+     */
+    data class Rejected(val reason: String, val insecure: Boolean = false) : LnurlEndpointCheck
 }
 
 /**
@@ -61,9 +64,10 @@ object LnurlEndpoint {
         // misconfiguration or a downgrade, and both are refused rather than
         // upgraded — silently rewriting it to https would hide which one it was.
         if (uri.scheme?.lowercase() != "https") {
-            return reject(
-                "that Lightning link is not secure (it uses " +
+            return LnurlEndpointCheck.Rejected(
+                reason = "that Lightning link is not secure (it uses " +
                     "${uri.scheme ?: "no scheme"}, and only https is allowed)",
+                insecure = true,
             )
         }
 

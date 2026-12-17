@@ -203,7 +203,8 @@ bitcoin-kmp, with every iOS check on Boltz's answers and the evil-Boltz cases as
     boots `aosp_atd` (lightest, fastest); flows that need a real token (swaps, the signup's token step) need a
     `google_apis` leg there too.
 
-30. **Decided (Ruben, 2026-09-15) — swap pushes behave as on iOS:** ignored while a swap screen is open;
+30. **Decided (Ruben, 2026-09-15) — swap pushes behave as on iOS:** while a swap screen is open, an alert about
+    another swap and nothing else (section 67, iOS #148);
     locked → "Your swap status has been updated / please sign in" and the push is kept; syncing → loading card;
     synced → open the latest swap's status, only while the app is on screen. A push never claims or refunds.
 
@@ -220,11 +221,12 @@ bitcoin-kmp, with every iOS check on Boltz's answers and the evil-Boltz cases as
 
 Full log: `android/docs/port-specs/lnurl-decisions.md`.
 
-32. **Decided (Ruben, 2026-09-15) — the new copy is fine:** "The invoice we received doesn't match the requested
-    amount." Android refuses an LNURL-pay invoice for a different amount than was asked; iOS pays it.
+32. **Superseded by iOS PR #137 — an LNURL-pay invoice must be for the exact amount and the service's metadata.**
+    Both apps now refuse any other invoice, with iOS's copy. Section 60 has the differences left.
 
 33. **Decided — LNURL service URLs, callbacks and the Lightning-address push endpoint must be public https.**
-    iOS fetches or posts to any URL. `notification_lnurl.yaml` still ends on `alert.paymentRequestFailed`.
+    Since PR #137, iOS's LNURL services need https too, but may be private hosts. `notification_lnurl.yaml` still
+    ends on `alert.paymentRequestFailed`.
 
 34. **Decided — LNURL-auth uses iOS's own key derivation** (HMAC of the mnemonic, not LUD-05), so an account on a
     site carries over from iOS. Not tested against a live site.
@@ -774,3 +776,45 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   which would cut a finished wallet off from its channels.
 - **An abandoned creation is not deleted at launch**, as iOS does, but replaced by the next one. One abandoned
   on a build without the fingerprint shows "PIN missing", because it can't be told from a real wallet.
+
+## 67. Swap screens, where Android differs from iOS PR #148
+
+**2026-12-04.**
+
+- **Proceed already paid the right swap.** Android's fees alert carries the swap it priced, and the payment and the lockup
+  go to that swap. A push never changed the swap on a screen: its handler ignored the push while a swap screen was up.
+  The unused path that would have changed it is gone. What's new is iOS's alert about another swap.
+- **A completed swap already updated Home and Move.** Android refreshes the wallet before it looks up the completed
+  swap's transaction, so both legs are matched before the transaction screen opens.
+- **The fee estimate.** A lightning-to-onchain swap's file already held it. An onchain-to-lightning swap's file got it
+  only once its payment was sent; it's now saved at the fee step, as on iOS. The status screen opened from a transaction
+  already showed the file's figures.
+- **A claim on a confirmed lockup, or one in the mempool,** is skipped once a claim for that swap has been broadcast,
+  remembered across restarts, where iOS remembers it per status screen.
+- **A waiting push is cleared only if it is this swap push.** iOS clears whatever push was waiting when a swap screen
+  is up, a payout's too; Android keeps that payout waiting.
+- **No fallback to the real fees.** iOS's status screen shows the real fees for a swap file without an estimate.
+  Android's swap files always hold one before a transaction can lead to them: a lightning-to-onchain swap's from its
+  creation, an onchain-to-lightning swap's from the fee step.
+
+## 60. Sending, where Android differs from iOS PR #137
+
+**2026-12-03.**
+
+- **Payment links from other apps** (`bitcoin:` and `lightning:`) aren't accepted yet. They have their own ticket.
+- **An LNURL service on a `.onion` address over http is refused.** iOS accepts it. The manifest blocks plain
+  http for the whole app, and the HTTP client never follows a redirect between https and http.
+- **A private or malformed host is refused** with the general LNURL error, as before.
+- **A login link behind `lightning:` and an LNURL behind `lnurl:` are still read**, because the in-app browser hands
+  these over. A login always asks first and never pays.
+- **Choosing the fiat currency without a conversion rate** selects it and then takes it back with iOS's explanation,
+  because Android may have to fetch the rate first.
+- **An invoice with its own amount can be paid without a conversion rate**, also when the fiat currency is selected.
+
+## 68. Send, where Android differs from iOS PR #150
+
+**2026-12-04.**
+
+- **"You can send" was never refreshed too early.** Android refreshes it from the stored balances, so iOS's ordering
+  bug didn't exist. It did skip the refresh while the confirm page was up and never caught up after Back; now it does.
+  iOS refreshes the hidden label at once, Android at Back, which looks the same.

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One alert button. Its position is its `alert.button.N` id; the first is the way out.
@@ -158,6 +159,7 @@ data class SendUiState(
 class SendController(
     private val source: SendSource,
     private val scope: CoroutineScope,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
 
     private val _state = MutableStateFlow(SendUiState(fiatCode = source.fiatCurrency().code))
@@ -173,20 +175,21 @@ class SendController(
 
     private var maxSendableOnchainSats: Long? = null
     private var didTapAvailable = false
+
+    /** The amount the app itself last put in the amount field. */
+    private var filledInAmount: String? = null
     private var bitcoinQr = ""
     private var fees: FeeEstimates? = null
     private var availableJob: Job? = null
+    private var balancesMovedWhileConfirming = false
     private var readinessJob: Job? = null
     private var started = false
 
+    /** The LNURL or lightning address the pending data belongs to. */
+    private var lnurlSource: String? = null
+
     /** `pendingLNURLCallback` & co.: a pay request with a range, waiting for the amount. */
-    private data class PendingPay(
-        val callback: String,
-        val description: String?,
-        val minMsat: Long,
-        val maxMsat: Long,
-        val displayed: String,
-    )
+    private class PendingPay(val request: LnurlServiceResponse.Pay, val displayed: String)
 
     private var pendingPay: PendingPay? = null
 
@@ -206,7 +209,7 @@ class SendController(
         refreshAvailable(quiet = true)
         scope.launch {
             source.walletUpdates.drop(1).collect {
-                if (_state.value.confirm == null) refreshAvailable(quiet = true)
+                if (_state.value.confirm == null) refreshAvailable(quiet = true) else balancesMovedWhileConfirming = true
             }
         }
     }
@@ -215,6 +218,7 @@ class SendController(
 
     /** `switchTapped`. */
     fun onModeSelected(mode: SendMode) {
+        clearPendingLnurl()
         if (mode == SendMode.Onchain && bitcoinQr.isNotEmpty()) {
             val address = bitcoinQr
             bitcoinQr = ""
@@ -226,10 +230,9 @@ class SendController(
         refreshAvailable()
     }
 
-    /** Any edit to the address drops a pending LNURL request — `clearPendingLnurlState`. */
+    /** Any edit to the address drops a pending LNURL request. */
     fun onToChange(text: String) {
-        pendingPay = null
-        pendingNote = null
+        clearPendingLnurl()
         _state.update { it.copy(toText = text) }
     }
 
@@ -243,7 +246,8 @@ class SendController(
 
     /**
      * `textFieldShouldReturn` for the address field: an invoice with an amount or an LNURL
-     * goes straight on; anything else moves to the amount. Returns whether to focus the amount.
+     * goes straight on; anything else moves to the amount. A recognised code replaces the typed
+     * text, as a paste does. Returns whether to focus the amount.
      */
     fun onToReturn(): Boolean {
         val entered = _state.value.toText.trim()
@@ -254,25 +258,26 @@ class SendController(
             handleLnurl(entered, destination as? Destination.Lnurl, LnurlSource.ManualEntry)
             return false
         }
-        if (destination is Destination.Lightning && destination.amountSats != null) {
-            _state.update { it.copy(mode = SendMode.Lightning) }
+        if (destination is Destination.Lightning) {
+            _state.update { it.copy(toText = destination.invoice, mode = SendMode.Lightning) }
             refreshAvailable()
-            checkLightning()
-            return false
+            if (destination.amountSats != null) {
+                checkLightning()
+                return false
+            }
         }
         return true
     }
 
     /** `availableButtonTapped`: fill in the most that can be sent. */
     fun onAvailableTapped() {
-        val current = _state.value
-        val sats = if (current.mode == SendMode.Onchain) {
-            didTapAvailable = true
+        val onchain = _state.value.mode == SendMode.Onchain
+        val sats = if (onchain) {
             maxSendableOnchainSats ?: maxOf(source.onchainSpendableSats(), 0L)
         } else {
             source.lightningSendableSats()
         }
-        _state.update { it.copy(currency = AmountCurrency.Satoshis, amountText = sats.toString()) }
+        fillInAmount(sats.toString(), sendsEverything = onchain)
     }
 
     /** `btcButtonTapped`: Cancel, Bitcoin, Satoshis, the fiat symbol. */
@@ -295,7 +300,11 @@ class SendController(
     /** `availableQuestionTapped`. */
     fun onAvailableQuestion() {
         if (_state.value.mode == SendMode.Lightning) {
-            _effects.trySend(SendEffect.OpenLightningQuestion)
+            if (source.hasActiveChannel()) {
+                _effects.trySend(SendEffect.OpenLightningQuestion)
+            } else {
+                raise(okay(SendStrings.SEND_BITCOIN, SendStrings.QUESTION_VC_13))
+            }
         } else {
             raise(okay(SendStrings.SEND_BITCOIN, SendStrings.MAXIMUM_ONCHAIN))
         }
@@ -312,8 +321,7 @@ class SendController(
      * LNURL-auth and a refusal for pay or withdraw.
      */
     fun onLnurl(raw: String, origin: LnurlSource) {
-        pendingPay = null
-        pendingNote = null
+        forgetEarlierCode()
         _state.update { it.copy(toText = raw, mode = SendMode.Lightning) }
         refreshAvailable()
         handleLnurl(raw, null, origin)
@@ -324,10 +332,11 @@ class SendController(
      * straight away, as iOS calls `handleLNURL` from here.
      */
     fun onDestination(destination: Destination, raw: String = "", lnurlSource: LnurlSource = LnurlSource.QrScan) {
+        val tappedAvailable = didTapAvailable
+        val earlierAmount = _state.value.amountText
+        forgetEarlierCode()
         when (destination) {
             is Destination.Lnurl -> {
-                pendingPay = null
-                pendingNote = null
                 _state.update { it.copy(toText = destination.raw, mode = SendMode.Lightning) }
                 refreshAvailable()
                 handleLnurl(destination.raw, destination, lnurlSource)
@@ -337,31 +346,31 @@ class SendController(
                 val amount = destination.amountSats
                 val fallback = destination.onChainFallback
                 if (amount != null && amount > source.lightningSendableSats() && fallback != null) {
-                    onDestination(fallback)
+                    onDestination(fallback.copy(amountSats = fallback.amountSats ?: amount))
                     return
                 }
-                _state.update {
-                    it.copy(
-                        toText = destination.invoice,
-                        mode = SendMode.Lightning,
-                        amountText = amount?.toString() ?: it.amountText,
-                        currency = if (amount != null) AmountCurrency.Satoshis else it.currency,
-                    )
-                }
+                _state.update { it.copy(toText = destination.invoice, mode = SendMode.Lightning) }
+                if (amount != null) fillInAmount(amount.toString())
                 if (fallback != null) bitcoinQr = fallback.address
             }
-            is Destination.OnChain -> _state.update {
-                val amount = destination.amountSats?.takeIf { sats -> sats != 0L }
-                it.copy(
-                    toText = destination.address,
-                    mode = SendMode.Onchain,
-                    amountText = amount?.toString() ?: it.amountText,
-                    currency = if (amount != null) AmountCurrency.Satoshis else it.currency,
-                )
+            is Destination.OnChain -> {
+                _state.update { it.copy(toText = destination.address, mode = SendMode.Onchain) }
+                val amount = destination.amountSats?.takeIf { it != 0L }
+                if (amount != null) {
+                    fillInAmount(amount.toString())
+                } else if (tappedAvailable) {
+                    // Only an address without an amount of its own keeps the tapped maximum.
+                    fillInAmount(earlierAmount, currency = _state.value.currency, sendsEverything = true)
+                }
             }
             Destination.Unrecognised -> {
                 _state.update { it.copy(toText = "", amountText = "") }
                 raise(okay(SendStrings.NO_BITCOIN_ADDRESS_FOUND, SendStrings.PLEASE_SCAN))
+                return
+            }
+            Destination.UnsupportedLink, Destination.InvalidLink -> {
+                _state.update { it.copy(toText = "", amountText = "") }
+                raise(refusedLink(destination))
                 return
             }
         }
@@ -374,6 +383,8 @@ class SendController(
         if (!SendMath.isWellFormedAmount(_state.value.amountText, _state.value.currency)) {
             return raise(okay(SendStrings.OOPS, SendStrings.ENTER_VALID_AMOUNT))
         }
+        // Pending LNURL data only belongs to the LNURL it came from.
+        if (!_state.value.toText.trim().equals(lnurlSource, ignoreCase = true)) clearPendingLnurl()
         // A pay request with a range is waiting for this amount — `handleLNURLAmountCompletion`.
         if (pendingPay != null) {
             completePayAmount()
@@ -389,7 +400,16 @@ class SendController(
     // ---- The confirm page. ----
 
     /** `backButtonTapped`. */
-    fun onBack() = _state.update { it.copy(confirm = null) }
+    fun onBack() = closeConfirm()
+
+    // Every way off the confirm page catches up on balances that moved behind it.
+    private fun closeConfirm() {
+        _state.update { it.copy(confirm = null) }
+        if (balancesMovedWhileConfirming) {
+            balancesMovedWhileConfirming = false
+            refreshAvailable(quiet = true)
+        }
+    }
 
     /** `feeButtonTapped` → `switchToFee`. */
     fun onFee(tier: FeeTier) {
@@ -437,7 +457,42 @@ class SendController(
 
     // ---- Internals. ----
 
-    private fun selectCurrency(currency: AmountCurrency) = _state.update { it.copy(currency = currency) }
+    /** Without a conversion rate, the fiat currency is taken back and explained. */
+    private fun selectCurrency(currency: AmountCurrency) {
+        val before = _state.value
+        _state.update { it.copy(currency = currency) }
+        if (currency != AmountCurrency.Fiat) return
+        scope.launch {
+            if (source.fiatPricePerBitcoin() != null || _state.value.currency != AmountCurrency.Fiat) return@launch
+            // An amount typed meanwhile was meant in fiat, so it keeps its currency and Next refuses it.
+            _state.update { if (it.amountText == before.amountText) it.copy(currency = before.currency) else it }
+            raise(okay(SendStrings.OOPS, SendStrings.CONVERSION_FAIL_SEND))
+        }
+    }
+
+    /** `clearPendingLnurlState`. */
+    private fun clearPendingLnurl() {
+        lnurlSource = null
+        pendingPay = null
+        pendingNote = null
+    }
+
+    /** An LNURL, a tap on Available and an amount the app filled in don't belong to a new code; a typed amount stays. */
+    private fun forgetEarlierCode() {
+        clearPendingLnurl()
+        didTapAvailable = false
+        _state.update { if (it.amountText == filledInAmount) it.copy(amountText = "") else it }
+    }
+
+    private fun fillInAmount(
+        amount: String,
+        currency: AmountCurrency = AmountCurrency.Satoshis,
+        sendsEverything: Boolean = false,
+    ) {
+        filledInAmount = amount
+        didTapAvailable = sendsEverything
+        _state.update { it.copy(amountText = amount, currency = currency) }
+    }
 
     /** `resetFields`. */
     private fun resetFields() {
@@ -496,7 +551,7 @@ class SendController(
     private fun checkOnchain() {
         val snapshot = _state.value
         val address = snapshot.toText.trim()
-        if (address.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_BITCOIN_ADDRESS))
+        if (address.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_BITCOIN_ADDRESS_2))
 
         val parsed = DestinationParser.parse(address, source.network)
         if (SendMath.isLnurl(address) || parsed is Destination.Lightning || parsed is Destination.Lnurl) {
@@ -508,19 +563,22 @@ class SendController(
 
         if (snapshot.amountText.isBlank()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
 
+        val tappedAvailable = didTapAvailable
         _state.update { it.copy(nextLoading = true) }
+        // An answer for input the user changed meanwhile says nothing about the new input.
+        fun stop(alert: SendAlert?) = stopNext(alert.takeIf { isUnchangedSince(snapshot) })
         scope.launch {
-            val price = source.fiatPricePerBitcoin()
+            val price = pricePerBitcoin(isRequired = snapshot.currency == AmountCurrency.Fiat)
             var sats = SendMath.parseSats(snapshot.amountText, snapshot.currency, price)
-            if (sats == null) return@launch stopNext()
-            if (sats <= 0) return@launch stopNext(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
+            if (sats == null) return@launch stop(conversionProblem(snapshot.amountText, snapshot.currency, price))
+            if (sats <= 0) return@launch stop(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
             val spendable = source.onchainSpendableSats()
             if (sats > spendable) {
                 // `checkSendOnchain`: offer Swap & Pay when Lightning could cover it instead.
                 val lightning = source.lightningSendableSats()
                 val requested: Long = sats
                 if (lightning >= requested) {
-                    return@launch stopNext(
+                    return@launch stop(
                         SendAlert(
                             title = SendStrings.INSUFFICIENT_FUNDS,
                             message = SendStrings.ONCHAIN_INSUFFICIENT_FUNDS.replace("<amount>", SendMath.group(spendable)) +
@@ -533,17 +591,19 @@ class SendController(
                         ),
                     )
                 }
-                return@launch stopNext(okay(SendStrings.OOPS, SendStrings.SPENDABLE_BALANCE))
+                return@launch stop(okay(SendStrings.OOPS, SendStrings.SPENDABLE_BALANCE))
             }
 
             val estimates = source.feeEstimates()
-                ?: return@launch stopNext(okay(SendStrings.OOPS, "${SendStrings.CANNOT_PROCEED}. Error: Couldn't fetch recommended fees."))
+                ?: return@launch stop(okay(SendStrings.OOPS, "${SendStrings.CANNOT_PROCEED}. Error: Couldn't fetch recommended fees."))
             fees = estimates
 
             val drain = source.drainQuote(address, SendMath.wholeSatPerVb(estimates.hour))
-            if (maxSendableOnchainSats != null && sats == maxSendableOnchainSats) didTapAvailable = true
-
-            val sendingMaximum = drain != null && (didTapAvailable || sats >= drain.sendableSats)
+            val sendingMaximum = drain != null && (tappedAvailable || sats == maxSendableOnchainSats || sats == drain.sendableSats)
+            if (drain != null && !sendingMaximum && sats > drain.sendableSats) {
+                val shortfall = SendMath.group(sats - drain.sendableSats)
+                return@launch stop(okay(SendStrings.OOPS, SendStrings.SEND_FEWER_SATOSHIS.replace("<less>", shortfall)))
+            }
             var drainTotal: Long? = null
             if (sendingMaximum) {
                 sats = drain.sendableSats
@@ -554,7 +614,7 @@ class SendController(
                 drain.vsize
             } else {
                 source.transactionVsize(address, sats, SendMath.wholeSatPerVb(estimates.hour)).getOrElse { failure ->
-                    return@launch stopNext(okay(SendStrings.OOPS, failure.message ?: "${SendStrings.CANNOT_PROCEED}."))
+                    return@launch stop(okay(SendStrings.OOPS, failure.message ?: "${SendStrings.CANNOT_PROCEED}."))
                 }
             }
 
@@ -579,7 +639,9 @@ class SendController(
                 val perVb = if (vsize > 0) availableForFee.toDouble() / vsize else 1.0
                 confirm = confirm.copy(maxAvailableFeePerVb = maxOf(perVb, 1.0), selectedFee = FeeTier.Low)
             }
-            _state.update { it.copy(nextLoading = false, confirm = confirm, amountText = if (sendingMaximum) sats.toString() else it.amountText) }
+            if (!isUnchangedSince(snapshot)) return@launch stopNext()
+            if (sendingMaximum) fillInAmount(sats.toString(), sendsEverything = true)
+            _state.update { it.copy(nextLoading = false, confirm = confirm) }
         }
     }
 
@@ -602,6 +664,7 @@ class SendController(
                 return
             }
             is Destination.Lightning -> Unit
+            Destination.UnsupportedLink, Destination.InvalidLink -> return raise(refusedLink(destination))
             else -> {
                 val message = if (entered.lowercase().startsWith("lno")) SendStrings.BOLT12_NOT_SUPPORTED
                 else SendStrings.INVALID_INVOICE_2.replace("<invoice>", entered)
@@ -611,25 +674,27 @@ class SendController(
 
         // A plain invoice drops any LNURL description left from an earlier request.
         pendingNote = null
-        scope.launch { confirmInvoice(destination, destination.invoice, snapshot.amountText, snapshot.currency) }
+        _state.update { it.copy(nextLoading = true) }
+        scope.launch { confirmInvoice(destination, destination.invoice, snapshot) }
     }
 
     /**
-     * The rest of `checkSendLightning`: an amount (the invoice's, else [fallbackSats], else the
-     * field's), the balance check, and the confirm page showing [displayed] as the address.
+     * The rest of `checkSendLightning`: an amount (the invoice's, else the field's), the balance
+     * check, and the confirm page showing [displayed] as the address. Next shows as loading
+     * until then, so a second tap can't ask for another invoice.
      */
     private suspend fun confirmInvoice(
         destination: Destination.Lightning,
         displayed: String,
-        amountText: String,
-        currency: AmountCurrency,
-        fallbackSats: Long? = null,
+        snapshot: SendUiState,
     ) {
-        val price = source.fiatPricePerBitcoin()
         val invoiceAmount = destination.amountSats
-        val sats = invoiceAmount ?: fallbackSats ?: SendMath.parseSats(amountText, currency, price)?.takeIf { it > 0 }
+        val price = pricePerBitcoin(isRequired = invoiceAmount == null && snapshot.currency == AmountCurrency.Fiat)
+        stopNext()
+        if (!isUnchangedSince(snapshot)) return
+        val sats = invoiceAmount ?: SendMath.parseSats(snapshot.amountText, snapshot.currency, price)?.takeIf { it > 0 }
         if (sats == null) {
-            raise(amountMissing())
+            raise(conversionProblem(snapshot.amountText, snapshot.currency, price) ?: amountMissing())
             return
         }
         val sendable = source.lightningSendableSats()
@@ -654,10 +719,9 @@ class SendController(
             return
         }
         val symbol = source.fiatCurrency().symbol
+        fillInAmount(sats.toString())
         _state.update {
             it.copy(
-                amountText = sats.toString(),
-                currency = AmountCurrency.Satoshis,
                 confirm = ConfirmState(
                     mode = SendMode.Lightning,
                     addressOrInvoice = destination.invoice,
@@ -672,6 +736,17 @@ class SendController(
             )
         }
     }
+
+    private fun refusedLink(link: Destination) =
+        okay(
+            SendStrings.OOPS,
+            if (link == Destination.UnsupportedLink) SendStrings.UNSUPPORTED_PAYMENT_LINK else SendStrings.INVALID_PAYMENT_LINK,
+        )
+
+    /** Why a fiat amount couldn't be converted; null when the rate isn't the problem. */
+    private fun conversionProblem(amountText: String, currency: AmountCurrency, price: Double?): SendAlert? =
+        okay(SendStrings.OOPS, SendStrings.CONVERSION_FAIL_SEND)
+            .takeIf { currency == AmountCurrency.Fiat && amountText.isNotBlank() && price == null }
 
     private fun amountMissing() = SendAlert(
         title = SendStrings.INVOICE,
@@ -714,13 +789,8 @@ class SendController(
         val confirm = _state.value.confirm ?: return
         val amount = maxOf(source.onchainSpendableSats() - feeInSats, 0L)
         val updated = confirm.copy(amountSats = amount, amountFiat = SendMath.formattedFiat(amount, confirm.pricePerBitcoin, confirm.fiatSymbol))
-        _state.update {
-            it.copy(
-                confirm = updated,
-                amountText = String.format(java.util.Locale.US, "%.8f", amount / 100_000_000.0),
-                currency = AmountCurrency.Bitcoin,
-            )
-        }
+        fillInAmount(String.format(java.util.Locale.US, "%.8f", amount / 100_000_000.0), AmountCurrency.Bitcoin)
+        _state.update { it.copy(confirm = updated) }
         switchToFee(updated, updated.selectedFee)
     }
 
@@ -776,7 +846,7 @@ class SendController(
             val note = pendingNote
             pendingNote = null
             val paymentId = result.getOrElse { failure ->
-                _state.update { it.copy(confirm = null) }
+                closeConfirm()
                 if (failure is LightningPaymentFailedException) {
                     // The network gave up on it: the node's `paymentFailed` alert explains why, as on
                     // iOS, where Send only resets its fields. A second alert here would stack on it.
@@ -801,6 +871,7 @@ class SendController(
         if (note != null) source.storeTransactionNote(historyId ?: id, note)
         resetFields()
         _state.update { it.copy(confirm = null) }
+        balancesMovedWhileConfirming = false
         refreshAvailable(quiet = true)
         if (historyId != null) {
             _effects.send(SendEffect.OpenTransaction(historyId))
@@ -815,6 +886,9 @@ class SendController(
     private fun handleLnurl(entered: String, parsed: Destination.Lnurl?, origin: LnurlSource) {
         val lnurl = parsed ?: DestinationParser.parse(entered, source.network) as? Destination.Lnurl
             ?: return raise(lnurlStatus(SendStrings.LNURL_FAIL_3))
+        clearPendingLnurl()
+        lnurlSource = lnurl.raw
+        _state.update { it.copy(toText = lnurl.raw) }
         when (val target = lnurl.target) {
             is LnurlTarget.Auth -> showAuth(target.callbackUrl, target.k1Hex, target.action, origin)
             is LnurlTarget.Service -> fetchService(target.url, displayed = lnurl.raw, origin)
@@ -822,10 +896,12 @@ class SendController(
     }
 
     private fun fetchService(url: String, displayed: String, origin: LnurlSource) {
-        if (LnurlEndpoint.validate(url) is LnurlEndpointCheck.Rejected) return raise(lnurlStatus(SendStrings.LNURL_FAIL_3))
+        endpointProblem(url)?.let { return raise(it) }
         setLnurlLoading(true)
         scope.launch {
             val reply = source.lnurlGet(url)
+            // Drop the answer if the recipient changed while it loaded.
+            if (lnurlSource != displayed) return@launch setLnurlLoading(false)
             val body = reply.getOrNull()
             if (body == null) {
                 setLnurlLoading(false)
@@ -866,9 +942,11 @@ class SendController(
 
     /** `handlePayRequest`. One amount is confirmed in an alert; a range waits for the amount field. */
     private fun handlePay(pay: LnurlServiceResponse.Pay, displayed: String) {
-        if (pay.minSendableMsat <= 0 || pay.maxSendableMsat < pay.minSendableMsat) {
+        val validAmounts = pay.minSendableMsat >= 1 && pay.minSendableMsat <= pay.maxSendableMsat
+        val problem = endpointProblem(pay.callback) ?: lnurlStatus(SendStrings.LNURL_INVALID_AMOUNTS).takeIf { !validAmounts }
+        if (problem != null) {
             setLnurlLoading(false)
-            return raise(lnurlStatus(SendStrings.LNURL_FAIL_3))
+            return raise(problem)
         }
         if (pay.minSendableMsat == pay.maxSendableMsat) {
             setLnurlLoading(false)
@@ -878,13 +956,13 @@ class SendController(
                     message = SendStrings.PAY_REQUEST_1.replace("<payable>", "${pay.minSendableMsat / MSAT_PER_SAT}"),
                     buttons = listOf(
                         SendAlertButton(SendStrings.CANCEL),
-                        SendAlertButton(SendStrings.CONFIRM) { sendPayRequest(pay.callback, pay.minSendableMsat, pay.description, displayed) },
+                        SendAlertButton(SendStrings.CONFIRM) { sendPayRequest(pay, pay.minSendableMsat, displayed) },
                     ),
                 ),
             )
             return
         }
-        pendingPay = PendingPay(pay.callback, pay.description, pay.minSendableMsat, pay.maxSendableMsat, displayed)
+        pendingPay = PendingPay(pay, displayed)
         if (_state.value.amountText.isNotBlank()) {
             completePayAmount()
         } else {
@@ -895,60 +973,70 @@ class SendController(
 
     /** `handleLNURLAmountCompletion`. */
     private fun completePayAmount() {
-        val pay = pendingPay ?: return
+        val pending = pendingPay ?: return
+        val pay = pending.request
         val snapshot = _state.value
+        _state.update { it.copy(nextLoading = true) }
         scope.launch {
             val price = if (snapshot.currency == AmountCurrency.Fiat) source.fiatPricePerBitcoin() else null
+            stopNext()
+            if (pendingPay !== pending || !isUnchangedSince(snapshot)) return@launch setLnurlLoading(false)
             val sats = SendMath.parseSats(snapshot.amountText.trim(), snapshot.currency, price)?.takeIf { it > 0 }
             if (sats == null) {
                 setLnurlLoading(false)
-                return@launch raise(amountMissing())
+                return@launch raise(conversionProblem(snapshot.amountText, snapshot.currency, price) ?: amountMissing())
             }
             val msat = sats * MSAT_PER_SAT
-            if (msat < pay.minMsat || msat > pay.maxMsat) {
+            if (msat < pay.minSendableMsat || msat > pay.maxSendableMsat) {
                 setLnurlLoading(false)
                 return@launch raise(
                     okay(
                         SendStrings.OOPS,
                         SendStrings.LNURL_BETWEEN
-                            .replace("<min>", "${pay.minMsat / MSAT_PER_SAT}")
-                            .replace("<max>", "${pay.maxMsat / MSAT_PER_SAT}"),
+                            .replace("<min>", "${pay.minSendableMsat / MSAT_PER_SAT}")
+                            .replace("<max>", "${pay.maxSendableMsat / MSAT_PER_SAT}"),
                     ),
                 )
             }
             pendingPay = null
-            sendPayRequest(pay.callback, msat, pay.description, pay.displayed)
+            sendPayRequest(pay, msat, pending.displayed)
         }
     }
 
     /**
-     * `sendPayRequest`: fetch the invoice, check it is for this amount on this network, then the
-     * confirm page — the user's consent — rather than paying on arrival.
+     * `sendPayRequest`: fetch the invoice, check it is for this amount, this network and the
+     * service's metadata, then the confirm page — the user's consent — rather than paying on arrival.
      */
-    private fun sendPayRequest(callback: String, amountMsat: Long, description: String?, displayed: String) {
-        if (LnurlEndpoint.validate(callback) is LnurlEndpointCheck.Rejected) return raise(lnurlStatus(SendStrings.LNURL_FAIL_3))
+    private fun sendPayRequest(pay: LnurlServiceResponse.Pay, amountMsat: Long, displayed: String) {
+        val requestedFor = lnurlSource
         setLnurlLoading(true)
         scope.launch {
-            val reply = source.lnurlGet(LnurlService.withQuery(callback, "amount" to amountMsat.toString()))
+            val reply = source.lnurlGet(LnurlService.withQuery(pay.callback, "amount" to amountMsat.toString()))
             val body = reply.getOrNull()
             setLnurlLoading(false)
+            // Drop the invoice if the recipient changed while it loaded.
+            if (lnurlSource != requestedFor) return@launch
             if (body == null) {
-                return@launch raise(lnurlRequestFailed(reply.exceptionOrNull()) { sendPayRequest(callback, amountMsat, description, displayed) })
+                return@launch raise(lnurlRequestFailed(reply.exceptionOrNull()) { sendPayRequest(pay, amountMsat, displayed) })
             }
             when (val answer = LnurlService.parsePayCallback(body)) {
                 is LnurlPayCallback.Refused ->
                     raise(okay(SendStrings.PAY_REQUEST, "${SendStrings.LNURL_FAIL_2} ${answer.detail ?: SendStrings.UNEXPECTED_ERROR}"))
                 LnurlPayCallback.Unreadable ->
-                    raise(lnurlRequestFailed(null) { sendPayRequest(callback, amountMsat, description, displayed) })
+                    raise(lnurlRequestFailed(null) { sendPayRequest(pay, amountMsat, displayed) })
                 is LnurlPayCallback.Invoice -> {
-                    val invoice = DestinationParser.parse(answer.pr, source.network) as? Destination.Lightning
-                    val invoiceSats = invoice?.amountSats
-                    if (invoice == null || (invoiceSats != null && invoiceSats != amountMsat / MSAT_PER_SAT)) {
-                        return@launch raise(okay(SendStrings.PAY_REQUEST, "${SendStrings.LNURL_FAIL_2} ${SendStrings.LNURL_INVOICE_MISMATCH}"))
-                    }
-                    pendingNote = description
                     val snapshot = _state.value
-                    confirmInvoice(invoice, displayed, snapshot.amountText, snapshot.currency, fallbackSats = amountMsat / MSAT_PER_SAT)
+                    _state.update { it.copy(nextLoading = true) }
+                    val invoice = DestinationParser.parse(answer.pr, source.network) as? Destination.Lightning
+                    val facts = invoice?.let { source.decodeInvoice(it.invoice) }
+                    if (invoice == null || facts == null ||
+                        !LnurlService.invoiceMatches(amountMsat, pay.metadata, facts.amountMsat, facts.descriptionHashHex)
+                    ) {
+                        return@launch stopNext(okay(SendStrings.PAY_REQUEST, SendStrings.LNURL_INVOICE_MISMATCH))
+                    }
+                    if (lnurlSource != requestedFor) return@launch stopNext()
+                    pendingNote = pay.description
+                    confirmInvoice(invoice, displayed, snapshot)
                 }
             }
         }
@@ -956,7 +1044,12 @@ class SendController(
 
     /** `handleWithdrawRequest`. */
     private fun handleWithdraw(withdraw: LnurlServiceResponse.Withdraw) {
+        endpointProblem(withdraw.callback)?.let { return raise(it) }
         val min = withdraw.minWithdrawableMsat
+        // LUD-03 allows a minimum of 0, but something must be on offer.
+        if (min < 0 || min > withdraw.maxWithdrawableMsat || withdraw.maxWithdrawableMsat <= 0) {
+            return raise(lnurlStatus(SendStrings.LNURL_INVALID_AMOUNTS))
+        }
         if (min == withdraw.maxWithdrawableMsat) {
             raise(
                 SendAlert(
@@ -1005,25 +1098,31 @@ class SendController(
 
     /** `sendWithdrawRequest`: an invoice for the amount, handed to the service. Success is silent. */
     private fun sendWithdrawRequest(withdraw: LnurlServiceResponse.Withdraw, amountMsat: Long) {
-        if (LnurlEndpoint.validate(withdraw.callback) is LnurlEndpointCheck.Rejected) return raise(lnurlStatus(SendStrings.LNURL_FAIL_3))
         setLnurlLoading(true)
         scope.launch {
             val invoice = source.createInvoice(amountMsat, "").getOrElse {
                 setLnurlLoading(false)
                 return@launch raise(okay(SendStrings.UNEXPECTED_ERROR, SendStrings.INVOICE_CREATE_FAIL))
             }
-            withdrawTo(withdraw, invoice)
+            withdrawTo(withdraw, invoice, amountMsat, nowMillis())
         }
     }
 
-    /** A retry hands the service the same [invoice], so one k1 is never given two. */
-    private suspend fun withdrawTo(withdraw: LnurlServiceResponse.Withdraw, invoice: String) {
+    /** A retry hands the service the same [invoice], so one k1 is never given two, until it is about to expire. */
+    private suspend fun withdrawTo(withdraw: LnurlServiceResponse.Withdraw, invoice: String, amountMsat: Long, createdAtMillis: Long) {
         setLnurlLoading(true)
         val reply = source.lnurlGet(LnurlService.withQuery(withdraw.callback, "k1" to withdraw.k1, "pr" to invoice))
         val body = reply.getOrNull()
         setLnurlLoading(false)
-        if (body == null) return raise(lnurlRequestFailed(reply.exceptionOrNull()) { scope.launch { withdrawTo(withdraw, invoice) } })
-        val status = LnurlService.parseStatus(body) ?: return raise(lnurlRequestFailed(null) { scope.launch { withdrawTo(withdraw, invoice) } })
+        val retry: () -> Unit = {
+            if (nowMillis() - createdAtMillis < WITHDRAW_INVOICE_REUSE_MILLIS) {
+                scope.launch { withdrawTo(withdraw, invoice, amountMsat, createdAtMillis) }
+            } else {
+                sendWithdrawRequest(withdraw, amountMsat)
+            }
+        }
+        if (body == null) return raise(lnurlRequestFailed(reply.exceptionOrNull(), retry))
+        val status = LnurlService.parseStatus(body) ?: return raise(lnurlRequestFailed(null, retry))
         if (!status.ok) {
             raise(okay(SendStrings.WITHDRAW_REQUEST, "${SendStrings.LNURL_FAIL_1} ${status.reason ?: SendStrings.UNEXPECTED_ERROR}"))
         }
@@ -1031,9 +1130,10 @@ class SendController(
 
     /** `showLNURLAuthConfirmation`: https, a 32-byte k1, and the user's go-ahead. */
     private fun showAuth(callback: String, k1Hex: String, action: String?, origin: LnurlSource) {
-        val endpoint = LnurlEndpoint.validate(callback) as? LnurlEndpointCheck.Usable
+        val endpoint = LnurlEndpoint.validate(callback)
+        if (endpoint is LnurlEndpointCheck.Rejected && endpoint.insecure) return raise(lnurlStatus(SendStrings.LNURL_INSECURE))
         val validK1 = k1Hex.length == 64 && k1Hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-        if (endpoint == null || !validK1) return raise(lnurlStatus(SendStrings.LNAUTH_3))
+        if (endpoint !is LnurlEndpointCheck.Usable || !validK1) return raise(lnurlStatus(SendStrings.LNAUTH_3))
         if (!permitted(LnurlAction.Auth, origin)) return
         val actionText = LnurlAuthKeys.actionText(action)
         raise(
@@ -1068,6 +1168,11 @@ class SendController(
 
     private fun setLnurlLoading(loading: Boolean) = _state.update { it.copy(lnurlLoading = loading) }
 
+    /** Why [url] can't be used, or null when it can. */
+    private fun endpointProblem(url: String): SendAlert? =
+        (LnurlEndpoint.validate(url) as? LnurlEndpointCheck.Rejected)
+            ?.let { lnurlStatus(if (it.insecure) SendStrings.LNURL_INSECURE else SendStrings.LNURL_FAIL_3) }
+
     private fun lnurlStatus(message: String) = okay(SendStrings.LNURL_STATUS, message)
 
     /**
@@ -1093,6 +1198,16 @@ class SendController(
         state.copy(confirm = state.confirm?.copy(sending = sending))
     }
 
+    // A price that only adds the fiat value to the confirm page isn't worth a long wait.
+    private suspend fun pricePerBitcoin(isRequired: Boolean): Double? =
+        if (isRequired) source.fiatPricePerBitcoin() else withTimeoutOrNull(DISPLAY_PRICE_TIMEOUT_MS) { source.fiatPricePerBitcoin() }
+
+    /** The send page still shows, with the input it had in [snapshot]. */
+    private fun isUnchangedSince(snapshot: SendUiState): Boolean = _state.value.let {
+        it.confirm == null && it.toText == snapshot.toText && it.amountText == snapshot.amountText &&
+            it.currency == snapshot.currency && it.mode == snapshot.mode
+    }
+
     private fun stopNext(alert: SendAlert? = null) {
         _state.update { it.copy(nextLoading = false, alert = alert ?: it.alert) }
     }
@@ -1103,5 +1218,9 @@ class SendController(
 
     private companion object {
         const val MSAT_PER_SAT = 1_000L
+        const val DISPLAY_PRICE_TIMEOUT_MS = 5_000L
+
+        // The invoice expires after an hour, so leave the service time to pay it.
+        const val WITHDRAW_INVOICE_REUSE_MILLIS = 50 * 60_000L
     }
 }
