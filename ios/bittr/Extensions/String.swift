@@ -249,6 +249,13 @@ extension String {
         return String(self[start ..< end])
     }
     
+    // Text the app didn't write, shown through attributed() as itself rather than as HTML.
+    func escapedForAttributed() -> String {
+        self.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+    
     func attributed() -> NSAttributedString {
         
         // Add HTML elements.

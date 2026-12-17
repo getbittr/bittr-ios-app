@@ -1,9 +1,12 @@
 package com.bittr.android.feature.home
 
+import com.bittr.android.core.wallet.ChannelSummary
 import com.bittr.android.core.wallet.FiatPrice
 import com.bittr.android.core.wallet.WalletOverview
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MoveBalancesTest {
@@ -18,6 +21,13 @@ class MoveBalancesTest {
         assertEquals("305 000 sats", balances.total)
         assertEquals("€ 294", balances.regularFiat)
         assertEquals("€ 305", balances.totalFiat)
+    }
+
+    @Test
+    fun `a channel that is not ready yet is counted but is not the active one`() {
+        assertFalse(moveBalances(WalletOverview(channelCount = 1), price = null).hasActiveChannel)
+        val ready = WalletOverview(channelCount = 1, activeChannel = ChannelSummary(100_000, 50_000, 1_000))
+        assertTrue(moveBalances(ready, price = null).hasActiveChannel)
     }
 
     @Test

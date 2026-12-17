@@ -12,6 +12,7 @@ internal object SendStrings {
     const val ADDRESS_AND_AMOUNT = "Address and amount"
     const val INVOICE_AND_AMOUNT = "Invoice and amount"
     const val ENTER_BITCOIN_ADDRESS = "Enter bitcoin address"
+    const val ENTER_BITCOIN_ADDRESS_2 = "Please enter a bitcoin address."
     const val ENTER_INVOICE = "Enter lightning address or invoice"
     const val ENTER_AMOUNT = "Enter amount"
     const val ENTER_VALID_AMOUNT = "Please enter a valid amount."
@@ -59,9 +60,14 @@ internal object SendStrings {
     const val TRANSACTION_TYPE_3 =
         "<b>Regular</b>\nEnter a bitcoin address, to send regular on-chain transactions.\n\n" +
             "<b>Instant</b>\nEnter an invoice or lightning address, to make instant lightning payments."
+    const val QUESTION_VC_13 =
+        "Your bittr wallet consists of a <b>bitcoin wallet</b> (for regular payments) and a <b>bitcoin lightning " +
+            "connection</b> (for instant payments).\n\n<b>You don't have a lightning connection.</b>\n\nTo open a " +
+            "connection with bittr, buy bitcoin worth <b>between 20 and 100 CHF/EUR</b>. Check your wallet's Buy " +
+            "section or getbittr.com for all information."
     const val MAXIMUM_ONCHAIN =
-        "Your bittr wallet consists of a bitcoin wallet (for regular payments) and a bitcoin lightning connection " +
-            "(for instant payments).\n\nThe maximum amount you can send for regular payments, is your full regular " +
+        "Your bittr wallet consists of a <b>bitcoin wallet</b> (for regular payments) and a <b>bitcoin lightning " +
+            "connection</b> (for instant payments).\n\nThe maximum amount you can send for regular payments, is your full regular " +
             "balance minus the minimum required transaction fees."
     const val NO_BITCOIN_ADDRESS_FOUND = "No bitcoin address found."
     const val PLEASE_SCAN = "Please scan a bitcoin or lightning address QR code or input the address manually."
@@ -137,8 +143,8 @@ internal object SendStrings {
     const val PAY_REQUEST_1 = "Are you sure you'd like to pay <payable> satoshis?"
     const val WITHDRAW_REQUEST = "Withdraw request"
     const val WITHDRAW_REQUEST_1 =
-        "You can withdraw between <minwithdrawable> and <maxwithdrawable> satoshis. How many satoshis would you like to withdraw?"
-    const val WITHDRAW_REQUEST_3 = "Are you sure you'd like to withdraw <withdrawable> satoshis?"
+        "You can withdraw <b>between <minwithdrawable> and <maxwithdrawable> satoshis</b>. How many satoshis would you like to withdraw?"
+    const val WITHDRAW_REQUEST_3 = "Are you sure you'd like to withdraw <b><withdrawable> satoshis</b>?"
     const val WITHDRAW_OUT_OF_RANGE = "Please enter an amount within the range shown."
     const val AMOUNT_IN_SATOSHIS = "Amount"
     const val LNURL_BETWEEN = "Amount must be between <min> and <max> satoshis."

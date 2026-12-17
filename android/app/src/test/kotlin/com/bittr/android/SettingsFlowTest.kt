@@ -22,6 +22,7 @@ import com.bittr.android.core.designsystem.BittrTheme
 import com.bittr.android.core.preferences.AppPreferences
 import com.bittr.android.core.preferences.Currency
 import com.bittr.android.core.preferences.DarkModeSetting
+import com.bittr.android.core.wallet.ChannelSummary
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
 import com.bittr.android.core.wallet.stub.StubWalletService
@@ -362,10 +363,29 @@ class SettingsFlowTest {
         assertEquals(listOf(payout), handled)
     }
 
-    /** Lightning connections → the question card → `header.downButton` back. */
+    /** Lightning connections without a ready connection → the explanation as an alert → Okay back. */
+    @Test
+    fun `without a ready connection Lightning connections explains in an alert`() {
+        openDeviceDetails()
+
+        composeRule.onNodeWithTag(TestID.Device.Row.lightningchannels)
+            .performScrollTo().performClick()
+        awaitTag(TestID.Alert.buttonAt(0))
+        composeRule.onNodeWithTag(TestID.Question.yellowCard).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
+        awaitTag(TestID.Device.Row.lightningchannels)
+    }
+
+    /** Lightning connections with a ready connection → the question card → `header.downButton` back. */
     @Test
     fun `the Lightning question card opens and closes`() {
-        openDeviceDetails()
+        val ready = object : WalletOverviewSource {
+            override val overview = MutableStateFlow(
+                WalletOverview(hasNode = true, hasSynced = true, channelCount = 1, activeChannel = ChannelSummary(100_000, 50_000, 1_000)),
+            )
+        }
+        openDeviceDetails(ready)
 
         // - tapOn: id: "device.row.lightningchannels"
         composeRule.onNodeWithTag(TestID.Device.Row.lightningchannels)
@@ -403,8 +423,8 @@ class SettingsFlowTest {
     // -----------------------------------------------------------------------
 
     /** The flow's route in: Home → Settings → Device details. */
-    private fun openDeviceDetails() {
-        launchOnHome()
+    private fun openDeviceDetails(deviceOverview: WalletOverviewSource = neverSynced) {
+        launchOnHome(deviceOverview = deviceOverview)
         composeRule.onNodeWithTag(TestID.Nav.settingsButton).performClick()
         awaitTag(TestID.Settings.Row.device)
         composeRule.onNodeWithTag(TestID.Settings.Row.device).performClick()

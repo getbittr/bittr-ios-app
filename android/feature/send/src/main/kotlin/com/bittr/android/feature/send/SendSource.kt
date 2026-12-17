@@ -30,6 +30,9 @@ interface SendSource {
     /** Whether the wallet has a Lightning channel at all; without one Send opens on Regular. */
     fun hasLightningChannel(): Boolean = true
 
+    /** `getActiveChannel() != nil`: a channel ready to pay. */
+    fun hasActiveChannel(): Boolean = true
+
     suspend fun feeEstimates(): FeeEstimates?
 
     /** The drain to [address] (or to the largest common output), clamped; null if it cannot be built. */
