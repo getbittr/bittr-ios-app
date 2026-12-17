@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.host
 
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import com.bittr.android.core.wallet.ldk.node.ManagedNodeFactory
 import com.bittr.android.core.wallet.ldk.node.NodeLifecycle
@@ -471,6 +472,37 @@ class WalletNodeHostTest {
             assertFalse("the wallet stays down afterwards", host.isRunning)
         }
 
+    @Test
+    fun `withWalletDown hands the stopped node to its check, and a refusal skips the block`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val node = FakeNode(mutableListOf())
+            val host = WalletNodeHost(
+                scope = this,
+                lifecycle = lifecycleOf(this, { node }),
+                presence = ForegroundPresence.None,
+            )
+            host.start()
+
+            var checked: ManagedNode? = null
+            var wiped = false
+            val refusal = runCatching {
+                host.withWalletDown(
+                    whileStopped = { stopped ->
+                        checked = stopped
+                        assertFalse("checked once stopped", stopped!!.isRunning())
+                        assertEquals("not yet released", 0, node.closes)
+                        error("a channel appeared")
+                    },
+                ) { wiped = true }
+            }.exceptionOrNull()
+
+            assertTrue(refusal is IllegalStateException)
+            assertTrue(checked === node)
+            assertFalse(wiped)
+            assertFalse(host.isRunning)
+            assertEquals(1, node.closes)
+        }
+
     /**
      * **A removal cannot land in the middle of a start.**
      *
@@ -513,4 +545,25 @@ class WalletNodeHostTest {
             assertTrue(wiped)
             assertFalse(host.isRunning)
         }
+
+    @Test
+    fun `a start reports its steps, and a failed one says so`() = runTest(UnconfinedTestDispatcher()) {
+        val steps = mutableListOf<SyncStep>()
+        fun host(factory: ManagedNodeFactory) = WalletNodeHost(
+            scope = this,
+            lifecycle = lifecycleOf(this, factory),
+            presence = RecordingPresence(),
+            runners = emptyList(),
+            onNodeStart = { steps += it },
+        )
+
+        val working = host({ FakeNode(mutableListOf()) })
+        working.start()
+        working.stop()
+        assertEquals(listOf(SyncStep.Running, SyncStep.Done, SyncStep.Waiting), steps)
+
+        steps.clear()
+        host({ error("no network") }).start()
+        assertEquals(listOf(SyncStep.Running, SyncStep.Failed), steps)
+    }
 }

@@ -6,6 +6,7 @@ import com.bittr.android.core.wallet.FiatPrice
 import com.bittr.android.core.wallet.FiatPriceSource
 import com.bittr.android.core.wallet.HomeCache
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletActivity
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
@@ -227,6 +228,7 @@ class HomeViewModelCacheTest {
         overview.value = overview.value.copy(hasSynced = true)
         assertFalse(home.uiState.value.conversionFailed)
 
+        livePrice = FiatPrice(65_000.0, "CHF")
         fetch.complete(FiatPrice(65_000.0, "CHF"))
         assertFalse(home.uiState.value.conversionFailed)
     }
@@ -257,5 +259,50 @@ class HomeViewModelCacheTest {
         latestPrice.value = FiatPrice(65_000.0, "CHF")
 
         assertFalse(home.uiState.value.conversionFailed)
+    }
+
+    @Test
+    fun `a failed node sync warns once synced`() = runTest {
+        livePrice = FiatPrice(65_000.0, "CHF")
+        overview.value = overview.value.copy(nodeSyncFailed = true)
+        val home = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertFalse("hidden while the wallet syncs", home.uiState.value.syncFailed)
+
+        overview.value = overview.value.copy(hasSynced = true)
+        assertTrue(home.uiState.value.syncFailed)
+        assertFalse(home.uiState.value.conversionFailed)
+
+        overview.value = overview.value.copy(nodeSyncFailed = false)
+        assertFalse(home.uiState.value.syncFailed)
+    }
+
+    @Test
+    fun `the conversion row follows the fetch, not the cached rate`() = runTest {
+        val fetch = CompletableDeferred<FiatPrice?>()
+        pendingFetches += fetch
+        val home = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertEquals(SyncStep.Running, home.uiState.value.conversionFetch)
+
+        fetch.complete(null)
+        assertEquals(SyncStep.Failed, home.uiState.value.conversionFetch)
+    }
+
+    @Test
+    fun `a pull to refresh fetches the rates at once, and the row follows it`() = runTest {
+        livePrice = FiatPrice(65_000.0, "CHF")
+        overview.value = overview.value.copy(hasSynced = true)
+        val home = viewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { home.uiState.collect {} }
+        assertEquals(SyncStep.Done, home.uiState.value.conversionFetch)
+
+        val fetch = CompletableDeferred<FiatPrice?>()
+        pendingFetches += fetch
+        home.refresh()
+        assertEquals(SyncStep.Running, home.uiState.value.conversionFetch)
+
+        fetch.complete(null)
+        assertEquals(SyncStep.Failed, home.uiState.value.conversionFetch)
     }
 }

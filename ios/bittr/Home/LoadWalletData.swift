@@ -354,6 +354,20 @@ extension CoreViewController {
             self.deferredPresentation = nil
             deferred()
         }
+        var choiceWasForWaitingPayout = false
+        if let choice = self.deferredPayoutChoice {
+            self.deferredPayoutChoice = nil
+            choiceWasForWaitingPayout = self.lightningNotification?.type == .lightningPayout && self.lightningNotification?.notificationID == self.pendingNotificationId
+            choice()
+        }
+        self.presentWaitingTransactionScreen()
+        
+        if self.incomingPaymentIsWaiting {
+            self.handleHTLCNotification()
+            
+            // Leave the rest for the next pass, so nothing runs over the incoming payment.
+            if self.isHandlingIncomingHTLC { return }
+        }
         
         if self.needsToHandleURI() {
             Log.info("Needs to handle URI.")
@@ -366,10 +380,10 @@ extension CoreViewController {
                 // It's a swap notification.
                 self.handleSwapNotificationFromBackground(actualNotification)
             } else if actualNotification.type == .lightningPayout {
-                // It's a payout notification.
-                self.handlePayoutNotification(actualNotification)
-            } else if actualNotification.type == .htlcIncoming {
-                self.handleHTLCNotification(actualNotification)
+                // A channel-full choice made over the PIN pad has just been carried out for this payout.
+                if !choiceWasForWaitingPayout {
+                    self.handlePayoutNotification(actualNotification)
+                }
             } else if actualNotification.type == .lnUrl {
                 // It's an LNURL notification.
                 self.handleLightningAddressNotification(actualNotification)
@@ -385,7 +399,7 @@ extension CoreViewController {
             // Skip the payout check when a wipe / PIN reset is in progress: the
             // node is about to be torn down, so signing a message against it
             // would race the teardown (force-unwrap of a nil ldkNode).
-            if userHasBittrAccount, !self.resettingPin, !self.removingWalletForIncorrectPin {
+            if userHasBittrAccount, !self.resettingPin, !self.removingWalletForIncorrectPin, !self.walletIsBeingRemoved {
                 Log.info("Check for pending payout.")
                 self.checkPendingPayout()
             }

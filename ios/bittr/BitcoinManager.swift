@@ -20,12 +20,13 @@ class BitcoinManager {
     // LDK Node single-flight startup guard.
     private let nodeStartLock = NSLock()
     private var isStartingNode = false
+    private var isRemovingWallet = false
     private var nodeStartCompletions = [(Bool) -> Void]()
     
     // BDK
-    var bdkWallet: BitcoinDevKit.Wallet?
-    var electrumClient: BitcoinDevKit.ElectrumClient?
-    var connection: BitcoinDevKit.Connection?
+    @Locked var bdkWallet: BitcoinDevKit.Wallet? = nil
+    @Locked var electrumClient: BitcoinDevKit.ElectrumClient? = nil
+    @Locked var connection: BitcoinDevKit.Connection? = nil
     let bdkStartLock = NSLock()
     let bdkScan = BdkScanState()
     
@@ -67,6 +68,7 @@ class BitcoinManager {
         case proceed         // LDKNode hasn't been started yet.
         case startInFlight   // LDKNode is already being started.
         case alreadyRunning  // LDKNode is already running.
+        case walletRemoval   // The wallet is being removed.
     }
     
     /// Claims the right to start the node.
@@ -80,6 +82,9 @@ class BitcoinManager {
         nodeStartLock.lock()
         defer { nodeStartLock.unlock() }
 
+        if isRemovingWallet {
+            return .walletRemoval
+        }
         if isStartingNode {
             if let onInFlightStart {
                 nodeStartCompletions.append(onInFlightStart)
@@ -102,6 +107,21 @@ class BitcoinManager {
         defer { endNodeStart(didStart: didStart) }
         didStart = start()
         return didStart
+    }
+
+    /// Keeps any node from starting until `endWalletRemoval()`. Refused while a start is in flight.
+    func claimWalletRemoval() -> Bool {
+        nodeStartLock.lock()
+        defer { nodeStartLock.unlock() }
+        guard !isStartingNode else { return false }
+        isRemovingWallet = true
+        return true
+    }
+    
+    func endWalletRemoval() {
+        nodeStartLock.lock()
+        isRemovingWallet = false
+        nodeStartLock.unlock()
     }
 
     private func endNodeStart(didStart: Bool) {
@@ -383,12 +403,7 @@ class BitcoinManager {
     }
     
     func nodeId() -> String? {
-        if self.ldkNode != nil {
-            let nodeID = self.ldkNode!.nodeId()
-            return nodeID
-        } else {
-            return nil
-        }
+        return self.ldkNode?.nodeId()
     }
     
     func signMessage(message: String) async throws -> String {
@@ -407,11 +422,7 @@ class BitcoinManager {
     }
     
     func listPeers() -> [PeerDetails] {
-        guard self.ldkNode != nil else {
-            return []
-        }
-        let peers = self.ldkNode!.listPeers()
-        return peers
+        return self.ldkNode?.listPeers() ?? []
     }
     
     func listPayments() -> [PaymentDetails] {
@@ -444,7 +455,8 @@ class BitcoinManager {
     }
     
     func connect(nodeId: PublicKey, address: String, persist: Bool) async throws {
-        try self.ldkNode!.connect(
+        guard let node = self.ldkNode else { throw WalletError.walletNotInitiated }
+        try node.connect(
             nodeId: nodeId,
             address: address,
             persist: persist
@@ -581,14 +593,16 @@ class BitcoinManager {
     }
     
     func receivePayment(amountMsat: UInt64, description: String, expirySecs: UInt32) async throws -> Bolt11Invoice {
+        guard let node = self.ldkNode else { throw WalletError.walletNotInitiated }
         let invoiceDescription = Bolt11InvoiceDescription.direct(description: description)
-        let invoice = try self.ldkNode!.bolt11Payment().receive(amountMsat: amountMsat, description: invoiceDescription, expirySecs: expirySecs)
+        let invoice = try node.bolt11Payment().receive(amountMsat: amountMsat, description: invoiceDescription, expirySecs: expirySecs)
         return invoice
     }
     
     func receivePaymentWithHash(amountMsat: UInt64, descriptionHash: String, expirySecs: UInt32) async throws -> Bolt11Invoice {
+        guard let node = self.ldkNode else { throw WalletError.walletNotInitiated }
         let invoiceDescription = Bolt11InvoiceDescription.hash(hash: descriptionHash)
-        let invoice = try self.ldkNode!.bolt11Payment().receive(amountMsat: amountMsat, description: invoiceDescription, expirySecs: expirySecs)
+        let invoice = try node.bolt11Payment().receive(amountMsat: amountMsat, description: invoiceDescription, expirySecs: expirySecs)
         return invoice
     }
     
@@ -662,7 +676,7 @@ class BitcoinManager {
     }
     
     func deleteDocuments() throws {
-        try FileManager.default.deleteAllContentsInDocumentsDirectory()
+        try FileManager.default.deleteAllContentsInDocumentsDirectory(keeping: LightningStorage.quarantineDirectoryName)
     }
     
     func resetNodeState() {
@@ -671,6 +685,9 @@ class BitcoinManager {
         // Clear node reference
         self.ldkNode = nil
         self.cancelEventListener()
+        
+        // Under the start lock, so a BDK start in progress finishes first and nothing reads these halfway.
+        self.bdkStartLock.lock()
         
         // Clear wallet reference
         self.bdkWallet = nil
@@ -686,6 +703,7 @@ class BitcoinManager {
         
         // Reset other state variables
         self.xpub = ""
+        self.bdkStartLock.unlock()
         
         Log.info("🔍 [DEBUG] BitcoinManager - Node state reset completed")
     }
@@ -810,19 +828,36 @@ enum WalletError: Error {
     case storedWalletOnAnotherNetwork
 }
 
+// A value read and replaced from several threads.
+@propertyWrapper
+final class Locked<Value> {
+    
+    private let lock = NSLock()
+    private var value: Value
+    
+    init(wrappedValue: Value) {
+        self.value = wrappedValue
+    }
+    
+    var wrappedValue: Value {
+        get { self.lock.withLock { self.value } }
+        set {
+            // Hand the old value out, so it's freed outside the lock.
+            _ = self.lock.withLock { () -> Value in
+                let replaced = self.value
+                self.value = newValue
+                return replaced
+            }
+        }
+    }
+}
+
 extension FileManager {
     
-    func deleteAllContentsInDocumentsDirectory() throws {
-        
-        if #available(iOS 16.0, *) {
-            let documentsURL = URL.documentsDirectory
-            let contents = try contentsOfDirectory(at: documentsURL, includingPropertiesForKeys: nil, options: [])
-            for fileURL in contents {
-                try removeItem(at: fileURL)
-            }
-        } else {
-            // Fallback on earlier versions
-            try FileManager.default.removeItem(atPath: LightningStorage().getDocumentsDirectory())
+    func deleteAllContentsInDocumentsDirectory(keeping keptName:String) throws {
+        let contents = try contentsOfDirectory(at: LightningStorage.documentsURL, includingPropertiesForKeys: nil, options: [])
+        for fileURL in contents where fileURL.lastPathComponent != keptName {
+            try removeItem(at: fileURL)
         }
     }
 }

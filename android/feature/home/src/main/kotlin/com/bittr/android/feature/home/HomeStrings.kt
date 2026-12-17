@@ -43,7 +43,11 @@ internal object HomeStrings {
     const val CONVERSION_FAIL =
         "We're experiencing an issue fetching the latest conversion rates. Temporarily, our calculations - if " +
             "available - won't reflect bitcoin's current value."
+    const val SYNC_FAIL =
+        "We couldn't sync your wallet, so the balance and transactions shown may be outdated.\n\n" +
+            "Pull down on the home screen to try again."
     const val CONVERSION_UNAVAILABLE = "Conversion rates unavailable"
+    const val WALLET_SYNC_FAILED = "Wallet sync failed"
 
     // The transaction screen — `TransactionVCLanguage.swift`.
     /** `transaction`. */
@@ -61,9 +65,10 @@ internal object HomeStrings {
     const val CURRENT_VALUE = "Current value"
     const val COPIED = "Copied"
 
-    // The sync overlay — `SyncingStatus.swift`'s three rows.
+    // The sync overlay — `SyncingStatus.swift`'s four rows.
     const val FETCH_CONVERSION_RATES = "Fetch conversion rates"
     const val START_LIGHTNING_NODE = "Start lightning node"
+    const val SYNC_WALLET = "Sync wallet"
     const val FINAL_CALCULATIONS = "Final calculations"
     const val DESCRIPTION = "Description"
 

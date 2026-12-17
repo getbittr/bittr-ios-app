@@ -15,6 +15,10 @@ extension CoreViewController {
     
     @objc func appDidBecomeActive() {
         self.hidePrivacyCover()
+        
+        if self.incomingPaymentIsWaiting, self.userHasSignedIn, self.walletHasSynced {
+            self.handleHTLCNotification()
+        }
     }
     
     func showPrivacyCover() {
@@ -132,8 +136,8 @@ extension CoreViewController {
         if self.presentedViewController != nil { self.dismiss(animated: false) }
         self.hideSettings()
         
-        // Remove any loading overlay, because it would block the PIN pad.
-        self.hideLoading()
+        self.holdLoadingUntilSignIn()
+        self.hideAlertOnOwnView()
         
         // Prepare and show PinVC.
         self.pinVC?.clearPinField()
@@ -201,7 +205,7 @@ extension CoreViewController {
         self.hidePinAndSignup {
             self.pinContainerView.alpha = 0
             
-            if !self.walletHasSynced, self.lightningNotification != nil || self.needsToHandleURI() {
+            if !self.walletHasSynced, self.lightningNotification != nil || self.incomingPaymentIsWaiting || self.needsToHandleURI() {
                 // A notification will be handled after syncing the wallet.
                 self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
             }
@@ -252,6 +256,8 @@ extension CoreViewController {
                 self.pinBottom = NSLayoutConstraint(item: self.pinContainerView, attribute: .bottom, relatedBy: .equal, toItem: self.view, attribute: .bottom, multiplier: 1, constant: 0)
                 NSLayoutConstraint.activate([self.pinBottom])
                 self.view.layoutIfNeeded()
+                
+                self.bringBackHeldLoading()
             }
             self.currentPage = .signup
         }
@@ -292,6 +298,7 @@ extension CoreViewController {
             NSLayoutConstraint.activate([self.signupBottom, self.pinBottom, self.homeContainerTop, self.menuBarBottom])
             self.view.layoutIfNeeded()
         } completion: { finished in
+            self.bringBackHeldLoading()
             completion?()
             
             if walletHadSynced, self.userHasSignedIn {

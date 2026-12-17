@@ -205,14 +205,12 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
         self.bdkSpinner.startAnimating()
         self.showAlert(title: Language.getWord(withID: "syncing"), message: Language.getWord(withID: "awaitingbdksync"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
         
-        // Check whether BDK wallet is currently scanning.
-        if !BitcoinManager.shared.bdkWalletIsScanning {
+        // A previously scanned wallet waits for its light sync instead of scanning again.
+        if BitcoinManager.shared.bdkWallet != nil, BitcoinManager.shared.hasStoredFullScan, BitcoinManager.shared.bdkLightSyncIsRunning {
+            Log.info("Waiting for the loaded BDK wallet's light sync.")
+        } else if !BitcoinManager.shared.bdkWalletIsScanning {
             Log.info("BDK wallet isn't scanning. Will start scan.")
-
-            // didStartBDK is synchronous and blocking (descriptor derivation,
-            // SQLite connection, electrum client setup), so run it off main
-            // and hop back for the UI outcomes. didSyncBdkWallet manages its
-            // own threading and completes on main.
+            
             DispatchQueue.global(qos: .userInitiated).async {
                 let didStartBDK = BitcoinManager.shared.didStartBDK()
                 DispatchQueue.main.async {

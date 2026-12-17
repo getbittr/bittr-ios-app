@@ -8,6 +8,7 @@ import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.ldk.lightning.NodeEvent
 import com.bittr.android.core.wallet.ldk.lightning.PaymentFailureReasonView
 import com.bittr.android.push.BittrPayoutTracker
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,6 +54,10 @@ class TransactionConfirmationsTest {
         }
     }
     private val payouts = BittrPayoutTracker()
+    private val unlocks = MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
+    private val confirmedPayouts = mutableListOf<String>()
+    private var pauseGate: CompletableDeferred<Unit>? = null
+    private var waitingPayout: String? = null
 
     private val confirmations = TransactionConfirmations(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -62,10 +67,13 @@ class TransactionConfirmationsTest {
         history = history,
         refresh = { refreshes += 1; onRefresh(refreshes) },
         canShow = { showable },
-        pause = {},
+        pause = { pauseGate?.await() },
         bittr = lookup,
         payouts = payouts,
         clockMillis = { now },
+        unlocked = unlocks,
+        onPayoutConfirmed = { confirmedPayouts += it },
+        waitingPayout = { waitingPayout },
     )
 
     init {
@@ -133,6 +141,92 @@ class TransactionConfirmationsTest {
         nodeEvents.tryEmit(NodeEvent.PaymentFailed("hash4", PaymentFailureReasonView.RouteNotFound))
         assertTrue(opened.isEmpty())
         assertNull(confirmations.paymentFailure.value)
+    }
+
+    @Test
+    fun `a transaction asked for while locked opens after the unlock, once`() {
+        showable = false
+        publish(lightningRow("preimage14", "hash14"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash14", 1))
+        unlocks.tryEmit(false)
+        assertTrue(opened.isEmpty())
+
+        showable = true
+        unlocks.tryEmit(true)
+        unlocks.tryEmit(true)
+        assertEquals(listOf("preimage14"), openedIds)
+    }
+
+    @Test
+    fun `a transaction waiting behind the PIN is dropped with the wallet`() {
+        showable = false
+        publish(lightningRow("preimage15", "hash15"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash15", 1))
+        confirmations.reset()
+
+        showable = true
+        unlocks.tryEmit(true)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun `a payout's payment is recognised by its invoice when no payout is expected any more`() {
+        payouts.rememberInvoice("HASH16", "notification-16")
+        lookup.confirms += "preimage16"
+        publish(lightningRow("preimage16", "hash16"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash16", 1_000_000))
+        assertEquals(listOf(TransactionRequest("preimage16", confetti = true)), opened)
+        assertEquals("notification-16", lookup.descriptions["hash16"])
+    }
+
+    @Test
+    fun `a payout's payment takes its own payout's id, and leaves a later payout expected`() {
+        payouts.rememberInvoice("hash17", "notification-17")
+        payouts.expect("notification-18", now)
+        lookup.confirms += "preimage17"
+        publish(lightningRow("preimage17", "hash17"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash17", 1_000_000))
+        assertEquals("notification-17", lookup.descriptions["hash17"])
+        assertEquals("notification-18", payouts.awaiting(now))
+    }
+
+    @Test
+    fun `a confirmed payout is reported for its payment and for the channel it opened`() {
+        payouts.expect("notification-19", now)
+        lookup.confirms += "funding-19"
+        lookup.confirms += "preimage19"
+        nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-19", "funding-19"))
+        publish(lightningRow("preimage19", "hash19"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash19", 1_000_000))
+        assertEquals(listOf("notification-19", "notification-19"), confirmedPayouts)
+    }
+
+    @Test
+    fun `a payment bittr doesn't confirm reports no payout`() {
+        payouts.expect("notification-20", now)
+        publish(lightningRow("preimage20", "hash20"))
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash20", 1_000_000))
+        assertEquals(listOf(TransactionRequest("preimage20")), opened)
+        assertTrue(confirmedPayouts.isEmpty())
+    }
+
+    @Test
+    fun `a check that finishes after the wallet is gone stores and opens nothing`() {
+        payouts.expect("notification-21", now)
+        lookup.confirms += "preimage21"
+        showable = false
+        publish(lightningRow("preimage21", "hash21"))
+        val gate = CompletableDeferred<Unit>()
+        pauseGate = gate
+        nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash21", 1_000_000))
+        confirmations.reset()
+        gate.complete(Unit)
+
+        showable = true
+        unlocks.tryEmit(true)
+        assertTrue(opened.isEmpty())
+        assertTrue(lookup.descriptions.isEmpty())
+        assertTrue(confirmedPayouts.isEmpty())
     }
 
     @Test
@@ -239,6 +333,16 @@ class TransactionConfirmationsTest {
             opened,
         )
         assertNull("the payment's check is the one that clears it", payouts.awaiting(now))
+    }
+
+    @Test
+    fun `a new channel confirmed before its payout is requested answers the waiting payout`() {
+        waitingPayout = "notification-14"
+        lookup.confirms += "funding-14"
+        nodeEvents.tryEmit(NodeEvent.ChannelPending("channel-14", "funding-14"))
+
+        assertEquals(listOf("notification-14"), confirmedPayouts)
+        assertEquals("notification-14", lookup.descriptions["funding-14"])
     }
 
     @Test

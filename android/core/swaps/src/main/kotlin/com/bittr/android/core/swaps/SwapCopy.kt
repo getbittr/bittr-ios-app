@@ -27,6 +27,8 @@ object SwapCopy {
     const val OOPS = "Oops!"
     const val SYNCING = "Syncing"
     const val AWAITING_BDK_SYNC = "To send a regular transaction, please wait a moment while we sync your wallet."
+    const val ONCHAIN_SYNC_FAILED_TITLE = "Syncing issue"
+    const val ONCHAIN_SYNC_FAILED = "We ran into an issue syncing the on-chain part of your wallet. Please try again later."
     const val CANNOT_PROCEED = "We couldn't proceed to the next step"
     const val SWAP_ERROR_2 = "We encountered some issue while processing your swap. No funds have been swapped. Please try again."
     const val VALIDATION_FAILED = "We could not verify the swap details we received. No funds have been sent. Please try again."

@@ -67,6 +67,9 @@ enum class SyncStep {
     /** The wallet was replaced while the network call was in flight. See [OnchainSync]. */
     WalletReplaced,
 
+    // The watchdog gave up on the full scan while the network call was in flight.
+    GivenUp,
+
     /** `applyUpdate` threw. BDK's `CannotConnectException`: the update does not attach to this wallet's chain. */
     ApplyUpdate,
 }
@@ -159,6 +162,9 @@ interface OnchainSyncPort<W : Any, F : Any, S : Any, U : Any> {
 
     /** `self.electrumClient = try ElectrumClient(url:)`: a new connection, after a light sync hung. */
     fun reconnectElectrum()
+
+    // Leaves a client a hung scan may hold, without waiting for it. The next call builds a new one.
+    fun forgetElectrum()
 }
 
 /**
@@ -252,14 +258,18 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
     private val onError: (Throwable, Int) -> Unit = { _, _ -> },
 ) {
 
+    init {
+        scans.onAbandoned = port::forgetElectrum
+    }
+
     /**
      * `didSyncBdkWallet`, with the claim and the watchdog delegated to
      * [ScanCoordinator].
      *
      * Returns what iOS's completion carries: whether the wallet got scanned.
      * A caller that loses the race attaches to the running scan and gets its
-     * answer rather than starting a second one; a caller still waiting at 180
-     * seconds is told `false` while the scan runs on. Both are
+     * answer rather than starting a second one; at 180 seconds the scan is given up
+     * on and everyone waiting is told `false`. Both are
      * [ScanCoordinator]'s behaviour and its tests.
      */
     suspend fun fullScan(): Boolean {
@@ -269,7 +279,8 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
             scanOnce(generation)
         }
         // A rebuild asked for while another caller's scan ran has only waited on it, so run it now.
-        if (ran || record?.rebuildRequested != true) return scanned
+        // Not after a failed wait, which a teardown may have ended.
+        if (ran || !scanned || record?.rebuildRequested != true) return scanned
         return scans.fullScan { generation -> scanOnce(generation) }
     }
 
@@ -278,12 +289,13 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
         val reopen = record?.rebuildRequested == true || port.currentWallet() == null
         if (reopen && !rebuildWallet(generation)) return false
 
-        val outcome = runFullScan()
+        val scannedDatabaseCreatedAt = record?.databaseCreatedAt
+        val outcome = runFullScan { scans.isCurrent(generation) }
         when (outcome) {
             is SyncOutcome.Applied -> {
                 // Only count the full scan as done once it has persisted.
                 if (outcome.persisted) {
-                    record?.storeFullScanCompletion()
+                    record?.storeFullScanCompletion(scannedDatabaseCreatedAt)
                 } else {
                     // The stored data lacks this scan, so the next launch must scan again.
                     outcome.persistFailure?.let { onError(it, ROW_FULL_SCAN_PERSIST) }
@@ -311,12 +323,18 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
         log("Will rebuild the BDK wallet.")
         val reopen = reopenWallet ?: return false
 
-        var claim = scans.claimLightSync()
+        // A light sync stuck behind hung ones would never give up its claim, so release it before each try.
+        fun claimForRebuild(): LightSyncClaim? {
+            scans.releaseStuckLightSync()
+            return scans.claimLightSync()
+        }
+
+        var claim = claimForRebuild()
         var attempts = 0
         while (claim == null && attempts < REBUILD_WAIT_ATTEMPTS) {
             delay(REBUILD_WAIT_MILLIS)
             attempts += 1
-            claim = scans.claimLightSync()
+            claim = claimForRebuild()
         }
         if (claim == null) {
             log("A light sync is still running. Will rebuild the BDK wallet later.")
@@ -338,7 +356,9 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
      * `lightSyncBdkWallet() -> LightSyncOutcome`.
      *
      * Stands down while a full scan is running, and while another light sync is. One that
-     * takes over a hung light sync's claim reconnects to Electrum first.
+     * takes over a hung light sync's claim reconnects to Electrum first. One that can't take
+     * over fails: before the first scan it reconnects, so the caller can scan in full, and
+     * after it a pull to refresh starts light syncs over.
      */
     fun lightSync(): LightSyncOutcome {
         // Stand down while a full scan is running.
@@ -349,6 +369,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
 
         // One light sync at a time.
         val claim = scans.claimLightSync() ?: run {
+            if (scans.lightSyncIsStuck) return failStuckLightSync()
             log("Skipping light sync — another one is in progress.")
             return LightSyncOutcome.SkippedForLightSync
         }
@@ -382,6 +403,20 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
         }
     }
 
+    private fun failStuckLightSync(): LightSyncOutcome {
+        if (scans.hasBeenScanned) {
+            log("Light sync is stuck behind hung ones. A pull to refresh will start it over.")
+            return LightSyncOutcome.Failed
+        }
+        log("Light sync is stuck behind hung ones. Will reconnect to Electrum.")
+        try {
+            port.reconnectElectrum()
+        } catch (failure: Exception) {
+            onError(failure, ROW_RECONNECT_STUCK)
+        }
+        return LightSyncOutcome.Failed
+    }
+
     /**
      * The full-scan sequence itself, with the step that stopped it.
      *
@@ -389,7 +424,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
      * the one bit iOS's callers get, and a test that could only see that bit
      * could not tell a persist failure from a connectivity failure.
      */
-    fun runFullScan(): SyncOutcome {
+    fun runFullScan(isCurrent: () -> Boolean = { true }): SyncOutcome {
         val wallet = port.currentWallet()
             ?: return SyncOutcome.NotApplied(SyncStep.NoWallet)
 
@@ -405,6 +440,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
             return SyncOutcome.NotApplied(SyncStep.FetchUpdate, failure)
         }
 
+        if (!isCurrent()) return SyncOutcome.NotApplied(SyncStep.GivenUp)
         return applyAndPersist(wallet, update)
     }
 
@@ -435,6 +471,11 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
             port.sync(request, LIGHT_SYNC)
         } catch (failure: Exception) {
             return SyncOutcome.NotApplied(SyncStep.FetchUpdate, failure)
+        }
+
+        // A full scan may have started while this one fetched.
+        if (!scans.mayLightSync()) {
+            return SyncOutcome.NotApplied(SyncStep.FullScanInProgress)
         }
 
         return applyAndPersist(wallet, update)
@@ -511,6 +552,7 @@ class OnchainSync<W : Any, F : Any, S : Any, U : Any>(
         const val ROW_FULL_SCAN_FETCH = 236
         const val ROW_FULL_SCAN_APPLY = 243
         const val ROW_FULL_SCAN_PERSIST = 250
+        const val ROW_RECONNECT_STUCK = 563
         const val ROW_RECONNECT = 565
         const val ROW_LIGHT_SYNC_BUILD = 570
         const val ROW_LIGHT_SYNC_FETCH = 582

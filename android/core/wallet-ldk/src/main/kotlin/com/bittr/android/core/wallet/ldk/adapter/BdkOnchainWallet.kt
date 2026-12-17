@@ -77,6 +77,7 @@ class BdkSyncPort(
     private val connection: (Wallet) -> Connection,
     private val electrum: () -> ElectrumClient,
     private val reconnect: () -> Unit,
+    private val forget: () -> Unit,
 ) : OnchainSyncPort<Wallet, FullScanRequest, SyncRequest, Update> {
 
     override fun currentWallet(): Wallet? = wallet()
@@ -109,6 +110,8 @@ class BdkSyncPort(
     }
 
     override fun reconnectElectrum() = reconnect()
+
+    override fun forgetElectrum() = forget()
 }
 
 /**
@@ -248,6 +251,7 @@ object BdkWalletFactory {
         databaseFile: File,
         record: BdkScanRecord,
         topPoolIndex: () -> Int?,
+        onNewWallet: () -> Unit,
         log: (String) -> Unit,
         onError: (Throwable, Int) -> Unit,
     ): BdkWallet {
@@ -286,6 +290,7 @@ object BdkWalletFactory {
                             port = BdkOpen(databaseFile, bdkNetwork, external, internal),
                             record = record,
                             topPoolIndex = topPoolIndex,
+                            onNewWallet = onNewWallet,
                             log = log,
                             onError = onError,
                         ).open()
@@ -380,8 +385,9 @@ object BdkWalletFactory {
  *
  * ## The locking is iOS's `bdkStartLock`, plus one Android-only read
  *
- * [open] and [close] are `synchronized` for the reason `didStartBDK` takes a
- * lock: two starts racing would build two wallets over one SQLite file. The
+ * [open] builds the wallet and [close] releases it under [lock] for the reason `didStartBDK` takes a
+ * lock: two starts racing would build two wallets over one SQLite file. The Electrum
+ * client connects outside it ([ElectrumSlot]). The
  * extra piece is [current] being `@Volatile` — it is read from a *third* place,
  * the full scan running in `ScanCoordinator`'s own scope, and that read is
  * `OnchainSync`'s `===` check on whether the wallet was replaced mid-scan. A
@@ -400,6 +406,7 @@ object BdkWalletFactory {
  * @param record the stored full scan and rebuild request.
  * @param topPoolIndex the highest index in the cached on-chain address pool, revealed
  *   again (plus five) on a newly built wallet.
+ * @param onNewWallet see [BdkWalletOpener].
  */
 class BdkOnchainWalletHolder(
     private val mnemonic: () -> String?,
@@ -408,6 +415,7 @@ class BdkOnchainWalletHolder(
     private val electrumUrl: String,
     private val record: BdkScanRecord,
     private val topPoolIndex: () -> Int?,
+    private val onNewWallet: () -> Unit,
     private val log: (String) -> Unit = {},
     /** A failure iOS hands `handleError`, with its row. */
     private val onError: (Throwable, Int) -> Unit = { _, _ -> },
@@ -420,8 +428,7 @@ class BdkOnchainWalletHolder(
     @Volatile
     private var current: BdkWallet? = null
 
-    @Volatile
-    private var electrum: ElectrumClient? = null
+    private val electrum = ElectrumSlot(lock) { ElectrumClient(electrumUrl) }
 
     /** Set by [close], the teardown, and cleared by [open], so a failed open is not taken for one. */
     @Volatile
@@ -453,36 +460,50 @@ class BdkOnchainWalletHolder(
      */
     val transactions: WalletTransactions = BdkWalletTransactions { current?.wallet }
 
-    override fun open(): Boolean = synchronized(lock) {
-        released = false
-        // `guard self.bdkWallet == nil else { return true }`. Idempotent, and the
-        // loop relies on it: a node restart within one process re-runs `open`.
-        if (current != null) return true
+    override fun open(): Boolean = start(reopening = false)
 
-        return try {
-            // Inside the `try`, not above it. `SeedVault.read` returns null for
-            // "there is no seed" and *throws* for "the Keystore could not answer
-            // right now" — a distinction iOS does not have, because
-            // `CacheManager.getMnemonic()` only ever returns nil. A throw
-            // escaping here would leave `OnchainSyncLoop.run` via its `finally`
-            // and reach `WalletNodeHost.onRunnerStopped`, so a transient unlock
-            // failure would end the sync loop for the life of the node rather
-            // than failing one open.
-            val words = mnemonic() ?: return false
-
-            current = BdkWalletFactory.open(words, network, databaseFile, record, topPoolIndex, log, onError)
-            _opened.value = true
-            // Built here as well as lazily below, because iOS builds it inside
-            // `didStartBDK` (`BDKManager.swift:166`) and treats a failure there
-            // as a failed start rather than as a failed sync. A wallet that
-            // cannot reach its Electrum server is not a wallet that opened.
-            replaceElectrum()
-            true
+    private fun start(reopening: Boolean): Boolean {
+        val opening = synchronized(lock) {
+            if (reopening) {
+                if (released) return false
+                closeLocked()
+            } else {
+                released = false
+                // `guard self.bdkWallet == nil else { return true }`. Idempotent, and the
+                // loop relies on it: a node restart within one process re-runs `open`.
+                if (current != null) return true
+            }
+            try {
+                // Inside the `try`, not above it. `SeedVault.read` returns null for
+                // "there is no seed" and *throws* for "the Keystore could not answer
+                // right now" — a distinction iOS does not have, because
+                // `CacheManager.getMnemonic()` only ever returns nil. A throw
+                // escaping here would leave `OnchainSyncLoop.run` via its `finally`
+                // and reach `WalletNodeHost.onRunnerStopped`, so a transient unlock
+                // failure would end the sync loop for the life of the node rather
+                // than failing one open.
+                val words = mnemonic() ?: return false
+                BdkWalletFactory.open(words, network, databaseFile, record, topPoolIndex, onNewWallet, log, onError)
+                    .also { current = it }
+            } catch (failure: Exception) {
+                onOpenFailure(failure)
+                closeLocked()
+                return false
+            }
+        }
+        // Built here as well as lazily below, because iOS builds it inside
+        // `didStartBDK` (`BDKManager.swift:166`) and treats a failure there
+        // as a failed start rather than as a failed sync. A wallet that
+        // cannot reach its Electrum server is not a wallet that opened.
+        val connected = try {
+            electrum.replace { current === opening }
         } catch (failure: Exception) {
             onOpenFailure(failure)
-            closeLocked()
-            false
+            synchronized(lock) { if (current === opening) closeLocked() }
+            return false
         }
+        // Last, as the address pool starts on it.
+        return connected && synchronized(lock) { (current === opening).also { if (it) _opened.value = true } }
     }
 
     override fun close() = synchronized(lock) {
@@ -499,19 +520,7 @@ class BdkOnchainWalletHolder(
      * that outlived it must not open a wallet nobody owns. After a failed open it tries
      * again, so the next rebuild recovers once Electrum can be reached.
      */
-    fun reopen(): Boolean = synchronized(lock) {
-        if (released) return false
-        closeLocked()
-        open()
-    }
-
-    /** A new Electrum client in place of the current one, which is closed. */
-    private fun replaceElectrum() {
-        val previous = electrum
-        electrum = ElectrumClient(electrumUrl)
-        // A call still inside the previous client keeps its handle until it returns.
-        runCatching { previous?.close() }
-    }
+    fun reopen(): Boolean = start(reopening = true)
 
     /**
      * The sync sequence for whatever wallet is open, bound to [scans].
@@ -543,15 +552,15 @@ class BdkOnchainWalletHolder(
             },
             // iOS's `if self.electrumClient == nil` inside `didSyncBdkWallet`
             // (`BDKManager.swift:232–239`): rebuilt on demand when a teardown
-            // cleared it, rather than failing the sync. Under the lock, as reconnect replaces it.
-            electrum = { synchronized(lock) { electrum ?: ElectrumClient(electrumUrl).also { electrum = it } } },
+            // cleared it, rather than failing the sync.
+            electrum = electrum::get,
             // A hung light sync may have left the Electrum connection stuck, so open a new one.
             reconnect = {
-                synchronized(lock) {
-                    check(current != null) { "No wallet is open" }
-                    replaceElectrum()
-                }
+                check(current != null) { "No wallet is open" }
+                check(electrum.replace { current != null }) { "No wallet is open" }
             },
+            // The hung call keeps its own handle.
+            forget = electrum::forget,
         ),
         scans = scans,
         closures = closures,
@@ -649,8 +658,7 @@ class BdkOnchainWalletHolder(
         _opened.value = false
         runCatching { current?.close() }
         current = null
-        runCatching { electrum?.close() }
-        electrum = null
+        electrum.closeLocked()
     }
 
     private companion object {

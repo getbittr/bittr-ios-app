@@ -413,6 +413,12 @@ extension UIViewController {
         }
     }
     
+    // Hides the alert on this controller's own view, whichever controller showed it.
+    func hideAlertOnOwnView() {
+        self.alertPresenter = nil
+        self.hideAlert()
+    }
+    
     func hideAlert() {
         let host = self.alertPresenter ?? self
         DispatchQueue.main.async {
@@ -648,9 +654,21 @@ extension UIViewController {
 
     // Shows a non-dismissable loading overlay over this view controller.
     // `id` names which loading card this is (TestID.Loading.…) — see showAlert.
-    func showLoading(id: String? = nil, message: String) {
+    func showLoading(id: String? = nil, message: String, ifStillHeld: Bool = false) {
         DispatchQueue.main.async {
-
+            
+            // Never cover the PIN pad.
+            if let coreVC = self as? CoreViewController, !coreVC.userHasSignedIn {
+                coreVC.loadingMessageAfterSignIn = message
+                return
+            }
+            
+            // A held card whose request finished in the meantime stays gone.
+            if ifStillHeld {
+                guard let coreVC = self as? CoreViewController, coreVC.loadingMessageAfterSignIn != nil else { return }
+                coreVC.loadingMessageAfterSignIn = nil
+            }
+            
             // Already showing → just swap the message, don't stack a second overlay.
             if let existing = self.view.subviews.compactMap({ $0 as? LoadingOverlayView }).first(where: { !$0.isDismissing }) {
                 existing.messageLabel?.text = message
@@ -704,9 +722,33 @@ extension UIViewController {
     // Slides the loading overlay back down and removes it.
     func hideLoading() {
         DispatchQueue.main.async {
+            (self as? CoreViewController)?.loadingMessageAfterSignIn = nil
             for overlay in self.view.subviews.compactMap({ $0 as? LoadingOverlayView }) where !overlay.isDismissing {
                 self.slideOut(overlay, from: self)
             }
+        }
+    }
+}
+
+extension CoreViewController {
+    
+    // Slides the loading overlay down, and brings it back once the user has signed in.
+    func holdLoadingUntilSignIn() {
+        DispatchQueue.main.async {
+            let subviews = self.view.subviews
+            for overlay in subviews.compactMap({ $0 as? LoadingOverlayView }) where !overlay.isDismissing {
+                // fromPinToHome shows the syncing card again.
+                if let message = overlay.messageLabel?.text, message != Language.getWord(withID: "syncingwallet3") {
+                    self.loadingMessageAfterSignIn = message
+                }
+                self.slideOut(overlay, from: self)
+            }
+        }
+    }
+    
+    func bringBackHeldLoading() {
+        if let message = self.loadingMessageAfterSignIn {
+            self.showLoading(message: message, ifStillHeld: true)
         }
     }
 }

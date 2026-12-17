@@ -9,6 +9,9 @@ package com.bittr.android.core.wallet.ldk.onchain
  */
 interface OnchainSendSupport {
 
+    // Retries a failed start or refresh at once. False as soon as it fails.
+    suspend fun awaitScan(): Boolean
+
     /** `bdkWallet != nil && bdkWalletHasBeenScanned` — open, and the full scan has applied. */
     val isReady: Boolean
 
