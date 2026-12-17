@@ -1,6 +1,7 @@
 package com.bittr.android.core.wallet.ldk.onchain
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -116,7 +117,10 @@ class OnchainSyncLoopTest {
     private class FakeRecord(var fullScanStored: Boolean = false) : BdkScanRecord {
         override var rebuildRequested = false
         override val hasStoredFullScan: Boolean get() = fullScanStored
-        override fun storeFullScanCompletion() { fullScanStored = true }
+        override var databaseCreatedAt: Long? = 1_000L
+        override fun storeFullScanCompletion(scannedDatabaseCreatedAt: Long?) {
+            fullScanStored = scannedDatabaseCreatedAt == databaseCreatedAt
+        }
         override fun clearFullScanCompletion() { fullScanStored = false }
         override fun requestRebuild() { rebuildRequested = true; fullScanStored = false }
         override fun clearRebuildRequest() { rebuildRequested = false }
@@ -126,7 +130,7 @@ class OnchainSyncLoopTest {
 
         val wallet = FakeWallet(canOpen)
         val port = StubPort()
-        val scans = ScanCoordinator(scope)
+        val scans = ScanCoordinator(scope, nowMillis = { scope.testScheduler.currentTime })
         val record = FakeRecord()
         val events = mutableListOf<OnchainLoopEvent>()
         var reopens = 0
@@ -388,6 +392,116 @@ class OnchainSyncLoopTest {
         assertEquals(listOf(OnchainLoopEvent.LoadedWalletLightSynced), fixture.events)
 
         runner.cancelAndJoin()
+    }
+
+    /** Runs a start with a stored scan whose light syncs block in [onLightSync], until [isDone]. */
+    private fun startWithSlowLightSyncs(
+        onLightSync: (number: Int) -> Unit,
+        isDone: (Fixture) -> Boolean,
+        check: (Fixture) -> Unit,
+    ) = runBlocking {
+        val scheduled = TestScope()
+        val fixture = Fixture(scheduled)
+        fixture.record.fullScanStored = true
+        val started = AtomicInteger()
+        val slowSyncs = object : OnchainSyncPort<String, String, String, String> by fixture.port {
+            override fun sync(request: String, parameters: LightSyncParameters): String {
+                onLightSync(started.incrementAndGet())
+                return "update"
+            }
+        }
+        val syncScope = CoroutineScope(Dispatchers.IO)
+        try {
+            val runner = scheduled.launch {
+                OnchainSyncLoop(
+                    wallet = fixture.wallet,
+                    sync = OnchainSync(slowSyncs, fixture.scans, closures = null, record = fixture.record, reopenWallet = null),
+                    scans = fixture.scans,
+                    record = fixture.record,
+                    balances = null,
+                    foregroundReturns = null,
+                    syncNode = null,
+                    lightSyncScope = syncScope,
+                    report = { fixture.events += it },
+                ).run()
+            }
+            withTimeout(10_000) {
+                while (!isDone(fixture)) {
+                    scheduled.testScheduler.advanceTimeBy(1_000)
+                    scheduled.testScheduler.runCurrent()
+                    kotlinx.coroutines.delay(1)
+                }
+            }
+            check(fixture)
+            runner.cancel()
+            scheduled.testScheduler.runCurrent()
+        } finally {
+            syncScope.cancel()
+        }
+    }
+
+    @Test
+    fun `light syncs that hang at the start end in a full scan`() {
+        val release = CountDownLatch(1)
+        val hanging = CountDownLatch(2)
+        try {
+            startWithSlowLightSyncs(
+                onLightSync = { hanging.countDown(); release.await() },
+                isDone = { it.port.fullScans > 0 },
+            ) { fixture ->
+                assertEquals("no third light sync was blocked", 0L, hanging.count)
+                assertEquals(OnchainLoopEvent.FullScanApplied, fixture.events.first())
+                assertTrue(fixture.scans.hasBeenScanned)
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `a light sync at the start that succeeds after its limit still counts`() {
+        val releaseFirst = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        try {
+            startWithSlowLightSyncs(
+                onLightSync = { number ->
+                    if (number == 1) {
+                        releaseFirst.await()
+                    } else {
+                        releaseFirst.countDown()
+                        releaseSecond.await()
+                    }
+                },
+                isDone = { it.events.isNotEmpty() },
+            ) { fixture ->
+                assertEquals(OnchainLoopEvent.LoadedWalletLightSynced, fixture.events.first())
+                assertTrue(fixture.scans.hasBeenScanned)
+                assertEquals(0, fixture.port.fullScans)
+            }
+        } finally {
+            releaseFirst.countDown()
+            releaseSecond.countDown()
+        }
+    }
+
+    /** Each fails once the next has taken over, so light syncs never count as stuck. */
+    @Test
+    fun `light syncs at the start that keep passing their limit end in a full scan`() {
+        val releases = List(100) { CountDownLatch(1) }
+        try {
+            startWithSlowLightSyncs(
+                onLightSync = { number ->
+                    if (number > 1) releases[number - 2].countDown()
+                    releases[number - 1].await()
+                    throw IllegalStateException("electrum unreachable")
+                },
+                isDone = { it.port.fullScans > 0 },
+            ) { fixture ->
+                assertEquals(OnchainLoopEvent.FullScanApplied, fixture.events.first())
+            }
+        } finally {
+            releases.forEach { it.countDown() }
+        }
     }
 
     @Test

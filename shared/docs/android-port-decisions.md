@@ -793,3 +793,14 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   keeps the process running, so a scan usually carries on, and giving up would restart it on every app switch.
 - **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
   The alert is still to be ported.
+
+## 61. On-chain rebuilds and light syncs, where Android differs from iOS PR #139
+
+**2026-12-03.**
+
+- **A light sync at the start is waited on for two minutes**, and then the next one takes it over on a new connection.
+  A slow one that still succeeds counts. After three attempts at most, the wallet is scanned in full. iOS waits for a
+  return to the foreground.
+- **A loaded wallet isn't checked against the current seed.** The sync loop opens and closes the wallet, and a stop waits
+  for the loop to end, so a removed seed's wallet can't stay open.
+- **Send and Swap needed no change.** They wait for the attempt that is running, and only start one after a failed one.

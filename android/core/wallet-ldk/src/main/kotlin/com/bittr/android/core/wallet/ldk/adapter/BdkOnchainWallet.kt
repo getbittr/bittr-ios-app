@@ -251,6 +251,7 @@ object BdkWalletFactory {
         databaseFile: File,
         record: BdkScanRecord,
         topPoolIndex: () -> Int?,
+        onNewWallet: () -> Unit,
         log: (String) -> Unit,
         onError: (Throwable, Int) -> Unit,
     ): BdkWallet {
@@ -289,6 +290,7 @@ object BdkWalletFactory {
                             port = BdkOpen(databaseFile, bdkNetwork, external, internal),
                             record = record,
                             topPoolIndex = topPoolIndex,
+                            onNewWallet = onNewWallet,
                             log = log,
                             onError = onError,
                         ).open()
@@ -404,6 +406,7 @@ object BdkWalletFactory {
  * @param record the stored full scan and rebuild request.
  * @param topPoolIndex the highest index in the cached on-chain address pool, revealed
  *   again (plus five) on a newly built wallet.
+ * @param onNewWallet see [BdkWalletOpener].
  */
 class BdkOnchainWalletHolder(
     private val mnemonic: () -> String?,
@@ -412,6 +415,7 @@ class BdkOnchainWalletHolder(
     private val electrumUrl: String,
     private val record: BdkScanRecord,
     private val topPoolIndex: () -> Int?,
+    private val onNewWallet: () -> Unit,
     private val log: (String) -> Unit = {},
     /** A failure iOS hands `handleError`, with its row. */
     private val onError: (Throwable, Int) -> Unit = { _, _ -> },
@@ -479,7 +483,7 @@ class BdkOnchainWalletHolder(
                 // failure would end the sync loop for the life of the node rather
                 // than failing one open.
                 val words = mnemonic() ?: return false
-                BdkWalletFactory.open(words, network, databaseFile, record, topPoolIndex, log, onError)
+                BdkWalletFactory.open(words, network, databaseFile, record, topPoolIndex, onNewWallet, log, onError)
                     .also { current = it }
             } catch (failure: Exception) {
                 onOpenFailure(failure)
