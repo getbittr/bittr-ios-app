@@ -361,6 +361,7 @@
     "resendCode": null,
     "swapValidationFailed": null,
     "syncingWallet": null,
+    "tokenRegistrationFailed": null,
     "transactionError": null,
     "withdrawRequest": null
   },
