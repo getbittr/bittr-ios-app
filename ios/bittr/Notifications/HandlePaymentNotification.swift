@@ -970,7 +970,7 @@ extension CoreViewController {
             return
         }
         
-        guard let notificationId = self.pendingNotificationId, !self.payoutsAnsweredByBittr.contains(notificationId) else {
+        guard let notificationId = self.pendingNotificationId, !self.payoutIsAnswered(notificationId) else {
             Log.info("This payout is no longer waiting; not opening the swap.")
             return
         }
