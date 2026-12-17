@@ -866,3 +866,14 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   the PIN screen over the signup page, which then isn't drawn, so its buttons can't be reached.
 - **The swap screen waits too.** Android opened the payout swap screen over the PIN screen, as iOS did; both choices on
   the channel-full alert now wait until the user is signed in and synced, as on iOS.
+
+## 61. On-chain rebuilds and light syncs, where Android differs from iOS PR #139
+
+**2026-12-03.**
+
+- **A light sync at the start is waited on for two minutes**, and then the next one takes it over on a new connection.
+  A slow one that still succeeds counts. After three attempts at most, the wallet is scanned in full. iOS waits for a
+  return to the foreground.
+- **A loaded wallet isn't checked against the current seed.** The sync loop opens and closes the wallet, and a stop waits
+  for the loop to end, so a removed seed's wallet can't stay open.
+- **Send and Swap needed no change.** They wait for the attempt that is running, and only start one after a failed one.
