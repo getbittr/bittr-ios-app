@@ -62,7 +62,6 @@ import com.bittr.android.receive.ReceiveViewModel
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.feature.send.SendLnurlRequest
 import com.bittr.android.feature.send.SendRoute
-import com.bittr.android.send.PaymentLinkRequest
 import com.bittr.android.send.PaymentLinksViewModel
 import com.bittr.android.send.SendViewModel
 import com.bittr.android.buy.BuyViewModel
@@ -233,7 +232,6 @@ fun BittrNavHost(
     val webLnurl = hiltViewModel<WebLnurlViewModel>().handoff
     val paymentLinks = hiltViewModel<PaymentLinksViewModel>().links
     val paymentLinkForSend by paymentLinks.forSend.collectAsState()
-    var paymentLinkOpened by remember { mutableStateOf<PaymentLinkRequest?>(null) }
 
     // The node's `channelClosed` event opens the "closed lightning connection" card over
     // whatever is on screen, as iOS's `launchQuestion` does.
@@ -346,13 +344,10 @@ fun BittrNavHost(
 
     // A payment link from another app opens a new Send over Home, as iOS's navigateToSendScreen does.
     LaunchedEffect(paymentLinkForSend, backStack) {
-        val request = paymentLinkForSend
-        if (request == null || request === paymentLinkOpened) return@LaunchedEffect
+        val request = paymentLinkForSend ?: return@LaunchedEffect
         @SuppressLint("RestrictedApi")
         val routes = navController.currentBackStack.value.map { it.destination.route }
-        if (Routes.HOME !in routes) return@LaunchedEffect
-        paymentLinkOpened = request
-        navController.navigate(Routes.SEND) { popUpTo(Routes.HOME) }
+        if (Routes.HOME in routes && paymentLinks.open(request)) navController.navigate(Routes.SEND) { popUpTo(Routes.HOME) }
     }
 
     val startDestination = remember {
@@ -598,7 +593,7 @@ fun BittrNavHost(
                     val send: SendViewModel = hiltViewModel()
                     // Taken once, when Send opens: reopening Send must not replay a page's LNURL.
                     val lnurlRequest = remember { webLnurl.take() }
-                    val paymentLink = remember { paymentLinks.takeForSend() }
+                    val paymentLink = remember { paymentLinks.takeToFill() }
                     // What the scanner put on this entry's saved state on its way out.
                     val scanned by entry.savedStateHandle.getStateFlow<Destination?>(ScannerResult.KEY, null).collectAsState()
                     SendRoute(

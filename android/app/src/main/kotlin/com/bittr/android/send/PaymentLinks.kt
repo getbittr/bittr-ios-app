@@ -2,10 +2,12 @@ package com.bittr.android.send
 
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
+import com.bittr.android.core.common.TestID
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.push.PushCoordinator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -16,36 +18,45 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class PaymentLinkUiState(val askToSignIn: Boolean = false, val syncing: Boolean = false)
 
 // Not a data class, so the same link received twice opens Send twice.
-class PaymentLinkRequest(val link: String)
+class PaymentLinkRequest(val link: String, val receivedAt: Long)
 
 // A bitcoin: or lightning: link from another app, held until the PIN and the sync are done, as iOS's pendingPaymentURI.
 class PaymentLinks(
     scope: CoroutineScope,
     private val walletState: StateFlow<WalletState>,
     private val overview: StateFlow<WalletOverview>,
+    incomingPaymentUnderWay: Flow<Boolean> = flowOf(false),
     private val clockMillis: () -> Long = SystemClock::elapsedRealtime,
 ) {
 
     private val _uiState = MutableStateFlow(PaymentLinkUiState())
     val uiState: StateFlow<PaymentLinkUiState> = _uiState.asStateFlow()
 
-    private val _forSend = MutableStateFlow<PaymentLinkRequest?>(null)
-    val forSend: StateFlow<PaymentLinkRequest?> = _forSend.asStateFlow()
+    private val ready = MutableStateFlow<PaymentLinkRequest?>(null)
 
-    private var held: String? = null
-    private var heldAt = 0L
+    // Nothing opens over an incoming payment, as iOS's handlePendingWork leaves the rest for the next pass.
+    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, incomingPaymentUnderWay) { request, receiving ->
+        request.takeUnless { receiving }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    private var held: PaymentLinkRequest? = null
+    private var toFill: String? = null
 
     init {
         scope.launch {
@@ -69,24 +80,34 @@ class PaymentLinks(
     }
 
     fun receive(link: String) {
-        if (walletState.value == WalletState.Ready) return openSend(link)
-        held = link
-        heldAt = clockMillis()
+        val request = PaymentLinkRequest(link, clockMillis())
+        if (walletState.value == WalletState.Ready) return openSend(request)
+        held = request
         _uiState.update { it.copy(askToSignIn = true) }
     }
 
     fun onSignInAlertClosed() = _uiState.update { it.copy(askToSignIn = false) }
 
-    fun takeForSend(): String? = _forSend.getAndUpdate { null }?.link
+    // Whether Send should open for [request] now; Send then takes its link with [takeToFill].
+    fun open(request: PaymentLinkRequest): Boolean {
+        ready.compareAndSet(request, null)
+        if (!isFresh(request)) return false
+        toFill = request.link
+        return true
+    }
 
-    private fun heldLink(): String? {
-        if (clockMillis() - heldAt >= HELD_LINK_LIFETIME_MS) held = null
+    fun takeToFill(): String? = toFill.also { toFill = null }
+
+    private fun heldLink(): PaymentLinkRequest? {
+        if (held?.let(::isFresh) == false) held = null
         return held
     }
 
-    private fun openSend(link: String) {
+    private fun isFresh(request: PaymentLinkRequest) = clockMillis() - request.receivedAt < HELD_LINK_LIFETIME_MS
+
+    private fun openSend(request: PaymentLinkRequest) {
         held = null
-        _forSend.value = PaymentLinkRequest(link)
+        ready.value = request
     }
 
     companion object {
@@ -103,9 +124,10 @@ object PaymentLinksModule {
 
     @Provides
     @Singleton
-    fun providePaymentLinks(wallet: WalletService, overview: WalletOverviewSource): PaymentLinks = PaymentLinks(
+    fun providePaymentLinks(wallet: WalletService, overview: WalletOverviewSource, push: PushCoordinator): PaymentLinks = PaymentLinks(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         walletState = wallet.state,
         overview = overview.overview,
+        incomingPaymentUnderWay = push.uiState.map { it.loading?.testTag == TestID.Loading.receivingPayment },
     )
 }

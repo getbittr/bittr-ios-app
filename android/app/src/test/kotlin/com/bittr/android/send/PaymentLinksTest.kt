@@ -16,8 +16,14 @@ class PaymentLinksTest {
     private val link = "bitcoin:bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv?amount=0.001"
     private val walletState = MutableStateFlow(WalletState.Locked)
     private val overview = MutableStateFlow(WalletOverview(hasNode = true))
+    private val receivingPayment = MutableStateFlow(false)
     private var now = 1_000_000L
-    private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher()), walletState, overview) { now }
+    private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher()), walletState, overview, receivingPayment) { now }
+
+    private fun openedLink(): String? {
+        val request = links.forSend.value ?: return null
+        return if (links.open(request)) links.takeToFill() else null
+    }
 
     @Test
     fun `a link opens send at once when signed in`() {
@@ -25,8 +31,9 @@ class PaymentLinksTest {
         links.receive(link)
 
         assertFalse(links.uiState.value.askToSignIn)
-        assertEquals(link, links.takeForSend())
-        assertNull(links.takeForSend())
+        assertEquals(link, openedLink())
+        assertNull(links.forSend.value)
+        assertNull(links.takeToFill())
     }
 
     @Test
@@ -41,7 +48,7 @@ class PaymentLinksTest {
 
         overview.value = overview.value.copy(hasSynced = true)
         assertFalse(links.uiState.value.syncing)
-        assertEquals(link, links.takeForSend())
+        assertEquals(link, openedLink())
     }
 
     @Test
@@ -51,7 +58,7 @@ class PaymentLinksTest {
         walletState.value = WalletState.Ready
 
         assertFalse(links.uiState.value.syncing)
-        assertEquals(link, links.takeForSend())
+        assertEquals(link, openedLink())
     }
 
     @Test
@@ -63,5 +70,26 @@ class PaymentLinksTest {
 
         overview.value = overview.value.copy(hasSynced = true)
         assertNull(links.forSend.value)
+    }
+
+    @Test
+    fun `a link that waits ten minutes for Home opens nothing`() {
+        walletState.value = WalletState.Ready
+        links.receive(link)
+        now += PaymentLinks.HELD_LINK_LIFETIME_MS
+
+        assertNull(openedLink())
+        assertNull(links.forSend.value)
+    }
+
+    @Test
+    fun `a link waits for an incoming payment`() {
+        walletState.value = WalletState.Ready
+        receivingPayment.value = true
+        links.receive(link)
+        assertNull(links.forSend.value)
+
+        receivingPayment.value = false
+        assertEquals(link, openedLink())
     }
 }
