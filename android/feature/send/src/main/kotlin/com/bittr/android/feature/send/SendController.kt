@@ -1218,7 +1218,14 @@ class SendController(
             it.currency == snapshot.currency && it.mode == snapshot.mode
     }
 
-    private val sendIsClosed: Boolean get() = !scope.isActive
+    private var closing = false
+
+    // The sheet slides away before its entry is popped and the scope ends.
+    fun onClosing() {
+        closing = true
+    }
+
+    private val sendIsClosed: Boolean get() = closing || !scope.isActive
 
     private fun raisePaymentResult(alert: SendAlert) {
         if (sendIsClosed) source.alertOutsideSend(alert.title, alert.message) else raise(alert)

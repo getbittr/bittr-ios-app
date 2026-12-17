@@ -138,7 +138,7 @@ class TransactionConfirmationsTest {
         swapCompletions.tryEmit("swap")
         nodeEvents.tryEmit(NodeEvent.PaymentFailed("hash4", PaymentFailureReasonView.RouteNotFound))
         assertTrue(opened.isEmpty())
-        assertNull(confirmations.paymentFailure.value)
+        assertNull(confirmations.paymentAlert.value)
     }
 
     @Test
@@ -375,13 +375,24 @@ class TransactionConfirmationsTest {
     @Test
     fun `a failed payment raises the payment failed alert with its reason`() {
         nodeEvents.tryEmit(NodeEvent.PaymentFailed("hash10", PaymentFailureReasonView.RouteNotFound))
-        val alert = confirmations.paymentFailure.value!!
+        val alert = confirmations.paymentAlert.value!!
         assertEquals("Payment failed", alert.title)
         assertTrue(alert.message, alert.message.startsWith("Your Lightning payment didn't go through. Route not found.\n\n"))
 
-        confirmations.dismissPaymentFailure()
+        confirmations.dismissPaymentAlert()
         nodeEvents.tryEmit(NodeEvent.PaymentFailed(null, null))
-        assertTrue(confirmations.paymentFailure.value!!.message.startsWith("Your Lightning payment didn't go through.\n\n"))
+        assertTrue(confirmations.paymentAlert.value!!.message.startsWith("Your Lightning payment didn't go through.\n\n"))
+    }
+
+    @Test
+    fun `a closed Send's result alert shows only while the wallet is unlocked`() {
+        showable = false
+        confirmations.showAlert("Success", "Sent.")
+        assertNull(confirmations.paymentAlert.value)
+
+        showable = true
+        confirmations.showAlert("Success", "Sent.")
+        assertEquals("Success", confirmations.paymentAlert.value!!.title)
     }
 
     /** After a wallet removal the next wallet's transactions open again, and the old alert is gone. */
@@ -393,7 +404,7 @@ class TransactionConfirmationsTest {
         assertEquals(1, opened.size)
 
         confirmations.reset()
-        assertNull(confirmations.paymentFailure.value)
+        assertNull(confirmations.paymentAlert.value)
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash1", 1_000_000))
         assertEquals(listOf(TransactionRequest("preimage1"), TransactionRequest("preimage1")), opened)
     }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -102,6 +103,7 @@ class SendControllerTest {
         var sendFails = false
         override suspend fun sendOnchain(address: String, amountSats: Long, satPerVb: Long, sendAll: Boolean): Result<String> {
             duringSend()
+            yield()
             sent = Triple(address, amountSats, sendAll)
             return if (sendFails) Result.failure(IllegalStateException("insufficient funds")) else Result.success("txid")
         }
@@ -115,8 +117,13 @@ class SendControllerTest {
             alertsOutsideSend += title
         }
         var payment: Result<String> = Result.success("hash")
-        override suspend fun payInvoice(invoice: String, amountSats: Long?) = payment
-        override suspend fun settledTransactionId(id: String) = id
+        override suspend fun payInvoice(invoice: String, amountSats: Long?): Result<String> {
+            duringSend()
+            yield()
+            return payment
+        }
+        var settled = true
+        override suspend fun settledTransactionId(id: String) = id.takeIf { settled }
         override fun fiatCurrency() = FiatCurrency("EUR", "€")
         var price: Double? = 100_000.0
         override suspend fun fiatPricePerBitcoin(): Double? {
@@ -765,6 +772,91 @@ class SendControllerTest {
 
         assertEquals(listOf("Error"), source.alertsOutsideSend)
         assertEquals(null, controller.state.value.alert)
+    }
+
+    @Test
+    fun `a payment whose Send is sliding away shows its result outside Send`() = runTest {
+        val source = FakeSource().apply { paymentScope = this@runTest }
+        val controller = SendController(source, this)
+        confirmOnchain(controller)
+        source.duringSend = { controller.onClosing() }
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertEquals(listOf("txid"), source.openedOutsideSend)
+    }
+
+    @Test
+    fun `an on-chain payment not yet in the history shows its success outside a closed Send`() = runTest {
+        val source = FakeSource().apply {
+            paymentScope = this@runTest
+            settled = false
+        }
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(source, sendScope)
+        confirmOnchain(controller)
+        source.duringSend = { sendScope.cancel() }
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertEquals(listOf(SendStrings.SUCCESS), source.alertsOutsideSend)
+        assertTrue(source.openedOutsideSend.isEmpty())
+    }
+
+    @Test
+    fun `a lightning address payment whose Send was closed keeps its note and opens outside Send`() = runTest {
+        val source = FakeSource(
+            lightningBalance = 10_000,
+            responses = mapOf(
+                wellKnown to payRequest(min = 1_000, max = 1_000_000_000),
+                "$callback?amount=150000" to """{"pr":"$invoice150Sats","routes":[]}""",
+            ),
+        ).apply { paymentScope = this@runTest }
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(source, sendScope)
+        controller.onToChange(lightningAddress)
+        controller.onToReturn()
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+        source.duringSend = { sendScope.cancel() }
+        controller.onConfirm()
+        advanceUntilIdle()
+
+        assertEquals("Pay to e2ebittr", source.notes["hash"])
+        assertEquals(listOf("hash"), source.openedOutsideSend)
+    }
+
+    private suspend fun TestScope.payInvoiceAndCloseSend(result: Result<String>): FakeSource {
+        val source = FakeSource(lightningBalance = 10_000).apply {
+            paymentScope = this@payInvoiceAndCloseSend
+            payment = result
+        }
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(source, sendScope)
+        controller.onToChange(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        source.duringSend = { sendScope.cancel() }
+        controller.onConfirm()
+        advanceUntilIdle()
+        return source
+    }
+
+    @Test
+    fun `a lightning payment that fails at once shows its error outside a closed Send`() = runTest {
+        val source = payInvoiceAndCloseSend(Result.failure(IllegalStateException("route not found")))
+
+        assertEquals(listOf(SendStrings.UNEXPECTED_ERROR), source.alertsOutsideSend)
+    }
+
+    @Test
+    fun `a lightning payment the network gave up on leaves its alert to the node`() = runTest {
+        val source = payInvoiceAndCloseSend(Result.failure(LightningPaymentFailedException()))
+
+        assertTrue(source.alertsOutsideSend.isEmpty())
+        assertTrue(source.openedOutsideSend.isEmpty())
     }
 
     @Test
