@@ -47,6 +47,9 @@ internal object UnlockStrings {
     const val FORGOT_PIN = "Forgot PIN"
     const val FORGOT_PIN_2 = "Please enter your <b>12-word recovery phrase</b> to reset your PIN."
     const val FORGOT_PIN_3 = "The recovery phrase is incorrect."
+    const val SEED_UNREADABLE =
+        "We couldn't read the wallet on this device, so your recovery phrase can't be checked yet. " +
+            "Please reopen the app to try again. Do not delete the app from your phone."
     const val RESET = "Reset"
     const val RESET_PIN = "Reset PIN"
 

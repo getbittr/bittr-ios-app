@@ -41,7 +41,7 @@ class SeedWalletServiceDispatchTest {
     @Test
     fun `setting and checking the PIN derive the verifier on the derivation dispatcher`() = runTest {
         val derivation = CountingDispatcher()
-        val service = SeedWalletService(MapStore(), derivation = derivation)
+        val service = SeedWalletService(MapStore(), derivation = derivation, hasLightningState = { false })
 
         service.createWallet()
         service.setPin("1234")

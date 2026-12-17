@@ -11,6 +11,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,7 +148,7 @@ class WalletRemovalCoordinator(
     /** iOS's `isRemovalInFlight` — one automatic channel close at a time. */
     private var closeInFlight = false
 
-    private var launchChecked = false
+    private var launchCheck: Job? = null
 
     /**
      * `CoreViewController.checkWalletRemoval` — once per process, at launch.
@@ -156,9 +157,8 @@ class WalletRemovalCoordinator(
      * wrong entry buys nothing), and a manual removal left half-done offers to finish.
      */
     fun checkOnLaunch() {
-        if (launchChecked) return
-        launchChecked = true
-        scope.launch {
+        if (launchCheck != null) return
+        launchCheck = scope.launch {
             if (wallet.state.value == WalletState.Uninitialized) {
                 flag.inProgress = false
                 return@launch
@@ -166,14 +166,32 @@ class WalletRemovalCoordinator(
             if (PinLockout.isLockedOut(wallet.failedUnlockAttempts())) {
                 lockedOut()
             } else if (flag.inProgress) {
-                show(
-                    RemovalStrings.REMOVE_WALLET,
-                    RemovalStrings.REMOVAL_IN_PROGRESS,
-                    RemovalButton(RemovalStrings.CANCEL, RemovalStep.CancelResume),
-                    RemovalButton(RemovalStrings.REMOVE_WALLET, RemovalStep.ResumeRemoval, destructive = true),
-                )
+                offerToResumeRemoval()
+            } else {
+                explainMissingPin()
             }
         }
+    }
+
+    // The process can outlive the app's screen, so a missing PIN is explained again when it reopens.
+    fun appOpened() {
+        scope.launch {
+            launchCheck?.join()
+            if (_uiState.value != RemovalUiState() || wallet.state.value != WalletState.PinMissing) return@launch
+            if (flag.inProgress) offerToResumeRemoval() else explainMissingPin()
+        }
+    }
+
+    private fun offerToResumeRemoval() = show(
+        RemovalStrings.REMOVE_WALLET,
+        RemovalStrings.REMOVAL_IN_PROGRESS,
+        RemovalButton(RemovalStrings.CANCEL, RemovalStep.CancelResume),
+        RemovalButton(RemovalStrings.REMOVE_WALLET, RemovalStep.ResumeRemoval, destructive = true),
+    )
+
+    private fun explainMissingPin() {
+        if (wallet.state.value != WalletState.PinMissing) return
+        show(RemovalStrings.PIN_MISSING, RemovalStrings.PIN_MISSING_2, RemovalButton(RemovalStrings.OKAY))
     }
 
     /** `PinViewController.removeWallet` — the tenth wrong PIN. */
@@ -246,7 +264,10 @@ class WalletRemovalCoordinator(
                 resettingPin = true
                 startInBackground()
             }
-            RemovalStep.CancelResume -> flag.inProgress = false
+            RemovalStep.CancelResume -> {
+                flag.inProgress = false
+                explainMissingPin()
+            }
         }
     }
 

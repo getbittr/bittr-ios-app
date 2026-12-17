@@ -114,7 +114,7 @@ import com.bittr.android.feature.academy.BittrArticles
 @Composable
 fun RestoreScreen(
     onSubmit: (List<String>) -> Unit,
-    onCancel: () -> Unit,
+    onCancel: (() -> Unit)?,
     modifier: Modifier = Modifier,
     busy: Boolean = false,
     submitLabel: String = SignupStrings.RESTORE_WALLET,
@@ -154,7 +154,7 @@ fun RestoreScreen(
         onSubmit(words.toList())
     }
 
-    BackHandler(onBack = onCancel)
+    if (onCancel != null) BackHandler(onBack = onCancel)
     // No arrow in the app bar: Cancel goes back, as on iOS, and the system back
     // gesture does what that button does. The fields scroll up under the translucent top bar.
     NoKeyboardLearning {
@@ -256,7 +256,11 @@ fun RestoreScreen(
                     modifier = Modifier.testTag(TestID.Signup.Restore.nextButton),
                 )
                 // iOS leaves 10 pt and a 25 pt row for Cancel; its 48 dp touch target spends the 10.
-                BittrTextButton(text = SignupStrings.CANCEL, onClick = onCancel, color = BittrTheme.colors.cancelLabel)
+                if (onCancel != null) {
+                    BittrTextButton(text = SignupStrings.CANCEL, onClick = onCancel, color = BittrTheme.colors.cancelLabel)
+                } else {
+                    CanvasSpacer(48.dp)
+                }
                 if (onOpenArticle != null) {
                     // 50 below Cancel's 25 pt row on iOS, less the rest of the 48 dp target.
                     CanvasSpacer(38.dp)
