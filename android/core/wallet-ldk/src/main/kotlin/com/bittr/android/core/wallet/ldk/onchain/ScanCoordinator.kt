@@ -58,7 +58,8 @@ import kotlinx.coroutines.launch
  * runs, and a second one skips rather than updating the wallet beside it. A claim
  * held longer than [LIGHT_SYNC_CLAIM_LIMIT_MILLIS] counts as hung: the next light
  * sync takes it over and reconnects to Electrum, since the hung one's connection
- * may be stuck.
+ * may be stuck. A second one that hangs while the first is still blocked is stuck
+ * ([lightSyncIsStuck]) until a full scan succeeds or a rebuild releases it (iOS #139).
  *
  * Proved by `ScanCoordinatorTest`, including the cross-talk case as a negative
  * control: a timer from a finished scan must not mark a live one.
@@ -159,7 +160,11 @@ class ScanCoordinator(
         val counts = synchronized(lock) {
             (inFlight === current).also { isCurrent ->
                 if (isCurrent) inFlight = null
-                if (isCurrent && scanned) this.scanned = true
+                if (isCurrent && scanned) {
+                    this.scanned = true
+                    // The connection works again, so light syncs stuck behind hung ones can start over.
+                    releaseStuckLightSync()
+                }
             }
         }
         current.outcome.complete(counts && scanned)
@@ -215,6 +220,22 @@ class ScanCoordinator(
         ).also { lightSync = it }
     }
 
+    /** A hung light sync holds the claim, and can't be taken over while an earlier taken-over one is still blocked. */
+    val lightSyncIsStuck: Boolean
+        get() = synchronized(lock) {
+            val current = lightSync ?: return false
+            abandonedLightSyncs > 0 && nowMillis() - current.startedAtMillis >= LIGHT_SYNC_CLAIM_LIMIT_MILLIS
+        }
+
+    /** Lets light syncs start again, and counts the stuck one's thread as still blocked. */
+    fun releaseStuckLightSync() {
+        synchronized(lock) {
+            if (!lightSyncIsStuck) return
+            lightSync = null
+            abandonedLightSyncs += 1
+        }
+    }
+
     /** `endLightSync(_:)`: release the claim, unless a newer light sync has taken it over. */
     fun endLightSync(claim: LightSyncClaim) {
         synchronized(lock) {
@@ -232,7 +253,7 @@ class ScanCoordinator(
         synchronized(lock) { scanned = true }
     }
 
-    /** `markNeedsFullScan()`: the user asked for a rescan by pulling to refresh. */
+    /** `markNeedsFullScan()`: the user pulled to refresh, or the wallet was built from scratch. */
     fun markNeedsFullScan() {
         synchronized(lock) { scanned = false }
     }
