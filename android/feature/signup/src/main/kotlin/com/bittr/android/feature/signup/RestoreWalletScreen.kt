@@ -3,8 +3,10 @@ package com.bittr.android.feature.signup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -35,8 +37,12 @@ fun RestoreWalletScreen(
     // RestoreViewController's article card; opens on top of this destination, so the typed
     // words' screen state is kept.
     onOpenArticle: ((String) -> Unit)? = null,
+    // Goes up each time the app comes back after two minutes or more away.
+    timeAwayExpiries: Int = 0,
 ) {
     val state by viewModel.uiState.collectAsState()
+
+    LaunchedEffect(timeAwayExpiries) { viewModel.noteTimeAway(timeAwayExpiries) }
 
     state.alert?.let { alert ->
         BittrAlertDialog(
@@ -63,13 +69,15 @@ fun RestoreWalletScreen(
         label = "restoreWalletPages",
     ) { step ->
         when (step) {
-            RestoreWalletStep.Phrase -> RestoreScreen(
-                onSubmit = viewModel::submitPhrase,
-                onCancel = { viewModel.leave(onCancelled) },
-                busy = state.busy,
-                modifier = modifier,
-                onOpenArticle = onOpenArticle,
-            )
+            RestoreWalletStep.Phrase -> key(state.restarts) {
+                RestoreScreen(
+                    onSubmit = viewModel::submitPhrase,
+                    onCancel = { viewModel.leave(onCancelled) },
+                    busy = state.busy,
+                    modifier = modifier,
+                    onOpenArticle = onOpenArticle,
+                )
+            }
 
             RestoreWalletStep.PinSet -> PinScreen(
                 title = SignupStrings.SET_A_PIN,

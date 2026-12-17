@@ -66,6 +66,62 @@ class RestoreWalletViewModelTest {
     private fun viewModel(store: SecureStore = RestoreFakeStore()) =
         RestoreWalletViewModel(SeedWalletService(store, derivation = Dispatchers.Unconfined)) to store
 
+    @Test
+    fun `a phrase waiting for its PIN is dropped after two minutes away`() = runTest(dispatcher) {
+        val (vm, store) = viewModel()
+        vm.noteTimeAway(0)
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+        vm.submitFirstPin("1234")
+        assertEquals(RestoreWalletStep.PinConfirm, vm.uiState.value.step)
+
+        vm.noteTimeAway(1)
+
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        assertEquals(1, vm.uiState.value.restarts)
+        var done = false
+        vm.submitConfirmationPin("1234") { done = true }
+        advanceUntilIdle()
+        assertFalse(done)
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+    }
+
+    @Test
+    fun `Next, Back and Confirm on the page leaving after two minutes away stay on the phrase`() = runTest(dispatcher) {
+        val (vm, store) = viewModel()
+        vm.noteTimeAway(0)
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+        vm.submitFirstPin("1234")
+        vm.noteTimeAway(1)
+
+        vm.submitFirstPin("1234")
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        vm.backToPinSet()
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        var done = false
+        vm.submitConfirmationPin("1234") { done = true }
+        advanceUntilIdle()
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        assertNull(vm.uiState.value.alert)
+        assertFalse(done)
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+    }
+
+    @Test
+    fun `a phrase still being checked when two minutes away end is dropped once the check ends`() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.noteTimeAway(0)
+        vm.submitPhrase(flowPhrase)
+        assertTrue(vm.uiState.value.busy)
+
+        vm.noteTimeAway(1)
+        advanceUntilIdle()
+
+        assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
+        assertEquals(1, vm.uiState.value.restarts)
+    }
+
     // --- Rejection path 1: a word that is not BIP-39 -------------------------
 
     @Test
@@ -304,7 +360,7 @@ class RestoreWalletViewModelTest {
     }
 
     @Test
-    fun `a confirmed PIN without a phrase starts the restore over`() = runTest(dispatcher) {
+    fun `a PIN without a phrase stays on the phrase`() = runTest(dispatcher) {
         val (vm, store) = viewModel()
         var finished = false
         vm.submitFirstPin("1234")
@@ -314,7 +370,7 @@ class RestoreWalletViewModelTest {
 
         assertFalse(finished)
         assertEquals(RestoreWalletStep.Phrase, vm.uiState.value.step)
-        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
+        assertNull(vm.uiState.value.alert)
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
@@ -334,7 +390,7 @@ class RestoreWalletViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, left)
-        assertEquals(SignupStrings.MNEMONIC_SAVE_FAIL, vm.uiState.value.alert?.message)
+        assertEquals(RestoreWalletStep.PinSet, vm.uiState.value.step)
         assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 

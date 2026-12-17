@@ -2,6 +2,7 @@ package com.bittr.android.navigation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.AppForeground
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.WalletService
@@ -20,6 +21,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** Where the user is on the PIN gate. One entry per iOS screen. */
@@ -110,6 +112,8 @@ data class UnlockUiState(
     val busy: Boolean = false,
     /** Confirms that were refused — the pad empties each time this goes up. */
     val rejections: Int = 0,
+    // The phrase fields are rebuilt empty each time this goes up.
+    val restarts: Int = 0,
 )
 
 /**
@@ -148,6 +152,7 @@ data class UnlockUiState(
 class UnlockViewModel @Inject constructor(
     private val wallet: WalletService,
     private val removal: WalletRemovalCoordinator,
+    appForeground: AppForeground,
 ) : ViewModel() {
 
     var pinIsMissing: Boolean = wallet.state.value == WalletState.PinMissing
@@ -162,6 +167,43 @@ class UnlockViewModel @Inject constructor(
     private var firstPin: String? = null
     // What Try again on [UnlockAlert.WalletUnreadable] runs.
     private var retryUnread: ((onUnlocked: () -> Unit) -> Unit)? = null
+    private var discardOwed = false
+
+    init {
+        viewModelScope.launch {
+            appForeground.timeAwayExpiries.drop(1).collect { discardUnfinishedUnlock() }
+        }
+        viewModelScope.launch {
+            _uiState.collect {
+                if (!it.busy && discardOwed) {
+                    discardOwed = false
+                    discardUnfinishedUnlock()
+                }
+            }
+        }
+    }
+
+    // iOS's `clearUnlockAfterTimeAway`: a proven phrase, or a PIN typed for Try again, doesn't outlast two minutes away.
+    private fun discardUnfinishedUnlock() {
+        val state = _uiState.value
+        if (removal.uiState.value.busy || removal.isLockoutRemoval) return
+        // A check still running would otherwise finish as if no time had passed.
+        if (state.busy) {
+            discardOwed = true
+            return
+        }
+        retryUnread = null
+        if (state.step == UnlockStep.Pin) {
+            _uiState.value = state.copy(
+                alert = state.alert.takeIf { it == UnlockAlert.PinMissing },
+                rejections = state.rejections + 1,
+            )
+        } else {
+            provenSeed = null
+            firstPin = null
+            _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = state.restarts + 1)
+        }
+    }
 
     /**
      * `CoreViewController.checkWalletRemoval` — run when the gate appears.
@@ -282,7 +324,7 @@ class UnlockViewModel @Inject constructor(
      * should not have to get past another confirmation to save it.
      */
     fun startPinReset() {
-        _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase)
+        _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = _uiState.value.restarts)
     }
 
     /** Back out of the reset without having changed anything. */
@@ -290,7 +332,7 @@ class UnlockViewModel @Inject constructor(
         removal.pinResetLeft()
         provenSeed = null
         firstPin = null
-        _uiState.value = UnlockUiState(step = UnlockStep.Pin)
+        _uiState.value = UnlockUiState(step = UnlockStep.Pin, restarts = _uiState.value.restarts)
     }
 
     /**
@@ -339,8 +381,9 @@ class UnlockViewModel @Inject constructor(
         else -> UnlockStrings.NO_WALLET_ON_DEVICE
     }
 
+    // Without a proven phrase, a tap on the page sliding away after a discard doesn't move between the PIN pages.
     fun submitFirstPin(pin: String) {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || provenSeed == null) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -350,7 +393,7 @@ class UnlockViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || provenSeed == null) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = UnlockStep.ResetPinSet)
     }
@@ -365,9 +408,13 @@ class UnlockViewModel @Inject constructor(
         if (_uiState.value.busy) return
         val expected = firstPin
         val mnemonic = provenSeed
-        if (expected == null || mnemonic == null) {
-            // Lost the arc's state — send the user back a step rather than reset a PIN
-            // against a phrase nobody proved.
+        if (mnemonic == null) {
+            // Never reset a PIN against a phrase nobody proved.
+            firstPin = null
+            _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = _uiState.value.restarts + 1)
+            return
+        }
+        if (expected == null) {
             backToPinSet()
             return
         }
@@ -394,6 +441,7 @@ class UnlockViewModel @Inject constructor(
                 firstPin = null
                 _uiState.value = UnlockUiState(
                     step = UnlockStep.ResetPhrase,
+                    restarts = _uiState.value.restarts,
                     alert = UnlockAlert.Message(
                         SignupStrings.OOPS,
                         runCatching { phraseError(mnemonic) }.getOrElse { UnlockStrings.WALLET_UNREADABLE_2 }
