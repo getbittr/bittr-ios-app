@@ -250,7 +250,7 @@ extension ConfirmSendViewController {
                 DispatchQueue.main.async {
                     self.confirmLabel.alpha = 1
                     self.confirmSpinner.stopAnimating()
-                    self.showAlert(id: TestID.Alert.transactionError, title: Language.getWord(withID: "error"), message: Language.getWord(withID: "transactionerror") + ": " + errorMessage, buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    self.showAlert(presentingController: self.resultPresenter, id: TestID.Alert.transactionError, title: Language.getWord(withID: "error"), message: Language.getWord(withID: "transactionerror") + ": " + errorMessage, buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     SentryManager.capture(error, context: "SendOnchain row 349")
                     SentryManager.countMetric("onchain.transaction.failure.2")
                 }
@@ -270,13 +270,24 @@ extension ConfirmSendViewController {
                 
                 if let payment = payment {
                     Log.info("Transaction is available. Launch TransactionVC.")
-                    self.sendVC?.addNewPaymentToTable(thisPayment: payment)
+                    if self.sendIsClosed {
+                        self.showTransactionOverHome(payment)
+                    } else {
+                        self.sendVC?.addNewPaymentToTable(thisPayment: payment)
+                    }
                 } else {
                     Log.info("Transaction not yet available, show alert.")
-                    self.showAlert(title: Language.getWord(withID: "success"), message: Language.getWord(withID: "transactionsuccess"), buttons: [.action(Language.getWord(withID: "okay")) { self.wrapupOnchainTransaction() }])
+                    self.showAlert(presentingController: self.resultPresenter, title: Language.getWord(withID: "success"), message: Language.getWord(withID: "transactionsuccess"), buttons: [.action(Language.getWord(withID: "okay")) { self.wrapupOnchainTransaction() }])
                 }
             }
         }
+    }
+    
+    private func showTransactionOverHome(_ payment:PaymentDetails) {
+        BitcoinManager.shared.lightSync() { _ in }
+        guard let homeVC = self.coreVC?.homeVC else { return }
+        homeVC.tappedTransaction = payment.createTransaction(bittrTransactions: nil)
+        homeVC.performSegue(withIdentifier: "HomeToTransaction", sender: homeVC)
     }
     
     func wrapupOnchainTransaction() {

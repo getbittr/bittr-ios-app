@@ -94,6 +94,17 @@ class ConfirmSendViewController: UIViewController {
     var maxAvailableFeePerVb:Double?
     var newTxId = ""
     
+    // Send can be closed mid-payment, and the result then shows on whatever is on screen.
+    var sendIsClosed:Bool {
+        self.sendVC?.presentingViewController == nil
+    }
+    
+    var resultPresenter:UIViewController? {
+        guard self.sendIsClosed, var topVC:UIViewController = self.coreVC else { return nil }
+        while let presentedVC = topVC.presentedViewController { topVC = presentedVC }
+        return topVC
+    }
+    
     // The sat/vB rate behind the currently selected fee tier.
     func selectedFeeRatePerVb() -> Double {
         guard let feePerVbLow, let feePerVbMedium, let feePerVbHigh else { return 1 }
@@ -308,6 +319,9 @@ class ConfirmSendViewController: UIViewController {
     }
     
     @IBAction func backButtonTapped(_ sender: UIButton) {
+        // Going back mid-payment would make it look cancelled.
+        if self.confirmSpinner.isAnimating { return }
+        
         // Slide back to leftmost scroll view.
         self.sendVC?.slideFromConfirmToSend()
     }
