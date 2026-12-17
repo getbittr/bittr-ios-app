@@ -4,9 +4,11 @@ import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.lnurl.LnurlSource
 import java.security.MessageDigest
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -14,6 +16,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,9 +31,9 @@ class SendControllerTest {
         private val lightningBalance: Long = 0L,
         private val responses: Map<String, String> = emptyMap(),
         private val hasChannel: Boolean = true,
+        override val walletUpdates: Flow<Any> = emptyFlow(),
     ) : SendSource {
         override val network: BitcoinNetwork = BitcoinNetwork.entries.first { it.bech32Hrp == "bcrt" }
-        override val walletUpdates: Flow<Any> = emptyFlow()
         var sent: Triple<String, Long, Boolean>? = null
         val fetched = mutableListOf<String>()
         val notes = mutableMapOf<String, String>()
@@ -79,19 +82,22 @@ class SendControllerTest {
         override suspend fun awaitOnchainReady() = true
         override fun onchainSpendableSats() = 294_424L
         var lightning = lightningBalance
-        override fun lightningSendableSats() = lightning
+        var lightningReads = 0
+        override fun lightningSendableSats() = lightning.also { lightningReads++ }
         override fun hasLightningChannel() = hasChannel
         override suspend fun feeEstimates(): FeeEstimates {
             underWay("fees")
             return FeeEstimates(fastest = 10.0, hour = 5.0, economy = 1.0)
         }
-        override suspend fun drainQuote(address: String?, satPerVb: Long) = DrainQuote(sendableSats = 290_000, feeSats = 2_000, vsize = 150)
+        var drainSendable = 290_000L
+        override suspend fun drainQuote(address: String?, satPerVb: Long) = DrainQuote(sendableSats = drainSendable, feeSats = 2_000, vsize = 150)
         override suspend fun transactionVsize(address: String, amountSats: Long, satPerVb: Long) = Result.success(141L)
         override suspend fun sendOnchain(address: String, amountSats: Long, satPerVb: Long, sendAll: Boolean): Result<String> {
             sent = Triple(address, amountSats, sendAll)
             return Result.success("txid")
         }
-        override suspend fun payInvoice(invoice: String, amountSats: Long?) = Result.success("hash")
+        var payment: Result<String> = Result.success("hash")
+        override suspend fun payInvoice(invoice: String, amountSats: Long?) = payment
         override suspend fun settledTransactionId(id: String) = id
         override fun fiatCurrency() = FiatCurrency("EUR", "€")
         var price: Double? = 100_000.0
@@ -565,6 +571,82 @@ class SendControllerTest {
         assertTrue(confirm.sendingMaximum)
         assertEquals(292_000L, confirm.drainTotalSats)
         assertEquals(150L, confirm.vsize)
+    }
+
+    @Test
+    fun `balances that moved while confirming update what you can send after Back`() = runTest {
+        // A channel, so the flow ends with the test; the first value stands for the balances at start.
+        val updates = Channel<Any>(Channel.UNLIMITED).apply { trySend(0) }
+        val source = FakeSource(walletUpdates = updates.receiveAsFlow())
+        val controller = SendController(source, this)
+        controller.start()
+        controller.onModeSelected(SendMode.Onchain)
+        advanceUntilIdle()
+        assertEquals(SendMath.availableLabel(290_000), controller.state.value.available)
+        controller.onToChange(address)
+        controller.onAmountChange("5000")
+        controller.onNext()
+        advanceUntilIdle()
+
+        source.drainSendable = 390_000
+        updates.trySend(1)
+        advanceUntilIdle()
+        assertEquals(SendMath.availableLabel(290_000), controller.state.value.available)
+
+        controller.onBack()
+        advanceUntilIdle()
+        assertEquals(SendMath.availableLabel(390_000), controller.state.value.available)
+        updates.close()
+    }
+
+    @Test
+    fun `balances that moved while confirming update what you can send after a failed lightning payment`() = runTest {
+        val updates = Channel<Any>(Channel.UNLIMITED).apply { trySend(0) }
+        val source = FakeSource(lightningBalance = 10_000, walletUpdates = updates.receiveAsFlow())
+        val controller = SendController(source, this)
+        controller.start()
+        controller.onModeSelected(SendMode.Lightning)
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        assertNotNull(controller.state.value.confirm)
+
+        source.lightning = 20_000
+        updates.trySend(1)
+        advanceUntilIdle()
+        source.payment = Result.failure(LightningPaymentFailedException())
+        controller.onConfirm()
+        advanceUntilIdle()
+        assertNull(controller.state.value.confirm)
+        assertEquals(SendMath.availableLabel(20_000), controller.state.value.available)
+        updates.close()
+    }
+
+    @Test
+    fun `a finished send catches up on moved balances, so the next Back refreshes nothing`() = runTest {
+        val updates = Channel<Any>(Channel.UNLIMITED).apply { trySend(0) }
+        val source = FakeSource(lightningBalance = 10_000, walletUpdates = updates.receiveAsFlow())
+        val controller = SendController(source, this)
+        controller.start()
+        controller.onModeSelected(SendMode.Lightning)
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        updates.trySend(1)
+        advanceUntilIdle()
+        controller.onConfirm()
+        advanceUntilIdle()
+        assertNull(controller.state.value.confirm)
+
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+        assertNotNull(controller.state.value.confirm)
+        val reads = source.lightningReads
+        controller.onBack()
+        advanceUntilIdle()
+        assertEquals(reads, source.lightningReads)
+        updates.close()
     }
 
     @Test

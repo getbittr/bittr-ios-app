@@ -181,6 +181,7 @@ class SendController(
     private var bitcoinQr = ""
     private var fees: FeeEstimates? = null
     private var availableJob: Job? = null
+    private var balancesMovedWhileConfirming = false
     private var readinessJob: Job? = null
     private var started = false
 
@@ -208,7 +209,7 @@ class SendController(
         refreshAvailable(quiet = true)
         scope.launch {
             source.walletUpdates.drop(1).collect {
-                if (_state.value.confirm == null) refreshAvailable(quiet = true)
+                if (_state.value.confirm == null) refreshAvailable(quiet = true) else balancesMovedWhileConfirming = true
             }
         }
     }
@@ -395,7 +396,16 @@ class SendController(
     // ---- The confirm page. ----
 
     /** `backButtonTapped`. */
-    fun onBack() = _state.update { it.copy(confirm = null) }
+    fun onBack() = closeConfirm()
+
+    // Every way off the confirm page catches up on balances that moved behind it.
+    private fun closeConfirm() {
+        _state.update { it.copy(confirm = null) }
+        if (balancesMovedWhileConfirming) {
+            balancesMovedWhileConfirming = false
+            refreshAvailable(quiet = true)
+        }
+    }
 
     /** `feeButtonTapped` → `switchToFee`. */
     fun onFee(tier: FeeTier) {
@@ -832,7 +842,7 @@ class SendController(
             val note = pendingNote
             pendingNote = null
             val paymentId = result.getOrElse { failure ->
-                _state.update { it.copy(confirm = null) }
+                closeConfirm()
                 if (failure is LightningPaymentFailedException) {
                     // The network gave up on it: the node's `paymentFailed` alert explains why, as on
                     // iOS, where Send only resets its fields. A second alert here would stack on it.
@@ -857,6 +867,7 @@ class SendController(
         if (note != null) source.storeTransactionNote(historyId ?: id, note)
         resetFields()
         _state.update { it.copy(confirm = null) }
+        balancesMovedWhileConfirming = false
         refreshAvailable(quiet = true)
         if (historyId != null) {
             _effects.send(SendEffect.OpenTransaction(historyId))
