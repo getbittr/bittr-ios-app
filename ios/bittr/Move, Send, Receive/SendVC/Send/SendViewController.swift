@@ -82,6 +82,7 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     var filledInAmount:String? // The amount the app itself last put in the amount field.
     var completedTransaction:Transaction?
     var bitcoinQR = ""
+    var toTextIsTyped = false
     var pendingLightningInvoice = ""
     var pendingOnchainAddress = ""
     var pendingOnchainAmount:Int = 0
@@ -301,10 +302,16 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     }
     
     @IBAction func toPasteButtonTapped(_ sender: UIButton) {
-        self.view.endEditing(true)
-        if let actualString = UIPasteboard.general.string {
-            self.handleScannedOrPastedString(actualString)
+        guard let pastedString = UIPasteboard.general.string else {
+            self.view.endEditing(true)
+            return
         }
+        self.pasteCode(pastedString)
+    }
+    
+    func pasteCode(_ code: String) {
+        self.view.endEditing(true)
+        self.handleScannedOrPastedString(code)
     }
     
     @IBAction func qrButtonTapped(_ sender: UIButton) {
@@ -389,21 +396,21 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     
     
     @IBAction func switchTapped(_ sender: UIButton) {
+        let tapped: OnchainOrLightning = (sender.boundString ?? "") == "onchain" ? .onchain : .lightning
+        guard tapped != self.onchainOrLightning else { return }
         
         self.clearPendingLnurlState()
-
-        if (sender.boundString ?? "") == "onchain", self.bitcoinQR != "" {
+        
+        if tapped == .onchain, self.bitcoinQR != "" {
             self.toTextField.text = self.bitcoinQR
             self.bitcoinQR = ""
         } else {
             // Reset fields.
             self.resetFields()
         }
-
+        
         // Switch view.
-        if let tag = sender.boundString {
-            self.onchainOrLightning = (tag == "onchain") ? .onchain : .lightning
-        }
+        self.onchainOrLightning = tapped
         self.updateLabels()
     }
     

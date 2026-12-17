@@ -179,6 +179,7 @@ class SendController(
     /** The amount the app itself last put in the amount field. */
     private var filledInAmount: String? = null
     private var bitcoinQr = ""
+    private var toTextIsTyped = false
     private var fees: FeeEstimates? = null
     private var availableJob: Job? = null
     private var balancesMovedWhileConfirming = false
@@ -216,8 +217,9 @@ class SendController(
 
     // ---- The send page. ----
 
-    /** `switchTapped`. */
+    /** `switchTapped`. The type that's already selected keeps what was entered. */
     fun onModeSelected(mode: SendMode) {
+        if (mode == _state.value.mode) return
         clearPendingLnurl()
         if (mode == SendMode.Onchain && bitcoinQr.isNotEmpty()) {
             val address = bitcoinQr
@@ -230,10 +232,29 @@ class SendController(
         refreshAvailable()
     }
 
-    /** Any edit to the address drops a pending LNURL request. */
-    fun onToChange(text: String) {
+    /**
+     * Any edit to the address drops a pending LNURL request and a combined QR's address. A code
+     * pasted into the field is handled as the Paste button handles it. Returns whether it was.
+     */
+    fun onToChange(text: String): Boolean {
         clearPendingLnurl()
+        bitcoinQr = ""
+        val earlier = _state.value.toText
+        val kept = earlier.commonPrefixWith(text).length
+        val inserted = text.substring(kept, text.length - earlier.drop(kept).commonSuffixWith(text.drop(kept)).length)
+        // Typing inserts one character at a time; a paste inserts more.
+        if (inserted.length > 1) {
+            for (code in listOf(text.trim(), inserted.trim())) {
+                val destination = DestinationParser.parse(code, source.network)
+                if (destination != Destination.Unrecognised) {
+                    onDestination(destination, code, LnurlSource.ManualEntry)
+                    return true
+                }
+            }
+        }
+        toTextIsTyped = true
         _state.update { it.copy(toText = text) }
+        return false
     }
 
     fun onAmountChange(text: String) {
@@ -245,28 +266,31 @@ class SendController(
     }
 
     /**
-     * `textFieldShouldReturn` for the address field: an invoice with an amount or an LNURL
-     * goes straight on; anything else moves to the amount. A recognised code replaces the typed
-     * text, as a paste does. Returns whether to focus the amount.
+     * `textFieldShouldReturn` for the address field: a recognised code is handled as the Paste
+     * button handles it, then an invoice with an amount goes straight on, an LNURL is under way
+     * and anything else moves to the amount. Returns whether to focus the amount.
      */
     fun onToReturn(): Boolean {
         val entered = _state.value.toText.trim()
         val destination = DestinationParser.parse(entered, source.network)
-        if (destination is Destination.Lnurl || SendMath.isLnurl(entered)) {
+        if (destination !is Destination.Lnurl && SendMath.isLnurl(entered)) {
             _state.update { it.copy(mode = SendMode.Lightning) }
             refreshAvailable()
-            handleLnurl(entered, destination as? Destination.Lnurl, LnurlSource.ManualEntry)
+            handleLnurl(entered, null, LnurlSource.ManualEntry)
             return false
         }
-        if (destination is Destination.Lightning) {
-            _state.update { it.copy(toText = destination.invoice, mode = SendMode.Lightning) }
-            refreshAvailable()
-            if (destination.amountSats != null) {
+        if (destination == Destination.Unrecognised) return true
+        if (toTextIsTyped) onDestination(destination, entered, LnurlSource.ManualEntry)
+        return when (val handled = DestinationParser.parse(_state.value.toText, source.network)) {
+            is Destination.Lightning -> if (handled.amountSats != null) {
                 checkLightning()
-                return false
+                false
+            } else {
+                true
             }
+            is Destination.OnChain -> true
+            else -> false
         }
-        return true
     }
 
     /** `availableButtonTapped`: fill in the most that can be sent. */
@@ -477,9 +501,11 @@ class SendController(
         pendingNote = null
     }
 
-    /** An LNURL, a tap on Available and an amount the app filled in don't belong to a new code; a typed amount stays. */
+    /** An LNURL, a combined QR's address, a tap on Available and an amount the app filled in don't belong to a new code; a typed amount stays. */
     private fun forgetEarlierCode() {
         clearPendingLnurl()
+        bitcoinQr = ""
+        toTextIsTyped = false
         didTapAvailable = false
         _state.update { if (it.amountText == filledInAmount) it.copy(amountText = "") else it }
     }
@@ -497,6 +523,7 @@ class SendController(
     /** `resetFields`. */
     private fun resetFields() {
         didTapAvailable = false
+        bitcoinQr = ""
         _state.update { it.copy(toText = "", amountText = "") }
     }
 

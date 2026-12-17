@@ -15,8 +15,10 @@ extension SendViewController {
     func handleScannedOrPastedString(_ code:String, fromOtherApp:Bool = false) {
         Log.debug("Code: " + code)
         
-        // A new code replaces any LNURL that was still pending.
+        // A new code replaces any LNURL that was still pending, and a combined QR's address.
         self.clearPendingLnurlState()
+        self.bitcoinQR = ""
+        self.toTextIsTyped = false
         
         // Drain only for onchain addresses without amount.
         let didTapAvailable = self.didTapAvailable
@@ -128,6 +130,9 @@ struct PaymentCode {
     var amountSats:Int?
     var unsupportedRequirement:String?
     var isInvalidLink = false
+    var isRecognized: Bool {
+        return bitcoinAddress != nil || lightningInvoice != nil || lnurl != nil || unsupportedRequirement != nil || isInvalidLink
+    }
 }
 
 extension String {

@@ -70,6 +70,7 @@ extension SendViewController {
         
         // Text fields
         self.toTextField.delegate = self
+        (self.toTextField as? SendToTextField)?.onPaste = { [weak self] pasted in self?.pasteCode(pasted) }
         self.toTextField.autocorrectionType = .no
         self.toTextField.autocapitalizationType = .none
         self.toTextField.smartQuotesType = .no
