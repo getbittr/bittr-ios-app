@@ -159,6 +159,7 @@ data class SendUiState(
 class SendController(
     private val source: SendSource,
     private val scope: CoroutineScope,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
 
     private val _state = MutableStateFlow(SendUiState(fiatCode = source.fiatCurrency().code))
@@ -1088,18 +1089,25 @@ class SendController(
                 setLnurlLoading(false)
                 return@launch raise(okay(SendStrings.UNEXPECTED_ERROR, SendStrings.INVOICE_CREATE_FAIL))
             }
-            withdrawTo(withdraw, invoice)
+            withdrawTo(withdraw, invoice, amountMsat, nowMillis())
         }
     }
 
-    /** A retry hands the service the same [invoice], so one k1 is never given two. */
-    private suspend fun withdrawTo(withdraw: LnurlServiceResponse.Withdraw, invoice: String) {
+    /** A retry hands the service the same [invoice], so one k1 is never given two, until it is about to expire. */
+    private suspend fun withdrawTo(withdraw: LnurlServiceResponse.Withdraw, invoice: String, amountMsat: Long, createdAtMillis: Long) {
         setLnurlLoading(true)
         val reply = source.lnurlGet(LnurlService.withQuery(withdraw.callback, "k1" to withdraw.k1, "pr" to invoice))
         val body = reply.getOrNull()
         setLnurlLoading(false)
-        if (body == null) return raise(lnurlRequestFailed(reply.exceptionOrNull()) { scope.launch { withdrawTo(withdraw, invoice) } })
-        val status = LnurlService.parseStatus(body) ?: return raise(lnurlRequestFailed(null) { scope.launch { withdrawTo(withdraw, invoice) } })
+        val retry: () -> Unit = {
+            if (nowMillis() - createdAtMillis < WITHDRAW_INVOICE_REUSE_MILLIS) {
+                scope.launch { withdrawTo(withdraw, invoice, amountMsat, createdAtMillis) }
+            } else {
+                sendWithdrawRequest(withdraw, amountMsat)
+            }
+        }
+        if (body == null) return raise(lnurlRequestFailed(reply.exceptionOrNull(), retry))
+        val status = LnurlService.parseStatus(body) ?: return raise(lnurlRequestFailed(null, retry))
         if (!status.ok) {
             raise(okay(SendStrings.WITHDRAW_REQUEST, "${SendStrings.LNURL_FAIL_1} ${status.reason ?: SendStrings.UNEXPECTED_ERROR}"))
         }
@@ -1196,5 +1204,8 @@ class SendController(
     private companion object {
         const val MSAT_PER_SAT = 1_000L
         const val DISPLAY_PRICE_TIMEOUT_MS = 5_000L
+
+        // The invoice expires after an hour, so leave the service time to pay it.
+        const val WITHDRAW_INVOICE_REUSE_MILLIS = 50 * 60_000L
     }
 }

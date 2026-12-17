@@ -410,6 +410,36 @@ class SendControllerTest {
     }
 
     @Test
+    fun `try again after the invoice has nearly expired hands the service a new invoice`() = runTest {
+        val service = "https://lnbits.example.com/withdraw"
+        val cb = "https://lnbits.example.com/withdraw/cb"
+        val withdrawCall = "$cb?k1=abc&pr=lnbcrt-withdraw-20000"
+        val source = FakeSource(
+            responses = mapOf(
+                service to """{"tag":"withdrawRequest","callback":"$cb","k1":"abc","minWithdrawable":1000,"maxWithdrawable":50000}""",
+                withdrawCall to """{"status":"OK"}""",
+            ),
+        )
+        source.failOnce += withdrawCall
+        var now = 0L
+        val controller = SendController(source, this) { now }
+        controller.onDestination(
+            Destination.Lnurl(raw = "lnurl1", target = com.bittr.android.core.common.destination.LnurlTarget.Service(service)),
+        )
+        advanceUntilIdle()
+        controller.onAlertText(1, "20")
+        advanceUntilIdle()
+        assertRetryAlert(controller.state.value.alert)
+
+        now = 50 * 60_000L
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertEquals(null, controller.state.value.alert)
+        assertEquals(2, source.invoicesCreated)
+    }
+
+    @Test
     fun `a pasted invoice is confirmed as exactly what is paid`() = runTest {
         val controller = SendController(FakeSource(lightningBalance = 10_000), this)
         controller.onToChange(invoice150Sats)
