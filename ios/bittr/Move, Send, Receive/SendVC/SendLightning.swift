@@ -165,7 +165,16 @@ extension UIViewController {
             return self.showAlert(id: id, title: title, message: message, buttons: buttons)
         }
         confirmSendVC.afterSendSettles {
-            confirmSendVC.resultPresenter?.showAlert(id: id, title: title, message: message, buttons: buttons)
+            if let presenter = confirmSendVC.resultPresenter {
+                presenter.showAlert(id: id, title: title, message: message, buttons: buttons)
+            } else if let coreVC = confirmSendVC.coreVC {
+                // The wallet is locked, so the result waits for the PIN.
+                let earlier = coreVC.deferredPresentation
+                coreVC.deferredPresentation = {
+                    earlier?()
+                    confirmSendVC.showResultAlert(id: id, title: title, message: message, buttons: buttons)
+                }
+            }
         }
     }
     
@@ -199,7 +208,9 @@ extension UIViewController {
                     DispatchQueue.main.async {
                         confirmSendVC?.confirmLabel.alpha = 1
                         confirmSendVC?.confirmSpinner.stopAnimating()
-                        self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }])
+                        // Connecting would retry a payment whose Send was closed.
+                        let connect:[AlertButton] = confirmSendVC?.sendIsClosed == true ? [] : [.action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }]
+                        self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close"))] + connect)
                         SentryManager.countMetric("lightning.payment.failure.peerUnreachable")
                     }
                 }

@@ -108,11 +108,10 @@ class ConfirmSendViewController: UIViewController {
     
     // A result that arrives while Send slides away waits until it has gone.
     func afterSendSettles(_ show: @escaping () -> Void) {
-        if let sendVC = self.sendVC, sendVC.isBeingDismissed, let coordinator = sendVC.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { _ in show() }
-        } else {
-            show()
-        }
+        guard let sendVC = self.sendVC, sendVC.isBeingDismissed, let coordinator = sendVC.transitionCoordinator else { return show() }
+        // A turn later, so UIKit has finished the dismissal before Send is checked.
+        let queued = coordinator.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async(execute: show) }
+        if !queued { show() }
     }
     
     // The sat/vB rate behind the currently selected fee tier.
