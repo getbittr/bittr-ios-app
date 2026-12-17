@@ -287,6 +287,7 @@ class UnlockViewModel @Inject constructor(
 
     /** Back out of the reset without having changed anything. */
     fun cancelPinReset() {
+        removal.pinResetLeft()
         provenSeed = null
         firstPin = null
         _uiState.value = UnlockUiState(step = UnlockStep.Pin)

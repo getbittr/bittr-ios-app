@@ -1,10 +1,5 @@
 package com.bittr.android.device
 
-import android.util.Log
-import com.bittr.android.core.network.BittrCustomerStore
-import com.bittr.android.core.network.BittrEnvironment
-import com.bittr.android.core.network.BittrRequestSigner
-import com.bittr.android.core.network.HttpClient
 import com.bittr.android.core.network.PendingPayouts
 import com.bittr.android.core.wallet.ldk.lightning.BittrPeerConnection
 import com.bittr.android.core.wallet.ldk.lightning.LightningNodePort
@@ -16,10 +11,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
 import com.bittr.android.core.network.DeviceTokenSource
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.withContext
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -30,13 +23,9 @@ object DeviceNodeModule {
     fun provideDeviceNode(
         lightning: LightningNodePort,
         bittrPeer: BittrPeerConnection,
-        signer: BittrRequestSigner,
-        http: HttpClient,
-        environment: BittrEnvironment,
         payouts: PushCoordinator,
-        customers: BittrCustomerStore,
         tokens: DeviceTokenSource,
-    ): DeviceNode = AppDeviceNode(lightning, bittrPeer, signer, http, environment, payouts, customers, tokens)
+    ): DeviceNode = AppDeviceNode(lightning, bittrPeer, payouts, tokens)
 }
 
 /**
@@ -47,13 +36,8 @@ object DeviceNodeModule {
 internal class AppDeviceNode(
     private val lightning: LightningNodePort,
     private val bittrPeer: BittrPeerConnection,
-    private val signer: BittrRequestSigner,
-    private val http: HttpClient,
-    private val environment: BittrEnvironment,
     private val payouts: PushCoordinator,
-    private val customers: BittrCustomerStore,
     private val tokens: DeviceTokenSource,
-    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : DeviceNode {
 
     override fun publicKey(): String? = runCatching { lightning.nodeId() }.getOrNull()
@@ -69,27 +53,14 @@ internal class AppDeviceNode(
         bittrPeer.ensureConnected()
     }
 
-    override suspend fun pendingPayout(): PendingPayoutCheck = withContext(Dispatchers.IO) {
-        val pubkey = signer.pubkey() ?: return@withContext PendingPayoutCheck.NoNode
-        val timestamp = clockSeconds()
-        val signature = signer.sign(PendingPayouts.message(pubkey, timestamp))
-            ?: return@withContext PendingPayoutCheck.NoNode
-        val response = runCatching { http.execute(PendingPayouts.request(environment, timestamp, signature, pubkey)) }
-            .getOrNull() ?: return@withContext PendingPayoutCheck.NoneAvailable
-        Log.i(TAG, "GET notifications: ${PendingPayouts.describe(response)}")
-        val skip = customers.processedPayouts()
-        when (val outcome = PendingPayouts.parse(response, skip)) {
-            PendingPayouts.Outcome.None -> PendingPayoutCheck.NoneAvailable
-            is PendingPayouts.Outcome.Available -> PendingPayoutCheck.Available(outcome.notificationId, outcome.amountMsats)
-        }
+    override suspend fun pendingPayout(): PendingPayoutCheck = when (val outcome = payouts.pendingPayout()) {
+        null -> PendingPayoutCheck.NoNode
+        PendingPayouts.Outcome.None -> PendingPayoutCheck.NoneAvailable
+        is PendingPayouts.Outcome.Available -> PendingPayoutCheck.Available(outcome.notificationId, outcome.amountMsats)
     }
 
     override fun handlePendingPayout(payout: PendingPayoutCheck.Available) {
         payouts.handlePendingPayout(payout.notificationId, payout.amountMsats)
-    }
-
-    private companion object {
-        const val TAG = "DeviceNode"
     }
 }
 

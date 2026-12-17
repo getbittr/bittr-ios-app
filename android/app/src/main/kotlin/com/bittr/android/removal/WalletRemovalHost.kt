@@ -73,7 +73,7 @@ fun WalletRemovalHost(
                         label = button.label,
                         // Cancelling a resumed removal is the way out too, drawn as the quiet
                         // text action rather than a second filled pill (review S20).
-                        dismissesAlert = button.step == null || button.step == RemovalStep.CancelResume,
+                        dismissesAlert = button.step == null || button.step == RemovalStep.CancelResume || button.step == RemovalStep.GiveUpRemoval,
                         destructive = button.destructive,
                         onClick = { coordinator.press(alert, button) },
                     )

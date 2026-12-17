@@ -35,6 +35,8 @@ object TestID {
         const val onlyIban = "alert.onlyIban"
         const val paymentRequest = "alert.paymentRequest"
         const val paymentRequestFailed = "alert.paymentRequestFailed"
+        const val payout = "alert.payout"
+        const val pendingPayout = "alert.pendingPayout"
         const val pinLength = "alert.pinLength"
         const val pinRequired = "alert.pinRequired"
         const val receiveNotificationsDenied = "alert.receiveNotificationsDenied"

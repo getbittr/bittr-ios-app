@@ -37,7 +37,9 @@ enum class RemovalStep {
     ConfirmRemove,
     Reset,
     ResumeRemoval,
+    RemoveForPinReset,
     CancelResume,
+    GiveUpRemoval,
 }
 
 /** @property destructive the step erases the wallet or closes its connections — drawn red (review S22). */
@@ -140,11 +142,32 @@ class WalletRemovalCoordinator(
     // iOS `walletIsBeingRemoved`: from the erase's start until it ends, so no payout reaches the stopping node.
     val walletIsBeingRemoved: StateFlow<Boolean> = _walletIsBeingRemoved.asStateFlow()
 
+    private val _removalIsUnderWay = MutableStateFlow(false)
+
+    // iOS's push guard: a committed removal, a PIN reset or a lockout removal, as well as the erase itself.
+    val removalIsUnderWay: StateFlow<Boolean> = _removalIsUnderWay.asStateFlow()
+
+    // `CacheManager.walletRemovalInProgress`, kept in [flag].
+    private var removalCommitted: Boolean
+        get() = flag.inProgress
+        set(value) {
+            flag.inProgress = value
+            publishRemoval()
+        }
+
     /** iOS's `resettingPin`. */
     private var resettingPin = false
+        set(value) {
+            field = value
+            publishRemoval()
+        }
 
     /** iOS's `removingWalletForIncorrectPin`. */
     private var lockout = false
+        set(value) {
+            field = value
+            publishRemoval()
+        }
 
     /**
      * A 10-wrong-PIN removal is under way. iOS shows no "closed lightning connection" card then
@@ -164,6 +187,7 @@ class WalletRemovalCoordinator(
     private var launchCheck: Job? = null
 
     init {
+        publishRemoval()
         scope.launch {
             var wasReady = wallet.state.value == WalletState.Ready
             wallet.state.collect { state ->
@@ -179,6 +203,7 @@ class WalletRemovalCoordinator(
                     heldAlert?.let { _uiState.value = _uiState.value.copy(alert = it) }
                     heldAlert = null
                 }
+                if (ready && !wasReady) pinResetLeft()
                 wasReady = ready
             }
         }
@@ -194,12 +219,12 @@ class WalletRemovalCoordinator(
         if (launchCheck != null) return
         launchCheck = scope.launch {
             if (wallet.state.value == WalletState.Uninitialized) {
-                flag.inProgress = false
+                removalCommitted = false
                 return@launch
             }
             if (PinLockout.isLockedOut(wallet.failedUnlockAttempts())) {
                 lockedOut()
-            } else if (flag.inProgress) {
+            } else if (removalCommitted) {
                 offerToResumeRemoval()
             } else {
                 explainMissingPin()
@@ -212,7 +237,7 @@ class WalletRemovalCoordinator(
         scope.launch {
             launchCheck?.join()
             if (_uiState.value != RemovalUiState() || wallet.state.value != WalletState.PinMissing) return@launch
-            if (flag.inProgress) offerToResumeRemoval() else explainMissingPin()
+            if (removalCommitted) offerToResumeRemoval() else explainMissingPin()
         }
     }
 
@@ -238,18 +263,22 @@ class WalletRemovalCoordinator(
         startInBackground()
     }
 
+    // iOS `RestoreViewController.backButtonTapped`: a removal that stopped short no longer holds pushes back.
+    fun pinResetLeft() {
+        if (!_uiState.value.busy) resettingPin = false
+    }
+
     /** `restoreWalletTapped()` from Device details or the forgot-PIN screen. */
     fun removeWalletTapped(origin: RemovalOrigin) {
         when (origin) {
             RemovalOrigin.ForgotPin -> {
-                resettingPin = true
                 forgetHeldAlert()
                 // Always asked here, node or not: this is the only confirmation this path gets.
                 show(
                     RemovalStrings.REMOVE_WALLET,
                     RemovalStrings.REMOVE_WALLET_1,
                     RemovalButton(RemovalStrings.CANCEL),
-                    RemovalButton(RemovalStrings.REMOVE_WALLET, RemovalStep.StartInBackground, destructive = true),
+                    RemovalButton(RemovalStrings.REMOVE_WALLET, RemovalStep.RemoveForPinReset, destructive = true),
                 )
             }
 
@@ -296,14 +325,16 @@ class WalletRemovalCoordinator(
                 setBusy(true)
                 scope.launch { evaluate(confirmed = true) }
             }
-            RemovalStep.ResumeRemoval -> {
+            RemovalStep.ResumeRemoval, RemovalStep.RemoveForPinReset -> {
                 resettingPin = true
                 startInBackground()
             }
             RemovalStep.CancelResume -> {
-                flag.inProgress = false
+                removalCommitted = false
                 explainMissingPin()
             }
+            // The removal stopped short with the wallet intact.
+            RemovalStep.GiveUpRemoval -> removalCommitted = false
         }
     }
 
@@ -381,7 +412,7 @@ class WalletRemovalCoordinator(
                     RemovalButton(RemovalStrings.TRY_AGAIN, RemovalStep.StartInBackground),
                 )
             } else {
-                flag.inProgress = true
+                removalCommitted = true
                 show(RemovalStrings.REMOVE_WALLET, RemovalStrings.STILL_CLOSING, RemovalButton(RemovalStrings.OKAY))
             }
         }
@@ -390,7 +421,7 @@ class WalletRemovalCoordinator(
     private suspend fun closeChannelConfirmed() {
         setBusy(true)
         // The user confirmed the close, so the manual removal is committed.
-        if (!lockout) flag.inProgress = true
+        if (!lockout) removalCommitted = true
 
         val connected = withContext(io) { node.isPeerConnected() || node.connectPeer() }
         if (!connected) {
@@ -459,7 +490,7 @@ class WalletRemovalCoordinator(
             show(
                 RemovalStrings.CLOSE_CHANNEL_6,
                 RemovalStrings.CLOSE_CHANNEL_7,
-                RemovalButton(RemovalStrings.CANCEL),
+                RemovalButton(RemovalStrings.CANCEL, RemovalStep.GiveUpRemoval),
                 RemovalButton(RemovalStrings.FORCE_CLOSE, RemovalStep.ForceClose, destructive = true),
             )
         }
@@ -468,7 +499,7 @@ class WalletRemovalCoordinator(
     /** `forceCloseChannel()` — manual only, never on the lockout path. Never erases. */
     private suspend fun forceCloseChannel() {
         setBusy(true)
-        flag.inProgress = true
+        removalCommitted = true
         val channel = withContext(io) { node.read() }?.channels?.activeChannel()
         if (channel == null) {
             evaluate()
@@ -477,7 +508,7 @@ class WalletRemovalCoordinator(
         val closed = withContext(io) { runCatching { node.forceCloseChannel(channel) } }
         setBusy(false)
         if (closed.isFailure) {
-            show(RemovalStrings.CLOSE_CHANNEL, RemovalStrings.FORCE_CLOSE_3, RemovalButton(RemovalStrings.OKAY))
+            show(RemovalStrings.CLOSE_CHANNEL, RemovalStrings.FORCE_CLOSE_3, RemovalButton(RemovalStrings.OKAY, RemovalStep.GiveUpRemoval))
             return
         }
         scope.launch(io) { runCatching { node.didCloseChannel() } }
@@ -490,12 +521,18 @@ class WalletRemovalCoordinator(
      * Blocked by a channel on the stopped node, the node comes back, and a lockout or Forgot PIN
      * removal carries on behind the spinner once it has synced.
      */
+    private fun publishRemoval() {
+        _removalIsUnderWay.value = _walletIsBeingRemoved.value || flag.inProgress || resettingPin || lockout
+    }
+
     private suspend fun performWalletReset() {
         _walletIsBeingRemoved.value = true
+        publishRemoval()
         try {
             eraseWallet()
         } finally {
             _walletIsBeingRemoved.value = false
+            publishRemoval()
         }
     }
 
@@ -551,7 +588,7 @@ class WalletRemovalCoordinator(
             )
             return
         }
-        flag.inProgress = false
+        removalCommitted = false
         setBusy(false)
         _handOff.value = true
     }
