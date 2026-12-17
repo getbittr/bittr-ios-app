@@ -93,9 +93,11 @@ class WalletRemovalCoordinatorTest {
     // The erase finds a channel on the stopped node this many times, and runs [onBlocked] each time.
     private var blockedErases = 0
     private var onBlocked: () -> Unit = {}
-    private val removal = coordinator(
+    private val removingDuringErase = mutableListOf<Boolean>()
+    private val removal: WalletRemovalCoordinator = coordinator(
         object : WalletService by wallet {
             override suspend fun removeWallet() {
+                removingDuringErase += removal.walletIsBeingRemoved.value
                 if (blockedErases > 0) {
                     blockedErases--
                     onBlocked()
@@ -362,6 +364,17 @@ class WalletRemovalCoordinatorTest {
         assertEquals(1, node.startCalls)
         assertTrue(seedIsThere)
         assertFalse(removal.handOff.value)
+    }
+
+    @Test
+    fun `payouts are held off during the erase, and again once it ends either way`() {
+        blockedErases = 1
+        removal.removeWalletTapped(RemovalOrigin.ForgotPin)
+        tap(1)
+
+        assertEquals(listOf(true, true), removingDuringErase)
+        assertFalse(removal.walletIsBeingRemoved.value)
+        assertFalse(seedIsThere)
     }
 
     @Test
