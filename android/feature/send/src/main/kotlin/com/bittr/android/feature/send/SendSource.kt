@@ -1,6 +1,7 @@
 package com.bittr.android.feature.send
 
 import com.bittr.android.core.common.destination.BitcoinNetwork
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -81,6 +82,13 @@ interface SendSource {
 
     /** `CacheManager.storeTransactionNote` — an LNURL pay request's description, once paid. */
     fun storeTransactionNote(transactionId: String, note: String) = Unit
+
+    // Send can be closed while a payment is being sent, so the payment runs here and its result shows outside Send.
+    val paymentScope: CoroutineScope? get() = null
+
+    fun openTransactionOutsideSend(id: String) = Unit
+
+    fun alertOutsideSend(title: String, message: String) = Unit
 }
 
 /** A BOLT11 invoice's exact amount and description hash, each null when it has none. */
