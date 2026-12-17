@@ -7,6 +7,7 @@ import com.bittr.android.core.wallet.SecureStore
 import com.bittr.android.core.wallet.WalletStorageException
 import java.io.File
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -60,7 +61,7 @@ class KeystoreSecureStore(
         return try {
             val sealed = file.readBytes()
             if (sealed.size <= IV_BYTES) {
-                throw WalletStorageException("Sealed blob for $key is truncated")
+                throw WalletStorageException("Sealed blob for $key is truncated", damaged = true)
             }
             val cipher = Cipher.getInstance(TRANSFORMATION).apply {
                 init(
@@ -74,6 +75,8 @@ class KeystoreSecureStore(
             cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
         } catch (e: WalletStorageException) {
             throw e
+        } catch (e: AEADBadTagException) {
+            throw WalletStorageException("Sealed blob for $key fails its check", e, damaged = true)
         } catch (e: Exception) {
             // A failure here is not "no value" — it is a value we can no longer read,
             // which for a seed is the difference between "create a wallet" and "your

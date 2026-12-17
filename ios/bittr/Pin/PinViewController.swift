@@ -134,6 +134,7 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
                 return
             }
             
+            // Checked first, so nothing slow sits between the count and its reset.
             let pinCheck:CacheManager.PinCheck
             do {
                 pinCheck = try CacheManager.verifyPin(self.pinTextField.text ?? "")
@@ -149,6 +150,13 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
                 self.clearPinField()
                 self.coreVC?.pinIsMissing = true
                 self.coreVC?.showPinMissingAlert { self.coreVC?.startPinReset() }
+                return
+            }
+            
+            // Counted before the result is used, so a count that can't be saved never gives a free guess.
+            guard let failedAttempts = CacheManager.increaseFailedPinAttempts() else {
+                Log.info("The failed PIN attempts count could not be saved.")
+                self.coreVC?.showKeychainUnavailableAlert { self.confirmPinButtonTapped(sender) }
                 return
             }
             
@@ -169,24 +177,23 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
                 
                 self.coreVC?.fromPinToHome()
             } else {
-                // Wrong pin.
-                CacheManager.increaseFailedPinAttempts()
+                // Wrong pin, already counted.
                 self.clearPinField()
                 
-                if CacheManager.getFailedPinAttempts() >= 10 {
+                if failedAttempts >= 10 {
                     Log.info("Wrong pin has been entered 10 times.")
                     self.removeWallet()
                     return
                 }
                 
                 // Tell the user how many tries remain before the 10-attempt wipe.
-                let attemptsLeft = 10 - CacheManager.getFailedPinAttempts()
+                let attemptsLeft = 10 - failedAttempts
                 let attemptsMessage = attemptsLeft == 1
                     ? Language.getWord(withID: "pinattemptleft")
                     : Language.getWord(withID: "pinattemptsleft").replacingOccurrences(of: "<attempts>", with: "\(attemptsLeft)")
                 
                 // Warn well before the 10-attempt wipe, and steer to Forgot PIN flow.
-                if CacheManager.getFailedPinAttempts() == 3 {
+                if failedAttempts == 3 {
                     self.showAlert(title: Language.getWord(withID: "pinwarning"), message: Language.getWord(withID: "pinwarning2") + "\n\n" + attemptsMessage, buttons: [.dismiss(Language.getWord(withID: "okay")), .action(Language.getWord(withID: "forgotpin")) { self.coreVC!.startPinReset() }])
                     return
                 }

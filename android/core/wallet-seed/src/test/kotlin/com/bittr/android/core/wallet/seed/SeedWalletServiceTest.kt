@@ -6,6 +6,11 @@ import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.WrongSeedException
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -19,16 +24,19 @@ import org.junit.Test
  * encryption; the behaviour the service depends on is this map.
  *
  * @param failWritesFor keys whose writes blow up, for the abort-loudly path.
+ * @param failReadsFor keys whose reads blow up, as an undecryptable blob does.
  */
 private class FakeStore(
     var failWritesFor: Set<String> = emptySet(),
     var failRemovesFor: Set<String> = emptySet(),
     var failReadsFor: Set<String> = emptySet(),
+    var damaged: Set<String> = emptySet(),
 ) : SecureStore {
     val values = mutableMapOf<String, ByteArray>()
 
     override fun read(key: String): ByteArray? {
         if (key in failReadsFor) throw WalletStorageException("Injected failure for $key")
+        if (key in damaged) throw WalletStorageException("Injected damage to $key", damaged = true)
         return values[key]
     }
 
@@ -42,6 +50,15 @@ private class FakeStore(
     override fun remove(key: String) {
         if (key in failRemovesFor) throw WalletStorageException("Injected failure for $key")
         values.remove(key)
+    }
+}
+
+/** Holds the PIN derivation instead of running it, so a test can interrupt it. */
+private class HeldDispatcher : CoroutineDispatcher() {
+    val held = mutableListOf<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        held += block
     }
 }
 
@@ -447,6 +464,86 @@ class SeedWalletServiceTest {
         store.values[SeedWalletService.KEY_PIN_ATTEMPTS] = "not a number".toByteArray()
 
         assertEquals(0, service.failedUnlockAttempts())
+    }
+
+    @Test
+    fun `a correct PIN whose count can't be removed leaves no count`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        repeat(9) { service.unlock("0000") }
+        store.failRemovesFor = setOf(SeedWalletService.KEY_PIN_ATTEMPTS)
+
+        assertTrue(service.unlock("1234"))
+
+        assertEquals(0, service.failedUnlockAttempts())
+    }
+
+    @Test
+    fun `a count that can't be saved stops the PIN from being checked`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        repeat(2) { service.unlock("0000") }
+        store.failWritesFor = setOf(SeedWalletService.KEY_PIN_ATTEMPTS)
+
+        assertFails<WalletStorageException> { service.unlock("1234") }
+
+        assertEquals(WalletState.Locked, service.state.value)
+        assertEquals(2, service.failedUnlockAttempts())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `an unlock cut short during the PIN check is not counted`() = runTest {
+        val store = FakeStore()
+        SeedWalletService(store).run {
+            storeNewWallet()
+            repeat(9) { unlock("0000") }
+        }
+        val derivation = HeldDispatcher()
+        val service = SeedWalletService(store, derivation = derivation)
+
+        val unlocking = launch { service.unlock("1234") }
+        runCurrent()
+        unlocking.cancel()
+        derivation.held.single().run()
+        unlocking.join()
+
+        assertEquals(9, service.failedUnlockAttempts())
+        assertEquals(WalletState.Locked, service.state.value)
+    }
+
+    @Test
+    fun `a damaged count is replaced, so the right PIN still unlocks`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        repeat(3) { service.unlock("0000") }
+        store.damaged = setOf(SeedWalletService.KEY_PIN_ATTEMPTS)
+
+        assertFalse(service.unlock("0000"))
+        store.damaged = emptySet()
+        assertEquals(1, service.failedUnlockAttempts())
+
+        store.damaged = setOf(SeedWalletService.KEY_PIN_ATTEMPTS)
+        assertTrue(service.unlock("1234"))
+        assertEquals(WalletState.Ready, service.state.value)
+    }
+
+    @Test
+    fun `a count that can't be read is not saved over`() = runTest {
+        val store = FakeStore()
+        val service = SeedWalletService(store)
+        service.storeNewWallet()
+        repeat(8) { service.unlock("0000") }
+        store.failReadsFor = setOf(SeedWalletService.KEY_PIN_ATTEMPTS)
+
+        assertFails<WalletStorageException> { service.unlock("0000") }
+
+        store.failReadsFor = emptySet()
+        assertEquals(8, service.failedUnlockAttempts())
+        assertEquals(WalletState.Locked, service.state.value)
     }
 
     // ---------------------------------------------------------------------------

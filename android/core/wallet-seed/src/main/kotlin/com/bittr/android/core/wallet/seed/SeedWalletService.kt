@@ -97,12 +97,12 @@ class SeedWalletService(
         }
         val salt = stored.copyOfRange(0, SALT_BYTES)
         val expected = stored.copyOfRange(SALT_BYTES, stored.size)
+        val derived = derive(pin, salt)
+        // Counted before the answer is used, so a count that can't be saved never gives a free guess.
+        countAttempt()
         // Constant-time: a timing signal on a 4-digit secret is worth removing even
         // though an attacker at this point already has the unlocked device.
-        if (!MessageDigest.isEqual(expected, derive(pin, salt))) {
-            recordFailedAttempt()
-            return false
-        }
+        if (!MessageDigest.isEqual(expected, derived)) return false
         resetFailedAttempts()
         _state.value = WalletState.Ready
         return true
@@ -160,17 +160,22 @@ class SeedWalletService(
         return salt + derive(pin, salt)
     }
 
-    private fun recordFailedAttempt() {
-        val next = failedAttemptsSnapshot() + 1
-        // Best effort, like iOS's `try?`: a counter that could not be written must not
-        // turn a wrong PIN into a crash on the one screen the user has to get past.
-        runCatching {
-            store.write(KEY_PIN_ATTEMPTS, next.toString().toByteArray(Charsets.UTF_8))
+    // Throws instead of saving over a count it couldn't read; a damaged one counts as 0, as on iOS.
+    private fun countAttempt() {
+        val read = try {
+            store.read(KEY_PIN_ATTEMPTS)
+        } catch (e: WalletStorageException) {
+            if (!e.damaged) throw e
+            null
         }
+        val stored = read?.toString(Charsets.UTF_8)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        store.write(KEY_PIN_ATTEMPTS, (stored + 1).toString().toByteArray(Charsets.UTF_8))
     }
 
+    // Zeroed when it can't be removed, so the attempt a correct PIN counted never stays.
     private fun resetFailedAttempts() {
         runCatching { store.removeIfPresent(KEY_PIN_ATTEMPTS) }
+            .onFailure { runCatching { store.write(KEY_PIN_ATTEMPTS, "0".toByteArray(Charsets.UTF_8)) } }
     }
 
     /**
