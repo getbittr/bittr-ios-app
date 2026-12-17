@@ -159,6 +159,16 @@ extension SendViewController {
 
 extension UIViewController {
     
+    // A payment's result alert, which follows the result out of a closed Send.
+    func showResultAlert(id:String? = nil, title:String, message:String, buttons:[AlertButton]) {
+        guard let confirmSendVC = self as? ConfirmSendViewController else {
+            return self.showAlert(id: id, title: title, message: message, buttons: buttons)
+        }
+        confirmSendVC.afterSendSettles {
+            confirmSendVC.resultPresenter?.showAlert(id: id, title: title, message: message, buttons: buttons)
+        }
+    }
+    
     func performLightningPayment(
         invoiceText:String,
         satoshisAmount:Int
@@ -189,7 +199,7 @@ extension UIViewController {
                     DispatchQueue.main.async {
                         confirmSendVC?.confirmLabel.alpha = 1
                         confirmSendVC?.confirmSpinner.stopAnimating()
-                        self.showAlert(presentingController: confirmSendVC?.resultPresenter, title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }])
+                        self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }])
                         SentryManager.countMetric("lightning.payment.failure.peerUnreachable")
                     }
                 }
@@ -205,7 +215,7 @@ extension UIViewController {
                     DispatchQueue.main.async {
                         confirmSendVC?.confirmLabel.alpha = 1
                         confirmSendVC?.confirmSpinner.stopAnimating()
-                        self.showAlert(presentingController: confirmSendVC?.resultPresenter, title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "bolt12notsupported"), buttons: [.action(Language.getWord(withID: "okay"), {
+                        self.showResultAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "bolt12notsupported"), buttons: [.action(Language.getWord(withID: "okay"), {
                             confirmSendVC?.sendVC?.slideFromConfirmToSend()
                         })])
                     }
@@ -239,7 +249,7 @@ extension UIViewController {
                 }()
                 DispatchQueue.main.async {
                     // Show alert.
-                    self.showAlert(presentingController: confirmSendVC?.resultPresenter, title: Language.getWord(withID: "unexpectederror"), message: Language.getWord(withID: "failedinvoicepayment1").replacingOccurrences(of: "<message>", with: errorMessage), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    self.showResultAlert(title: Language.getWord(withID: "unexpectederror"), message: Language.getWord(withID: "failedinvoicepayment1").replacingOccurrences(of: "<message>", with: errorMessage), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     
                     // Slide back from ConfirmSendVC to SendVC.
                     confirmSendVC?.confirmLabel.alpha = 1

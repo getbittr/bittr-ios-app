@@ -94,15 +94,25 @@ class ConfirmSendViewController: UIViewController {
     var maxAvailableFeePerVb:Double?
     var newTxId = ""
     
-    // Send can be closed mid-payment, and the result then shows on whatever is on screen.
+    // Send can be closed mid-payment, and the result then shows on whatever is on screen, but never over the PIN.
     var sendIsClosed:Bool {
         self.sendVC?.presentingViewController == nil
     }
     
     var resultPresenter:UIViewController? {
-        guard self.sendIsClosed, var topVC:UIViewController = self.coreVC else { return nil }
+        guard self.sendIsClosed else { return self }
+        guard self.coreVC?.userHasSignedIn == true, var topVC:UIViewController = self.coreVC else { return nil }
         while let presentedVC = topVC.presentedViewController { topVC = presentedVC }
         return topVC
+    }
+    
+    // A result that arrives while Send slides away waits until it has gone.
+    func afterSendSettles(_ show: @escaping () -> Void) {
+        if let sendVC = self.sendVC, sendVC.isBeingDismissed, let coordinator = sendVC.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in show() }
+        } else {
+            show()
+        }
     }
     
     // The sat/vB rate behind the currently selected fee tier.
