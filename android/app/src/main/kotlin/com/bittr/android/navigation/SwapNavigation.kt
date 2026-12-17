@@ -74,12 +74,13 @@ internal fun NavGraphBuilder.swapArea(navController: NavHostController) {
         val swap: SwapViewModel = hiltViewModel()
         val launches = hiltViewModel<SwapLaunchViewModel>().requests
         val context = LocalContext.current
-        // A swap push is ignored while a swap screen is showing (iOS `swapVC != nil`).
-        DisposableEffect(launches) {
-            launches.setSwapScreenOpen(true)
-            onDispose { launches.setSwapScreenOpen(false) }
-        }
         val launch = SwapRoutes.launch(entry.arguments)
+        val controller = swap.controller(launch)
+        // A swap push leaves a showing swap screen as it is (iOS `swapScreenIsVisible`).
+        DisposableEffect(launches, controller) {
+            launches.swapScreenOpened(entry.id, controller::swapOnScreen)
+            onDispose { launches.swapScreenClosed(entry.id) }
+        }
         SwapRoute(
             coordinator = swap.coordinator,
             fiat = swap.fiat,
@@ -88,7 +89,7 @@ internal fun NavGraphBuilder.swapArea(navController: NavHostController) {
             onOpenTransaction = { id -> navController.openTransaction(id) },
             onRequestNotifications = { openNotificationSettings(context) },
             onShareFile = { file -> shareSwapFile(context, file) },
-            heldController = swap.controller(launch),
+            heldController = controller,
         )
     }
 }

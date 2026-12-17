@@ -12,7 +12,7 @@ extension CoreViewController {
     func handleBittrNotification(_ notification:BittrNotification) {
         
         // Show to the user information that was received from a Bittr push notification.
-        self.launchQuestion(question: notification.headerText ?? Language.getWord(withID: "oops"), answer: notification.bodyText ?? Language.getWord(withID: "bittrnotificationfail"), type: nil)
+        self.launchQuestion(question: notification.headerText ?? Language.getWord(withID: "oops"), answer: notification.bodyText?.escapedForAttributed() ?? Language.getWord(withID: "bittrnotificationfail"), type: nil)
     }
 
 }

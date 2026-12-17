@@ -15,14 +15,18 @@ fun interface DepositCodeSource {
 
 /**
  * `swap_notification` — iOS's `handleSwapNotificationFromBackground`. [PushCoordinator] decides
- * when (sign-in, sync); this knows whether a swap screen is showing and opens the latest swap's
- * status. It never claims or refunds — iOS does that from the swap screens, not from a push.
+ * when (sign-in, sync); this knows whether a swap screen is showing, opens the latest swap's
+ * status, and words the alert about another swap than the one on screen. It never claims or
+ * refunds — iOS does that from the swap screens, not from a push.
  * Unbound, swap pushes are logged and dropped.
  */
 interface SwapPushHandler {
 
-    /** A swap screen or status card is already open, so the push is ignored. */
+    /** A swap screen or status card is already open, so the push leaves it as it is. */
     fun swapScreenOpen(): Boolean
+
+    /** `alertAboutSwapUpdate`: the alert's message about another swap than the one on screen, or null. */
+    suspend fun anotherSwapUpdate(push: PushEnvelope.Swap): String?
 
     /** `handleSwapNotificationImmediately`: open the latest swap's status, if the app is active. */
     suspend fun onSwapPush(push: PushEnvelope.Swap)

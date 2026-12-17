@@ -41,10 +41,6 @@ internal object Lnurl {
 
     private val EMAIL = Regex("[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,64}")
 
-    /** Does this component look like an LNURL at all? The port of `extractLNURL`. */
-    fun looksLikeLnurl(component: String): Boolean =
-        isLightningAddress(component) || component.startsWith("lnurl", ignoreCase = true)
-
     fun isLightningAddress(component: String): Boolean = EMAIL.matches(component)
 
     /**
@@ -72,15 +68,10 @@ internal object Lnurl {
         val url: String
 
         when {
-            // A lightning address is an alias for an lnurlp endpoint. The domain is
-            // lower-cased because a hostname is case-insensitive; the local part is
-            // left alone, because in general it is not.
+            // A lightning address is an alias for an lnurlp endpoint, and LUD-16 names are lower case.
             isLightningAddress(raw) -> {
-                val at = raw.lastIndexOf('@')
-                val user = raw.substring(0, at)
-                val domain = raw.substring(at + 1).lowercase()
-                normalised = "$user@$domain"
-                url = "https://$domain/.well-known/lnurlp/$user"
+                normalised = raw.lowercase()
+                url = "https://${normalised.substringAfterLast('@')}/.well-known/lnurlp/${normalised.substringBeforeLast('@')}"
             }
 
             // Already a URL carrying an auth challenge. iOS's test here is the

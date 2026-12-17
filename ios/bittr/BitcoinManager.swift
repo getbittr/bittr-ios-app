@@ -498,19 +498,20 @@ class BitcoinManager {
                 Log.info("Did find updates in light sync.")
                 
                 DispatchQueue.main.async {
-                    // If the SendVC is open, update the maximum sendable label.
+                    // Update HomeVC, MoveVC and SendVC data.
+                    self.coreVC!.homeVC!.loadWalletData()
+                    self.coreVC!.homeVC!.moveVC?.updateLabels()
                     self.coreVC!.homeVC!.sendVC?.setSendAllLabel()
+                    completion(true)
                 }
                 
                 Task {
                     // Get latest block height.
-                    let _ = await self.didGetLatestBlockHeight()
+                    guard await self.didGetLatestBlockHeight() else { return }
                     
+                    // Reset HomeVC table with latest block height.
                     DispatchQueue.main.async {
-                        // Update HomeVC and MoveVC data.
-                        self.coreVC!.homeVC!.loadWalletData()
-                        self.coreVC!.homeVC!.moveVC?.updateLabels()
-                        completion(true)
+                        self.coreVC?.homeVC?.homeTableView?.reloadData()
                     }
                 }
             } else {

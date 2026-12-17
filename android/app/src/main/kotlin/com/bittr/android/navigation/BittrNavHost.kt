@@ -661,10 +661,6 @@ fun BittrNavHost(
                     // control will feed — one parser for both, as on iOS
                     // (`AddressParsing.swift:15`) — and handed back to whoever opened the
                     // scanner via `ScannerResult`.
-                    //
-                    // Nothing opens the scanner yet: Send arrives with the engine (BIT-6).
-                    // But the result no longer evaporates on the way out, which is the half
-                    // of the seam BIT-72 deliberately left for BIT-100.
                     ScannerScreen(
                         onScanned = { scanned -> ScannerResult.handleScan(navController, scanned, network) },
                         onClose = dismiss,

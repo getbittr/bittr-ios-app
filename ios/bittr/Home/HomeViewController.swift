@@ -14,6 +14,7 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
     // Home table view
     @IBOutlet weak var homeTableView: UITableView!
     var appliedTopSafeArea:CGFloat?
+    let pullDownBackground = UIView()
     
     // Profit calculations
     var calculatedProfit = 0
@@ -39,8 +40,7 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
     var swapStatusVC:SwapStatusViewController?
     
     // Pending URI data for seamless segue
-    var pendingBitcoinURI: (address: String, amount: String, label: String)?
-    var pendingLightningURI: String?
+    var pendingPaymentURI: String?
     
     // Bitcoin historical data
     var eurData:Data?
@@ -62,6 +62,7 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
         self.homeTableView.delegate = self
         self.homeTableView.dataSource = self
         self.homeTableView.contentInsetAdjustmentBehavior = .never
+        self.homeTableView.insertSubview(self.pullDownBackground, at: 0)
         
         // Check if dark mode is on.
         self.changeColors()
@@ -90,6 +91,8 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
     }
     
     @objc func changeColors() {
+        self.pullDownBackground.backgroundColor = Colors.getColor("yelloworblue3")
+        
         // Update table.
         self.reloadTransactionsTable()
     }
@@ -106,6 +109,9 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
         let bottomSafeArea = self.coreVC!.view.safeAreaInsets.bottom
         let bottomInset:CGFloat = bottomSafeArea == 0 ? 130 : bottomSafeArea + 80
         self.homeTableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        
+        let tableSize = self.homeTableView.bounds.size
+        self.pullDownBackground.frame = CGRect(x: 0, y: -tableSize.height, width: tableSize.width, height: tableSize.height)
     }
     
     @IBAction func profitButtonTapped(_ sender: UIButton) {
@@ -185,14 +191,9 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
                 self.sendVC = sendVC
                 
                 // Pass pending URI data if available
-                if let bitcoinURI = self.pendingBitcoinURI {
-                    sendVC.pendingBitcoinURI = bitcoinURI
-                    self.pendingBitcoinURI = nil // Clear after passing
-                }
-                
-                if let lightningURI = self.pendingLightningURI {
-                    sendVC.pendingLightningURI = lightningURI
-                    self.pendingLightningURI = nil // Clear after passing
+                if let paymentURI = self.pendingPaymentURI {
+                    sendVC.pendingPaymentURI = paymentURI
+                    self.pendingPaymentURI = nil // Clear after passing
                 }
             }
         } else if segue.identifier == "HomeToReceive" {
