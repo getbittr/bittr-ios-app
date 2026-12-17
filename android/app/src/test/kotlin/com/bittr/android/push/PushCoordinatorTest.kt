@@ -39,6 +39,8 @@ class PushCoordinatorTest {
     private var connectCalls = 0
     private val loadingWhileConnecting = mutableListOf<PushLoading?>()
     private val requests = mutableListOf<HttpRequest>()
+    private val swapsStarted = mutableListOf<String>()
+    private var swapOpens = false
     private var reply = HttpResponse(200, """{"success":false,"error":"no_held_htlc"}""")
     private var replyHeld: CompletableDeferred<Unit>? = null
     private var signingThrows = false
@@ -178,7 +180,7 @@ class PushCoordinatorTest {
             answered += push
             answerSucceeds
         },
-        payoutSwap = null,
+        payoutSwap = PayoutSwapLauncher { notificationId, _ -> swapsStarted += notificationId; swapOpens },
         payoutTracker = tracker,
         onPayoutFinished = { finishedPayouts += it },
         onPayoutInvoice = { invoice, notificationId ->
@@ -356,6 +358,52 @@ class PushCoordinatorTest {
         assertTrue(request.jsonBody!!, "\"signature\":\"sig:htlc_ready:DEP1:$timestamp\"" in request.jsonBody!!)
         assertEquals(PushStrings.HTLC_NO_HELD, state.alert?.message)
         assertNull(state.loading)
+    }
+
+    @Test
+    fun `an HTLC that cannot reach bittr stops with a retry that goes through the checks again`() {
+        unlockAndSync()
+        depositCode = "DEP1"
+        connected = false
+        connectFailures = BittrPeerConnection.ATTEMPTS
+        reply = HttpResponse(200, """{"success":true,"action":"resumed"}""")
+        coordinator.receive(PushEnvelope.HtlcIncoming)
+
+        val offline = state.alert!!
+        assertEquals(PushStrings.INCOMING_PAYMENT, offline.title)
+        assertEquals(PushStrings.COULDNT_CONNECT, offline.message)
+        assertEquals(listOf(PushStrings.CLOSE, PushStrings.TRY_AGAIN), offline.buttons.map { it.label })
+        assertNull(state.loading)
+        assertTrue(requests.isEmpty())
+
+        coordinator.onAlertButton(offline.buttons[1])
+        assertEquals(1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
+        assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `an HTLC that could not reach bittr tries again after the lock took its alert away, unless closed`() {
+        unlockAndSync()
+        depositCode = "DEP1"
+        connected = false
+        connectFailures = BittrPeerConnection.ATTEMPTS
+        reply = HttpResponse(200, """{"success":true,"action":"resumed"}""")
+        coordinator.receive(PushEnvelope.HtlcIncoming)
+        assertEquals(PushStrings.COULDNT_CONNECT, state.alert?.message)
+
+        walletState.value = WalletState.Locked
+        assertNull(state.alert)
+        walletState.value = WalletState.Ready
+        assertEquals(1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
+
+        connectFailures = BittrPeerConnection.ATTEMPTS
+        connected = false
+        now += 11_000
+        coordinator.receive(PushEnvelope.HtlcIncoming)
+        coordinator.onAlertButton(state.alert!!.buttons.first())
+        walletState.value = WalletState.Locked
+        walletState.value = WalletState.Ready
+        assertEquals("Close gives the payment up.", 1, requests.count { it.url.endsWith("/htlc-interceptor/ready") })
     }
 
     @Test
@@ -587,6 +635,85 @@ class PushCoordinatorTest {
 
         assertTrue(requests.isEmpty())
         assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `the lock closes an alert, and its payout asks again after the unlock`() {
+        unlockAndSync()
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        assertEquals(PushStrings.BITTR_PAYOUT, state.alert?.title)
+
+        walletState.value = WalletState.Locked
+        assertNull(state.alert)
+        assertTrue(requests.isEmpty())
+
+        walletState.value = WalletState.Ready
+        assertEquals(PushStrings.BITTR_PAYOUT, state.alert?.title)
+    }
+
+    @Test
+    fun `a channel-full choice made over the PIN pad waits for the unlock`() {
+        unlockAndSync()
+        reply = HttpResponse(
+            200,
+            """{"success":false,"error":"Channel full.","error_code":"CHANNEL_FULL","suggested_swap_amount":"60000"}""",
+        )
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        walletState.value = WalletState.Locked
+        replyHeld = null
+        held.complete(Unit)
+        val full = state.alert!!
+        assertEquals(PushStrings.INSUFFICIENT_FUNDS, full.title)
+
+        coordinator.onAlertButton(full.buttons[1])
+        assertNull("no swap screen and no other alert over the PIN pad", state.alert)
+        coordinator.onAlertButton(full.buttons[0])
+        assertEquals(0, requests.count { "/payout/onchain" in it.url })
+
+        reply = HttpResponse(200, """{"success":true}""")
+        walletState.value = WalletState.Ready
+        assertEquals(1, requests.count { "/payout/onchain" in it.url })
+        assertEquals(PushStrings.ONCHAIN_PAYOUT_SCHEDULED, state.alert?.title)
+    }
+
+    @Test
+    fun `a result alert up at the lock is shown again after the unlock`() {
+        unlockAndSync()
+        reply = HttpResponse(200, """{"success":false,"error":"Unknown deposit."}""")
+        coordinator.handlePendingPayout("n1", 1_000)
+        assertEquals("Unknown deposit.", state.alert?.message)
+
+        walletState.value = WalletState.Locked
+        assertNull(state.alert)
+        walletState.value = WalletState.Ready
+        assertEquals("Unknown deposit.", state.alert?.message)
+    }
+
+    @Test
+    fun `a swap chosen over the PIN pad opens at the unlock without the payout coming back`() {
+        unlockAndSync()
+        swapOpens = true
+        reply = HttpResponse(
+            200,
+            """{"success":false,"error":"Channel full.","error_code":"CHANNEL_FULL","suggested_swap_amount":"60000"}""",
+        )
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        walletState.value = WalletState.Locked
+        replyHeld = null
+        held.complete(Unit)
+        coordinator.onAlertButton(state.alert!!.buttons[1])
+        assertTrue(swapsStarted.isEmpty())
+
+        walletState.value = WalletState.Ready
+        assertEquals(listOf("n1"), swapsStarted)
+        assertEquals("The payout is not requested again.", 1, requests.size)
+        assertNull(state.alert)
     }
 
     @Test

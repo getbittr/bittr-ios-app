@@ -49,6 +49,7 @@ class WalletRemovalCoordinatorTest {
         var peerConnected = true
         var connects = true
         var closeFails = false
+        var onClose: () -> Unit = {}
         var reading: WalletNodeReading? = reading()
         var onRead: () -> Unit = {}
         val closed = mutableListOf<String>()
@@ -71,6 +72,7 @@ class WalletRemovalCoordinatorTest {
             return connects
         }
         override fun closeChannel(channel: ChannelView) {
+            onClose()
             if (closeFails) error("peer refused")
             closed += channel.userChannelId
         }
@@ -440,6 +442,46 @@ class WalletRemovalCoordinatorTest {
         assertEquals(listOf("user-1"), node.forceClosed)
         assertEquals(RemovalStrings.FORCE_CLOSE_4, alert?.message)
         assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `the lock closes a settings removal alert, so it can't be tapped past the PIN pad`() {
+        runBlocking { wallet.unlock("1234") }
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        assertEquals(RemovalStrings.REMOVE_WALLET, alert?.title)
+
+        wallet.lock()
+        assertNull(alert)
+        assertTrue(seedIsThere)
+    }
+
+    @Test
+    fun `a settings removal alert that comes up after the lock waits for the unlock`() {
+        runBlocking { wallet.unlock("1234") }
+        node.reading = reading(channels = listOf(openChannel()))
+        node.closeFails = true
+        node.onClose = { wallet.lock() }
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        tap(1)
+        tap(1)
+        assertNull("no force close offered past the PIN pad", alert)
+
+        runBlocking { wallet.unlock("1234") }
+        assertEquals(RemovalStrings.CLOSE_CHANNEL_7, alert?.message)
+        assertTrue(node.forceClosed.isEmpty())
+    }
+
+    @Test
+    fun `forgot PIN at the PIN pad drops a settings removal alert held for the unlock`() {
+        runBlocking { wallet.unlock("1234") }
+        removal.removeWalletTapped(RemovalOrigin.Settings)
+        wallet.lock()
+        removal.removeWalletTapped(RemovalOrigin.ForgotPin)
+        assertEquals(RemovalStrings.REMOVE_WALLET_1, alert?.message)
+        tap(0)
+
+        runBlocking { wallet.unlock("1234") }
+        assertNull(alert)
     }
 
     @Test

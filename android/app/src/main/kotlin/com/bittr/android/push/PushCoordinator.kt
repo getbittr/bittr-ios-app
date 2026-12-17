@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
 data class PushLoading(val testTag: String?, val message: String)
 
 /** One alert button, in iOS `buttons:` order, which is `alert.button.N` order. */
-data class PushAlertButton(val label: String, val dismisses: Boolean, val onClick: () -> Unit = {})
+data class PushAlertButton(val label: String, val dismisses: Boolean, val onClick: (() -> Unit)? = null)
 
 /** An alert — iOS `showAlert(id:title:message:buttons:)`. [testTag] sits on the card. */
 data class PushAlert(val testTag: String?, val title: String, val message: String, val buttons: List<PushAlertButton>)
@@ -60,7 +60,8 @@ data class PushUiState(
  * started it. Unlocking with a push pending shows `loading.syncingWallet`
  * (`lowerPinView`), and the first finished sync re-dispatches it (`finalizeSync`), which
  * then skips the "you're receiving a payment" alert and goes straight to the payout.
- * An incoming HTLC never asks, locked or not: it goes straight to `loading.receivingPayment`.
+ * An incoming HTLC never asks, locked or not: it goes straight to `loading.receivingPayment`, and
+ * bittr is told once the app is connected to its node.
  * Information, expired and unknown pushes open their card at once, locked or not.
  *
  * The loading card is only drawn while unlocked, so it never blocks the PIN pad, and one
@@ -143,6 +144,11 @@ class PushCoordinator(
 
     private var loading: PushLoading? = null
 
+    // iOS `deferredPresentation`: a channel-full choice made over the PIN pad, carried out once signed in and synced.
+    private var afterSignIn: (() -> Unit)? = null
+
+    private var resultAfterUnlock: PushAlert? = null
+
     private val signedIn: Boolean get() = walletState.value == WalletState.Ready
     private val synced: Boolean get() = overview.value.hasSynced
 
@@ -157,15 +163,29 @@ class PushCoordinator(
                     val htlc = htlcWaiting
                     if (wasSignedIn && !nowSignedIn && loading?.testTag == TestID.Loading.syncingWallet) loading = null
                     if (nowSignedIn != wasSignedIn) publishLoading()
-                    if (wasSignedIn && !nowSignedIn) closeQuestion()
+                    if (wasSignedIn && !nowSignedIn) {
+                        // iOS `lockForReauthentication`: nothing left on screen can be tapped past the PIN pad.
+                        closeQuestion()
+                        // An alert that only reports a result is shown again after the unlock.
+                        resultAfterUnlock = _uiState.value.alert?.takeIf { alert -> alert.buttons.all { it.onClick == null } }
+                        _uiState.update { it.copy(alert = null) }
+                    }
+                    if (nowSignedIn && !wasSignedIn) {
+                        resultAfterUnlock?.let { result -> _uiState.update { if (it.alert == null) it.copy(alert = result) else it } }
+                        resultAfterUnlock = null
+                    }
                     if ((waiting != null || htlc) && nowSignedIn && !wasSignedIn && !nowSynced) {
                         // lowerPinView: a push will be handled once the wallet has synced.
                         showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
                     }
                     if (nowSignedIn && nowSynced && !(wasSignedIn && wasSynced)) {
                         // finalizeSync: payout, HTLC, swap and LNURL pushes are replayed.
+                        val choice = afterSignIn?.also { afterSignIn = null }
+                        choice?.invoke()
                         if (htlc) handleHtlc()
-                        if (waiting != null) dispatch(waiting)
+                        // A channel-full choice made over the PIN pad has just been carried out for this payout.
+                        val choiceWasForWaitingPayout = choice != null && (waiting as? PushEnvelope.LightningPayout)?.notificationId == channelFullPayout
+                        if (waiting != null && !choiceWasForWaitingPayout) dispatch(waiting)
                     }
                     wasSignedIn = nowSignedIn
                     wasSynced = nowSynced
@@ -205,7 +225,7 @@ class PushCoordinator(
 
     fun onAlertButton(button: PushAlertButton) {
         _uiState.update { it.copy(alert = null) }
-        button.onClick()
+        button.onClick?.invoke()
     }
 
     fun closeQuestion() {
@@ -220,6 +240,7 @@ class PushCoordinator(
             handlingPayout = false
             wasNotified = false
             channelFullPayout = null
+            resultAfterUnlock = null
             hideLoading()
         }
     }
@@ -468,22 +489,35 @@ class PushCoordinator(
             PushStrings.INSUFFICIENT_FUNDS,
             "${outcome.message}\n\n$recommendation",
             PushAlertButton(PushStrings.RECEIVE_ONCHAIN, dismisses = false) { receiveOnchain(notificationId) },
-            PushAlertButton(PushStrings.SWAP_AND_RECEIVE_INSTANTLY, dismisses = false) {
-                if (channelFullPayout != notificationId) return@PushAlertButton
-                if (payoutSwap?.startSwapForPayout(notificationId, suggested) != true) {
-                    alert(
-                        null,
-                        PushStrings.INSUFFICIENT_FUNDS,
-                        PushStrings.SWAP_UNAVAILABLE,
-                        PushAlertButton(PushStrings.RECEIVE_ONCHAIN, dismisses = false) { receiveOnchain(notificationId) },
-                    )
-                }
-            },
+            PushAlertButton(PushStrings.SWAP_AND_RECEIVE_INSTANTLY, dismisses = false) { swapForPayout(notificationId, suggested) },
         )
+    }
+
+    /** `swapAndPayForNotification`. */
+    private fun swapForPayout(notificationId: String, suggested: Long) {
+        if (!signedIn) {
+            log("Swap for a payout while locked; waiting for the PIN.")
+            afterSignIn = { swapForPayout(notificationId, suggested) }
+            return
+        }
+        if (channelFullPayout != notificationId) return
+        if (payoutSwap?.startSwapForPayout(notificationId, suggested) != true) {
+            alert(
+                null,
+                PushStrings.INSUFFICIENT_FUNDS,
+                PushStrings.SWAP_UNAVAILABLE,
+                PushAlertButton(PushStrings.RECEIVE_ONCHAIN, dismisses = false) { receiveOnchain(notificationId) },
+            )
+        }
     }
 
     /** `receiveOnchainForNotification`. */
     private fun receiveOnchain(notificationId: String) {
+        if (!signedIn) {
+            log("Receive on-chain while locked; waiting for the PIN.")
+            afterSignIn = { receiveOnchain(notificationId) }
+            return
+        }
         if (channelFullPayout != notificationId) {
             log("This payout is no longer waiting; ignoring old button.")
             return
@@ -583,8 +617,12 @@ class PushCoordinator(
                 htlcWaiting = true
                 showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
             }
-            handlingHtlc -> log("Incoming HTLC already being handled; ignoring duplicate trigger.")
+            handlingHtlc -> {
+                log("Incoming HTLC already being handled; ignoring duplicate trigger.")
+                htlcWaiting = false
+            }
             else -> {
+                // Also in the background, unlike iOS: the foreground service's node can take the payment (section 64).
                 handlingHtlc = true
                 triggerHtlcReady()
             }
@@ -613,7 +651,21 @@ class PushCoordinator(
             hideLoading()
             handlingHtlc = false
         }
-        problem?.let(::incomingPaymentAlert)
+        when (problem) {
+            null -> Unit
+            PushStrings.COULDNT_CONNECT -> {
+                // Still waiting, so the next unlock tries again if the lock takes this alert away.
+                htlcWaiting = true
+                alert(
+                    TestID.Alert.incomingPayment,
+                    PushStrings.INCOMING_PAYMENT,
+                    problem,
+                    PushAlertButton(PushStrings.CLOSE, dismisses = true) { htlcWaiting = false },
+                    PushAlertButton(PushStrings.TRY_AGAIN, dismisses = false) { handleHtlc() },
+                )
+            }
+            else -> incomingPaymentAlert(problem)
+        }
     }
 
     /** Tells bittr to send the held payment: what to tell the user, or null once it is on its way. */
@@ -621,9 +673,8 @@ class PushCoordinator(
         val depositCode = withContext(io) { depositCodes.firstDepositCode() }?.takeIf { it.isNotEmpty() }
             ?: return PushStrings.BITTR_PAYOUT_FAIL
         val pubkey = withContext(io) { signer.pubkey() } ?: return PushStrings.BITTR_PAYOUT_FAIL_2
-        // bittr forwards the held payment over the peer connection, so have it up before saying
-        // we're ready. Best effort: bittr's answer decides what the user sees.
-        node.ensureConnectedToBittr()
+        // bittr can only release the payment over a live peer connection.
+        if (!node.ensureConnectedToBittr()) return PushStrings.COULDNT_CONNECT
         val timestamp = clockMillis() / 1_000
         val outcome = withContext(io) {
             val signature = signer.sign(HtlcReady.message(depositCode, timestamp))

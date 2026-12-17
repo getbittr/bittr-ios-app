@@ -15,6 +15,10 @@ extension CoreViewController {
     
     @objc func appDidBecomeActive() {
         self.hidePrivacyCover()
+        
+        if self.incomingPaymentIsWaiting, self.userHasSignedIn, self.walletHasSynced {
+            self.handleHTLCNotification()
+        }
     }
     
     func showPrivacyCover() {
@@ -133,6 +137,7 @@ extension CoreViewController {
         self.hideSettings()
         
         self.holdLoadingUntilSignIn()
+        self.hideAlertOnOwnView()
         
         // Prepare and show PinVC.
         self.pinVC?.clearPinField()
@@ -200,7 +205,7 @@ extension CoreViewController {
         self.hidePinAndSignup {
             self.pinContainerView.alpha = 0
             
-            if !self.walletHasSynced, self.lightningNotification != nil || self.needsToHandleURI() {
+            if !self.walletHasSynced, self.lightningNotification != nil || self.incomingPaymentIsWaiting || self.needsToHandleURI() {
                 // A notification will be handled after syncing the wallet.
                 self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
             }
