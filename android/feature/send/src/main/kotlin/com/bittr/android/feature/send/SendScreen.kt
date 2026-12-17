@@ -123,6 +123,7 @@ fun SendRoute(
     onSwapAndPayInvoice: (invoice: String, amountSats: Long) -> Unit = { _, _ -> },
     onSwapAndPayAddress: (address: String, amountSats: Long) -> Unit = { _, _ -> },
     lnurlRequest: SendLnurlRequest? = null,
+    paymentLink: String? = null,
 ) {
     // Kept on the sheet's back-stack entry, not this composition — see [rememberRetained].
     val controller = rememberRetained("send") { scope -> SendController(source, scope) }
@@ -150,6 +151,9 @@ fun SendRoute(
     }
     LaunchedEffect(lnurlRequest) {
         if (lnurlRequest != null) controller.onLnurl(lnurlRequest.raw, lnurlRequest.source)
+    }
+    LaunchedEffect(paymentLink) {
+        if (paymentLink != null) controller.onPaymentLink(paymentLink)
     }
 
     val state by controller.state.collectAsState()

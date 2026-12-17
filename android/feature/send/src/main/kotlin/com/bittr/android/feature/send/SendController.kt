@@ -327,11 +327,19 @@ class SendController(
         handleLnurl(raw, null, origin)
     }
 
+    /** `checkForPendingURI`: a link from another app only fills in Send, so an LNURL waits for Next. */
+    fun onPaymentLink(link: String) = onDestination(DestinationParser.parse(link, source.network), link.trim(), fromOtherApp = true)
+
     /**
      * `handleScannedOrPastedString`, fed by the scanner or by [onPaste]. An LNURL is handled
      * straight away, as iOS calls `handleLNURL` from here.
      */
-    fun onDestination(destination: Destination, raw: String = "", lnurlSource: LnurlSource = LnurlSource.QrScan) {
+    fun onDestination(
+        destination: Destination,
+        raw: String = "",
+        lnurlSource: LnurlSource = LnurlSource.QrScan,
+        fromOtherApp: Boolean = false,
+    ) {
         val tappedAvailable = didTapAvailable
         val earlierAmount = _state.value.amountText
         forgetEarlierCode()
@@ -339,7 +347,7 @@ class SendController(
             is Destination.Lnurl -> {
                 _state.update { it.copy(toText = destination.raw, mode = SendMode.Lightning) }
                 refreshAvailable()
-                handleLnurl(destination.raw, destination, lnurlSource)
+                if (!fromOtherApp) handleLnurl(destination.raw, destination, lnurlSource)
                 return
             }
             is Destination.Lightning -> {
