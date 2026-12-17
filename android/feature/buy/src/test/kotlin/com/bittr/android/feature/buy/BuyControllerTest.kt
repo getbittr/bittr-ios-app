@@ -164,6 +164,7 @@ class BuyControllerTest {
         runCurrent()
         val alert = c.state.value.alert!!
         assertEquals(BuyStrings.TOKEN_REGISTRATION_FAIL, alert.message)
+        assertEquals(TestID.Alert.tokenRegistrationFailed, alert.id)
         assertEquals(listOf(BuyAction.RetryDeviceToken, BuyAction.ContinueWithoutNotifications), alert.buttons.map { it.action })
         assertTrue("nothing is registered while the signup is halted", source.registered.isEmpty())
         assertFalse(c.state.value.signup!!.busy)

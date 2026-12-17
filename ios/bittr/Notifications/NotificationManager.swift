@@ -70,11 +70,7 @@ extension CoreViewController {
         case .information:
             self.handleBittrNotification(push)
         case .swap:
-            if let swapVC = self.homeVC?.moveVC?.swapVC {
-                swapVC.handleSwapNotification(push)
-            } else {
-                self.handleSwapNotificationFromBackground(push)
-            }
+            self.handleSwapNotificationFromBackground(push)
         case .lnUrl:
             self.handleLightningAddressNotification(push)
         case .htlcIncoming:

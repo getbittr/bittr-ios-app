@@ -200,10 +200,7 @@ object WalletModule {
         http: HttpClient,
         foreground: AppForeground,
     ): WalletComposition {
-        val seed = SeedWalletService(
-            store,
-            hasLightningState = { LdkStateStore(WalletPaths.forContext(context)).hasLightningState() },
-        )
+        val seed = SeedWalletService(store)
 
         /*
          * The wallet's scope: process-lifetime, and nothing above it.
@@ -403,12 +400,11 @@ object WalletModule {
         /*
          * The stored full scan and rebuild request — iOS's `lastBdkFullScan` and
          * `bdkRebuildRequested`. A launch that loads the stored wallet light syncs it
-         * instead of scanning it again while a full scan is stored, newer than the
-         * database it describes.
+         * instead of scanning it again while a full scan of that database is stored.
          */
         val scanRecord = CachedBdkScanRecord(
             cache = cache,
-            databaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
+            readDatabaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
             onFailure = { failure -> Log.w(TAG, "Could not store the BDK scan record", failure) },
         )
         // The cached on-chain address pool, read by the BDK wallet's open and kept by the receive pool.
@@ -426,6 +422,7 @@ object WalletModule {
             record = scanRecord,
             // `CacheManager.getOnchainAddresses().map(\.addressIndex).max()`.
             topPoolIndex = { onchainAddresses.addresses().maxOfOrNull { it.index } },
+            onNewWallet = scans::markNeedsFullScan,
             log = { message -> Log.i(TAG, "BDK: $message") },
             onError = { failure, row -> Log.w(TAG, "BDK error (row $row)", failure) },
             onOpenFailure = { failure ->
@@ -718,11 +715,6 @@ object WalletModule {
                     CachedChannelClosureStore.KEY_CLOSURE_TX_IDS,
                 ).forEach(cache::remove)
             },
-            quarantineNodeState = {
-                importGuard.quarantineForNewSeed()?.let { directory ->
-                    Log.w(TAG, "Quarantined earlier node state in ${directory.name}")
-                }
-            },
             // The last word on the removal's hard rule, read from the stopped node. No wallet
             // means no channel to lose; a node that cannot answer is not safe.
             wipeIsSafe = { stopped ->
@@ -730,10 +722,9 @@ object WalletModule {
                     runCatching { stopped.readWalletState() }.getOrNull()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
-            // Restore keeps the state whose discriminator matches the phrase and quarantines the rest
-            // — BIT-20's design. After a create there is none left, so this only records the discriminator.
+            // Keeps the state whose discriminator matches the phrase and quarantines the rest, BIT-20's design.
             prepareNodeState = { mnemonic ->
-                val decision = importGuard.prepareStateFor(mnemonic.phrase, seedIsStored = seed.holdsSeed(mnemonic))
+                val decision = importGuard.prepareStateFor(mnemonic.phrase)
                 when (decision) {
                     is SeedImportDecision.Abort -> throw WalletStorageException(
                         "Could not quarantine the previous wallet's node state",

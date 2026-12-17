@@ -113,7 +113,7 @@ fun DeviceScreen(
         onPublicKey = viewModel::publicKeyTapped,
         onBittrPeer = viewModel::bittrPeerTapped,
         onPendingPayout = viewModel::pendingPayoutTapped,
-        onOpenLightningQuestion = onOpenLightningQuestion,
+        onOpenLightningQuestion = { viewModel.lightningConnectionsTapped(onOpenLightningQuestion) },
         onAlertButton = { button ->
             (button.action as? DeviceAlertAction.Copy)?.let { copy ->
                 context.getSystemService(ClipboardManager::class.java)

@@ -122,6 +122,8 @@ class OkHttpBittrHttpClient(
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
+            // Never from https to plain http, as iOS's SecureRedirects.
+            .followSslRedirects(false)
             .build()
     }
 }

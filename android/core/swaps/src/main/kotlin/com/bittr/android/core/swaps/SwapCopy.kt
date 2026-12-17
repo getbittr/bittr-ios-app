@@ -13,7 +13,7 @@ object SwapCopy {
     const val LIGHTNING_TO_ONCHAIN = "Lightning to Onchain"
     const val SATS_AT_A_TIME = "Move up to <amount> sats."
     const val ENTER_AMOUNT_OF_SATOSHIS = "Enter amount of satoshis"
-    const val AMOUNT_EXCEEDED = "You can only move up to <amount> satoshis at a time. Please enter an amount within this limit."
+    const val AMOUNT_EXCEEDED = "You can only move up to <b><amount> satoshis</b> at a time. Please enter an amount within this limit."
     const val FEES_MESSAGE = "The expected fee to move <b><amount> satoshis</b> (<convertedamount>) is <b><feesamount> satoshis</b> (<convertedfees>)."
     const val FEES_MESSAGE_RANGE =
         "The expected fee to move <b><amount> satoshis</b> (<convertedamount>) is between <b><feesamountmin> and <feesamount> satoshis</b> (<convertedfees>)."

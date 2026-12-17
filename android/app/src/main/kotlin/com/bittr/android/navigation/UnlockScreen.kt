@@ -64,7 +64,7 @@ fun UnlockScreen(
                     is UnlockAlert.Warning, UnlockAlert.ConfirmReset, UnlockAlert.PinMissing ->
                         BittrAlertButton(alert.confirmLabel, onClick = viewModel::startPinReset)
                     is UnlockAlert.WalletUnreadable ->
-                        BittrAlertButton(alert.confirmLabel) { viewModel.retryPin(onUnlocked) }
+                        BittrAlertButton(alert.confirmLabel) { viewModel.retry(onUnlocked) }
                     is UnlockAlert.IncorrectPin, is UnlockAlert.Message ->
                         BittrAlertButton(alert.confirmLabel, dismissesAlert = true, onClick = viewModel::dismissAlert)
                 },

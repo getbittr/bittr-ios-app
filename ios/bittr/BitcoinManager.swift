@@ -24,9 +24,9 @@ class BitcoinManager {
     private var nodeStartCompletions = [(Bool) -> Void]()
     
     // BDK
-    var bdkWallet: BitcoinDevKit.Wallet?
-    var electrumClient: BitcoinDevKit.ElectrumClient?
-    var connection: BitcoinDevKit.Connection?
+    @Locked var bdkWallet: BitcoinDevKit.Wallet? = nil
+    @Locked var electrumClient: BitcoinDevKit.ElectrumClient? = nil
+    @Locked var connection: BitcoinDevKit.Connection? = nil
     let bdkStartLock = NSLock()
     let bdkScan = BdkScanState()
     
@@ -276,9 +276,8 @@ class BitcoinManager {
     func getNewMnemonic() throws -> String {
         // New mnemonic.
         Log.info("Creating a new mnemonic.")
-        let newMnemonic:String = LDKNode.generateEntropyMnemonic(wordCount: .words12).description
-        try CacheManager.storeMnemonicAwaitingPin(newMnemonic)
-        return newMnemonic
+        try CacheManager.ensureNoWalletExists()
+        return LDKNode.generateEntropyMnemonic(wordCount: .words12).description
     }
     
     func didGetLatestBlockHeight() async -> Bool {
@@ -498,19 +497,20 @@ class BitcoinManager {
                 Log.info("Did find updates in light sync.")
                 
                 DispatchQueue.main.async {
-                    // If the SendVC is open, update the maximum sendable label.
+                    // Update HomeVC, MoveVC and SendVC data.
+                    self.coreVC!.homeVC!.loadWalletData()
+                    self.coreVC!.homeVC!.moveVC?.updateLabels()
                     self.coreVC!.homeVC!.sendVC?.setSendAllLabel()
+                    completion(true)
                 }
                 
                 Task {
                     // Get latest block height.
-                    let _ = await self.didGetLatestBlockHeight()
+                    guard await self.didGetLatestBlockHeight() else { return }
                     
+                    // Reset HomeVC table with latest block height.
                     DispatchQueue.main.async {
-                        // Update HomeVC and MoveVC data.
-                        self.coreVC!.homeVC!.loadWalletData()
-                        self.coreVC!.homeVC!.moveVC?.updateLabels()
-                        completion(true)
+                        self.coreVC?.homeVC?.homeTableView?.reloadData()
                     }
                 }
             } else {
@@ -685,6 +685,9 @@ class BitcoinManager {
         self.ldkNode = nil
         self.cancelEventListener()
         
+        // Under the start lock, so a BDK start in progress finishes first and nothing reads these halfway.
+        self.bdkStartLock.lock()
+        
         // Clear wallet reference
         self.bdkWallet = nil
         
@@ -699,6 +702,7 @@ class BitcoinManager {
         
         // Reset other state variables
         self.xpub = ""
+        self.bdkStartLock.unlock()
         
         Log.info("🔍 [DEBUG] BitcoinManager - Node state reset completed")
     }
@@ -821,6 +825,30 @@ enum WalletError: Error {
     case drainProducedNoOutput
     /// The stored wallet database was written on a different network to this build's.
     case storedWalletOnAnotherNetwork
+}
+
+// A value read and replaced from several threads.
+@propertyWrapper
+final class Locked<Value> {
+    
+    private let lock = NSLock()
+    private var value: Value
+    
+    init(wrappedValue: Value) {
+        self.value = wrappedValue
+    }
+    
+    var wrappedValue: Value {
+        get { self.lock.withLock { self.value } }
+        set {
+            // Hand the old value out, so it's freed outside the lock.
+            _ = self.lock.withLock { () -> Value in
+                let replaced = self.value
+                self.value = newValue
+                return replaced
+            }
+        }
+    }
 }
 
 extension FileManager {

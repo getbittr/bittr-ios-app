@@ -255,7 +255,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
                 currentMnemonic = try CacheManager.readMnemonic()
             } catch {
                 Log.info("Keychain cannot be read.")
-                self.resetWithError(Language.getWord(withID: "keychainunavailable"))
+                self.resetWithKeychainUnavailable(sender)
                 return
             }
             guard let currentMnemonic else {
@@ -283,16 +283,16 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
             }
             Log.info("Mnemonic validation successful")
             
-            // Store mnemonic in cache.
             do {
-                try CacheManager.storeMnemonicAwaitingPin(enteredMnemonic)
+                try CacheManager.ensureNoWalletExists()
             } catch CacheManager.WalletCreationError.walletExists {
                 self.resetWithError(Language.getWord(withID: "walletexists"))
                 return
             } catch {
-                self.resetWithError(Language.getWord(withID: "mnemonicsavefail"))
+                self.resetWithKeychainUnavailable(sender)
                 return
             }
+            self.signupVC?.mnemonicAwaitingPin = enteredMnemonic
         }
         
         // Stop animation.
@@ -300,13 +300,19 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
         self.restoreButtonText.alpha = 1
         
         // Proceed to next page.
-        self.signupVC?.moveToPage(1)
+        self.signupVC?.moveToPage(1, checkConnection: false)
     }
     
     func resetWithError(_ message:String) {
         self.restoreButtonSpinner.stopAnimating()
         self.restoreButtonText.alpha = 1
         self.showAlert(title: Language.getWord(withID: "oops"), message: message, buttons: [.dismiss(Language.getWord(withID: "okay"))])
+    }
+    
+    func resetWithKeychainUnavailable(_ sender:UIButton) {
+        self.restoreButtonSpinner.stopAnimating()
+        self.restoreButtonText.alpha = 1
+        self.coreVC?.showKeychainUnavailableAlert(retry: { self.restoreButtonTapped(sender) })
     }
     
     @IBAction func backButtonTapped(_ sender: UIButton) {
@@ -324,7 +330,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
             self.signupVC!.coreVC!.showPin()
         } else {
             // We're restoring an existing wallet.
-            CacheManager.discardUnfinishedRestore()
+            self.signupVC!.mnemonicAwaitingPin = nil
             self.signupVC!.moveToPage(3)
         }
     }

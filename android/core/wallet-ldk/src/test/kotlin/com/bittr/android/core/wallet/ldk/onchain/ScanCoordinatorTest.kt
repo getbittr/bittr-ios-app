@@ -198,6 +198,33 @@ class ScanCoordinatorTest {
     }
 
     @Test
+    fun `a stuck light sync is released by a successful full scan, and only then`() = runTest {
+        var now = 0L
+        val scans = ScanCoordinator(this, nowMillis = { now })
+        val first = scans.claimLightSync()!!
+        now += ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS
+        assertFalse("it can still be taken over", scans.lightSyncIsStuck)
+        val second = scans.claimLightSync()!!
+        assertFalse("not yet hung", scans.lightSyncIsStuck)
+        now += ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS
+        assertTrue(scans.lightSyncIsStuck)
+
+        scans.fullScan { false }
+        assertTrue(scans.lightSyncIsStuck)
+        scans.fullScan { true }
+        assertFalse(scans.lightSyncIsStuck)
+
+        val third = scans.claimLightSync()!!
+        assertFalse(third.replacesHungSync)
+        now += ScanCoordinator.LIGHT_SYNC_CLAIM_LIMIT_MILLIS
+        scans.endLightSync(first)
+        assertTrue("the second's thread is still blocked", scans.lightSyncIsStuck)
+        scans.endLightSync(second)
+        assertFalse(scans.lightSyncIsStuck)
+        assertTrue(scans.claimLightSync()!!.replacesHungSync)
+    }
+
+    @Test
     fun `a stored scan brought up to date counts as scanned, and a rescan request undoes it`() = runTest {
         val scans = ScanCoordinator(this)
 

@@ -45,6 +45,7 @@ object TestID {
         const val swapValidationFailed = "alert.swapValidationFailed"
         const val syncingWallet = "alert.syncingWallet"
         const val textField = "alert.textField"
+        const val tokenRegistrationFailed = "alert.tokenRegistrationFailed"
         const val transactionError = "alert.transactionError"
         const val withdrawRequest = "alert.withdrawRequest"
     }

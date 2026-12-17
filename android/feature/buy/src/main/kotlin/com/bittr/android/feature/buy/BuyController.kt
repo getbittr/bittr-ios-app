@@ -372,6 +372,7 @@ class BuyController(
                             BuyAlertButton(BuyStrings.TRY_AGAIN, BuyAction.RetryDeviceToken),
                             BuyAlertButton(BuyStrings.CONTINUE, BuyAction.ContinueWithoutNotifications),
                         ),
+                        id = TestID.Alert.tokenRegistrationFailed,
                     ),
                 )
             } else {

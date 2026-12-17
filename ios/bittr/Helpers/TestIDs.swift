@@ -42,6 +42,7 @@ enum TestID {
         static let swapValidationFailed = "alert.swapValidationFailed"
         static let syncingWallet = "alert.syncingWallet"
         static let textField = "alert.textField"
+        static let tokenRegistrationFailed = "alert.tokenRegistrationFailed"
         static let transactionError = "alert.transactionError"
         static let withdrawRequest = "alert.withdrawRequest"
     }

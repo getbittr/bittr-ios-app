@@ -1,6 +1,6 @@
 # In-app push handling — port decisions
 
-> Push dedup, `wasNotified` and the stored push have since changed: see `shared/docs/android-port-decisions.md` section 67.
+> Push dedup, `wasNotified` and the stored push have since changed: see `shared/docs/android-port-decisions.md` section 69.
 
 Branch `port/notifications`, ported from `ios/bittr/Notifications/*`, `Core/AlertManager.swift` (`showLoading`),
 `Core/ShowPin.swift` (`lowerPinView`) and `Home/LoadWalletData.swift` (`finalizeSync`), 2026-09-14/15.

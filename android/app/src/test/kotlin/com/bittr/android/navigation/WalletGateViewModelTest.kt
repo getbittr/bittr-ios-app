@@ -26,7 +26,7 @@ class WalletGateViewModelTest {
         val wallet = StubWalletService()
         val gate = WalletGateViewModel(wallet)
 
-        wallet.setPin("1234")
+        wallet.storeWallet(wallet.newMnemonic(), "1234")
         assertEquals(WalletState.Locked, wallet.state.value)
         assertEquals(WalletState.Uninitialized, gate.stateBeforeLock)
 
@@ -41,7 +41,7 @@ class WalletGateViewModelTest {
 
     @Test
     fun `a wallet found locked has no state before it`() = runTest {
-        val wallet = StubWalletService().apply { setPin("1234") }
+        val wallet = StubWalletService().apply { storeWallet(newMnemonic(), "1234") }
 
         assertNull(WalletGateViewModel(wallet).stateBeforeLock)
     }

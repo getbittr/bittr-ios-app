@@ -89,7 +89,7 @@ class WalletRemovalCoordinatorTest {
     }
 
     private val store = MemoryStore()
-    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+    private val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
     private val node = FakeNode()
     private val flag = Flag()
     private val logged = mutableListOf<String>()
@@ -123,8 +123,7 @@ class WalletRemovalCoordinatorTest {
 
     init {
         runBlocking {
-            wallet.restoreWallet(Mnemonic(WORDS))
-            wallet.setPin("1234")
+            wallet.storeWallet(Mnemonic(WORDS), "1234")
         }
     }
 
@@ -605,7 +604,7 @@ class WalletRemovalCoordinatorTest {
 
     private fun relaunchedWithoutPin(): WalletRemovalCoordinator {
         store.values.remove(SeedWalletService.KEY_PIN)
-        return coordinator(SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false }))
+        return coordinator(SeedWalletService(store, derivation = Dispatchers.Unconfined))
     }
 
     @Test
@@ -656,7 +655,7 @@ class WalletRemovalCoordinatorTest {
     fun `a locked-out wallet without its PIN is removed, not asked for a new PIN`() {
         runBlocking { repeat(PinLockout.WIPE_AT) { wallet.unlock("1111") } }
         val relaunched = relaunchedWithoutPin()
-        val stored = SeedWalletService(store, derivation = Dispatchers.Unconfined, hasLightningState = { false })
+        val stored = SeedWalletService(store, derivation = Dispatchers.Unconfined)
         assertEquals(WalletState.Locked, stored.state.value)
         relaunched.checkOnLaunch()
         assertEquals(RemovalStrings.PIN_LOCK, relaunched.uiState.value.alert?.message)

@@ -133,6 +133,7 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var walletView: UIView!
     @IBOutlet weak var walletLabel: UILabel!
     @IBOutlet weak var academyLabel: UILabel!
+    var selectedMenuTag = 0
     
     // Container views for PinVC and SignupVC
     @IBOutlet weak var pinContainerView: UIView!

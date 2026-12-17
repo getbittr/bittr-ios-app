@@ -42,9 +42,8 @@ import kotlinx.coroutines.withContext
  *
  * ### Setup is atomic from the user's point of view
  *
- * [state] stays [WalletState.Uninitialized] until [setPin] succeeds. A creation or restore
- * abandoned before that is recognised at launch by its fingerprint ([KEY_PENDING_CREATION])
- * and goes back to signup. Any other seed without a PIN is kept, as [WalletState.PinMissing].
+ * A new or restored seed is only stored together with its PIN, by [storeWallet]. A seed
+ * found without a PIN is kept, as [WalletState.PinMissing].
  *
  * @param derivation where the PBKDF2 verifier is computed. Never the caller's
  *   dispatcher: every caller is a view model on the main thread, and 120k rounds is a
@@ -55,75 +54,35 @@ class SeedWalletService(
     private val store: SecureStore,
     private val random: SecureRandom = SecureRandom(),
     private val derivation: CoroutineDispatcher = Dispatchers.Default,
-    private val hasLightningState: () -> Boolean,
 ) : WalletService {
 
     private val _state = MutableStateFlow(storedState())
     override val state: StateFlow<WalletState> = _state.asStateFlow()
 
-    override suspend fun ensureNoWalletExists(restoring: Mnemonic?) {
-        when (storedWallet()) {
-            StoredWallet.None, StoredWallet.AwaitingPin -> Unit
-            StoredWallet.Complete -> throw WalletExistsException()
-            StoredWallet.PinMissing -> if (restoring == null || !holdsSeed(restoring)) throw WalletExistsException()
-        }
+    // Reads the seed rather than asking contains, so a store that can't be read throws.
+    override suspend fun ensureNoWalletExists() {
+        if (store.read(KEY_SEED) != null) throw WalletExistsException()
     }
 
-    override suspend fun createWallet(): Mnemonic {
+    override suspend fun newMnemonic(): Mnemonic {
         ensureNoWalletExists()
-        val mnemonic = Bip39.generate(random)
-        // Persist before returning. The screen may not show the user a phrase that
-        // is not on the device — see WalletService.createWallet.
-        storeSeedAwaitingPin(mnemonic)
-        return mnemonic
+        return Bip39.generate(random)
     }
 
-    override suspend fun restoreWallet(mnemonic: Mnemonic) {
-        ensureNoWalletExists(mnemonic)
-        // The same phrase again, with Lightning state: a failed rewrite could cost the seed.
-        if (storedWallet() == StoredWallet.PinMissing) return
-        storeSeedAwaitingPin(mnemonic)
-    }
-
-    private fun storeSeedAwaitingPin(mnemonic: Mnemonic) {
-        val seed = mnemonic.phrase.toByteArray(Charsets.UTF_8)
+    override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) {
+        require(isValidPin(pin)) { "PIN must be $MIN_PIN_LENGTH–$MAX_PIN_LENGTH digits" }
+        ensureNoWalletExists()
+        // Derived before the seed is written, so nothing suspends between the two writes.
+        val verifier = pinVerifier(pin)
+        // A leftover count would have the next launch remove this wallet.
+        store.removeIfPresent(KEY_PIN_ATTEMPTS)
         try {
-            // A PIN left without its seed would lock this one.
-            store.removeIfPresent(KEY_PIN)
-            // A leftover count would have the next launch remove this wallet.
-            store.removeIfPresent(KEY_PIN_ATTEMPTS)
-            store.write(KEY_PENDING_CREATION, fingerprint(seed))
-            store.write(KEY_SEED, seed)
-        } catch (e: WalletStorageException) {
-            // Both halves go, so the next launch finds no wallet.
-            runCatching { store.removeIfPresent(KEY_PENDING_CREATION) }
+            store.write(KEY_SEED, mnemonic.phrase.toByteArray(Charsets.UTF_8))
+            store.write(KEY_PIN, verifier)
+        } catch (e: Throwable) {
             runCatching { store.removeIfPresent(KEY_SEED) }
             throw e
         }
-        _state.value = WalletState.Uninitialized
-    }
-
-    override suspend fun discardUnfinishedRestore() {
-        if (_state.value != WalletState.Uninitialized) return
-        // Nothing is removed while the store can't be read.
-        runCatching {
-            if (storedWallet() == StoredWallet.AwaitingPin) {
-                store.remove(KEY_SEED)
-                store.remove(KEY_PENDING_CREATION)
-            }
-        }
-    }
-
-    override suspend fun setPin(pin: String) {
-        require(isValidPin(pin)) { "PIN must be $MIN_PIN_LENGTH–$MAX_PIN_LENGTH digits" }
-        if (!store.contains(KEY_SEED)) {
-            throw WalletStorageException("Cannot set a PIN before a wallet exists")
-        }
-        storePin(pin)
-        // A wallet that has just finished setup starts with a clean slate. Without
-        // this, a device that had been wiped for ten wrong PINs and then set up again
-        // would come back already locked out.
-        resetFailedAttempts()
         _state.value = WalletState.Locked
     }
 
@@ -186,16 +145,19 @@ class SeedWalletService(
         // See WalletService.removeWallet.
         store.removeIfPresent(KEY_PIN_ATTEMPTS)
         store.removeIfPresent(KEY_PIN)
-        store.removeIfPresent(KEY_PENDING_CREATION)
         store.removeIfPresent(KEY_SEED)
+        // Left by earlier builds.
+        runCatching { store.removeIfPresent(RETIRED_KEY_PENDING_CREATION) }
         _state.value = storedState()
     }
 
     private suspend fun storePin(pin: String) {
+        store.write(KEY_PIN, pinVerifier(pin))
+    }
+
+    private suspend fun pinVerifier(pin: String): ByteArray {
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
-        store.write(KEY_PIN, salt + derive(pin, salt))
-        // A leftover fingerprint would let launch take this wallet for an abandoned creation.
-        store.removeIfPresent(KEY_PENDING_CREATION)
+        return salt + derive(pin, salt)
     }
 
     private fun recordFailedAttempt() {
@@ -229,40 +191,13 @@ class SeedWalletService(
 
     override suspend fun stop() = Unit
 
-    private fun storedState(): WalletState {
-        if (!store.contains(KEY_SEED)) return WalletState.Uninitialized
-        if (store.contains(KEY_PIN)) {
-            runCatching { store.removeIfPresent(KEY_PENDING_CREATION) }
-            return WalletState.Locked
-        }
-        return when {
-            isPendingCreation() && !hasLightningState() -> WalletState.Uninitialized
-            // A locked-out wallet is removed on launch, so there is no PIN to set.
-            PinLockout.isLockedOut(failedAttemptsSnapshot()) -> WalletState.Locked
-            else -> WalletState.PinMissing
-        }
+    private fun storedState(): WalletState = when {
+        !store.contains(KEY_SEED) -> WalletState.Uninitialized
+        store.contains(KEY_PIN) -> WalletState.Locked
+        // A locked-out wallet is removed on launch, so there is no PIN to set.
+        PinLockout.isLockedOut(failedAttemptsSnapshot()) -> WalletState.Locked
+        else -> WalletState.PinMissing
     }
-
-    private enum class StoredWallet { None, Complete, AwaitingPin, PinMissing }
-
-    // Throws when the store can't be read, unlike [storedState].
-    private fun storedWallet(): StoredWallet {
-        val seed = store.read(KEY_SEED) ?: return StoredWallet.None
-        if (store.contains(KEY_PIN)) return StoredWallet.Complete
-        val pending = store.read(KEY_PENDING_CREATION)
-        val isPending = pending != null && MessageDigest.isEqual(pending, fingerprint(seed))
-        return if (isPending && !hasLightningState()) StoredWallet.AwaitingPin else StoredWallet.PinMissing
-    }
-
-    // A failed read counts as no, so the seed is kept.
-    private fun isPendingCreation(): Boolean = runCatching {
-        val pending = store.read(KEY_PENDING_CREATION)
-        val seed = store.read(KEY_SEED)
-        pending != null && seed != null && MessageDigest.isEqual(pending, fingerprint(seed))
-    }.getOrDefault(false)
-
-    private fun fingerprint(seed: ByteArray): ByteArray =
-        MessageDigest.getInstance("SHA-256").digest(seed)
 
     /** The PBKDF2 verifier, computed on [derivation] — see the class's `@param`. */
     private suspend fun derive(pin: String, salt: ByteArray): ByteArray = withContext(derivation) {
@@ -281,9 +216,7 @@ class SeedWalletService(
     companion object {
         const val KEY_SEED = "wallet.seed"
         const val KEY_PIN = "wallet.pin"
-
-        // Holds a fingerprint of a new or restored seed until its PIN is stored.
-        const val KEY_PENDING_CREATION = "wallet.pendingcreation"
+        const val RETIRED_KEY_PENDING_CREATION = "wallet.pendingcreation"
 
         /**
          * The failed-unlock counter, in secure storage rather than in preferences.

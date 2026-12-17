@@ -15,6 +15,7 @@ class Restore3ViewController: UIViewController, UITextFieldDelegate {
     var previousPIN:String?
     var coreVC:CoreViewController?
     weak var signupVC:SignupViewController?
+    private var pinIsStored = false
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -36,17 +37,32 @@ class Restore3ViewController: UIViewController, UITextFieldDelegate {
     
     func nextButtonTapped(enteredPin:String) {
         
+        guard !self.pinIsStored else { return }
+        
         guard let previousPIN, enteredPin == previousPIN else {
             self.showAlert(id: TestID.Alert.incorrectPin, title: Language.getWord(withID: "incorrectpin"), message: Language.getWord(withID: "repeatnumber"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
         
+        let isResettingPin = self.signupVC?.coreVC?.resettingPin == true
         do {
-            try CacheManager.storePin(pin: previousPIN)
+            if isResettingPin {
+                try CacheManager.storePin(pin: previousPIN)
+            } else if let mnemonic = self.signupVC?.mnemonicAwaitingPin {
+                try CacheManager.storeWallet(mnemonic: mnemonic, pin: previousPIN)
+            } else {
+                self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.action(Language.getWord(withID: "okay")) { self.signupVC?.moveToPage(2, checkConnection: false) }])
+                return
+            }
+        } catch CacheManager.WalletCreationError.walletExists {
+            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "walletexists"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            return
         } catch {
-            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "pinsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: isResettingPin ? "pinsavefail" : "mnemonicsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
+        self.pinIsStored = true
+        self.signupVC?.mnemonicAwaitingPin = nil
         CacheManager.resetFailedPinAttempts()
         
         self.coreVC!.didSignIn()

@@ -26,10 +26,10 @@ internal object UnlockStrings {
     // The three-strikes warning.
     const val PIN_WARNING = "Warning"
     const val PIN_WARNING_2 =
-        "You've entered the wrong PIN several times. After ${PinLockout.WIPE_AT} failed " +
-            "attempts this wallet will be erased from the device, and any Bitcoin or " +
+        "You've entered the wrong PIN several times. After <b>${PinLockout.WIPE_AT} failed " +
+            "attempts</b> this wallet will be erased from the device, and any Bitcoin or " +
             "Lightning funds it holds may be permanently lost.\n\nIf you still have your " +
-            "12-word recovery phrase, tap \"Forgot PIN\" to reset your PIN instead — this " +
+            "<b>12-word recovery phrase</b>, tap <b>Forgot PIN</b> to reset your PIN instead — this " +
             "keeps your wallet and your funds.\n\nNever delete the app from your phone, as " +
             "this can also lead to loss of funds."
 
@@ -53,7 +53,7 @@ internal object UnlockStrings {
 
     // Forgot PIN.
     const val FORGOT_PIN = "Forgot PIN"
-    const val FORGOT_PIN_2 = "Please enter your 12-word recovery phrase to reset your PIN."
+    const val FORGOT_PIN_2 = "Please enter your <b>12-word recovery phrase</b> to reset your PIN."
     const val FORGOT_PIN_3 = "The recovery phrase is incorrect."
     const val NO_WALLET_ON_DEVICE =
         "There's no wallet on this device anymore. Please close and reopen the app to restore it with " +
