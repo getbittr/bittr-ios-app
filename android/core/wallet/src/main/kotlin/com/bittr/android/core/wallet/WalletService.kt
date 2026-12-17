@@ -178,8 +178,8 @@ interface WalletService {
      *
      * @throws WalletStorageException if key material could not be removed. The caller
      *   must not tell the user the wallet is gone when it is not.
-     * @throws IllegalStateException if a node-backed wallet still has a channel open or
-     *   settling, with nothing erased.
+     * @throws WalletRemovalBlockedException if a node-backed wallet's stopped node still has a
+     *   channel open or settling, with nothing erased. The node is left down.
      */
     suspend fun removeWallet()
 
@@ -266,6 +266,9 @@ interface SecureStore {
  */
 open class WalletStorageException(message: String, cause: Throwable? = null) :
     Exception(message, cause)
+
+// The stopped node still had a channel or channel funds, so nothing was erased and the node is down.
+class WalletRemovalBlockedException : IllegalStateException("A Lightning channel is open or its funds are still settling")
 
 // iOS's `walletexists`: trying again can't help.
 class WalletExistsException : WalletStorageException("A wallet is already on this device")

@@ -472,6 +472,37 @@ class WalletNodeHostTest {
             assertFalse("the wallet stays down afterwards", host.isRunning)
         }
 
+    @Test
+    fun `withWalletDown hands the stopped node to its check, and a refusal skips the block`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val node = FakeNode(mutableListOf())
+            val host = WalletNodeHost(
+                scope = this,
+                lifecycle = lifecycleOf(this, { node }),
+                presence = ForegroundPresence.None,
+            )
+            host.start()
+
+            var checked: ManagedNode? = null
+            var wiped = false
+            val refusal = runCatching {
+                host.withWalletDown(
+                    whileStopped = { stopped ->
+                        checked = stopped
+                        assertFalse("checked once stopped", stopped!!.isRunning())
+                        assertEquals("not yet released", 0, node.closes)
+                        error("a channel appeared")
+                    },
+                ) { wiped = true }
+            }.exceptionOrNull()
+
+            assertTrue(refusal is IllegalStateException)
+            assertTrue(checked === node)
+            assertFalse(wiped)
+            assertFalse(host.isRunning)
+            assertEquals(1, node.closes)
+        }
+
     /**
      * **A removal cannot land in the middle of a start.**
      *

@@ -11,6 +11,7 @@ import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.di.WalletComposition
 import com.bittr.android.events.TransactionConfirmations
 import com.bittr.android.push.BittrPayoutTracker
+import com.bittr.android.push.PushCoordinator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -71,6 +72,7 @@ object RemovedWalletResetModule {
         customers: BittrCustomerStore,
         confirmations: TransactionConfirmations,
         payouts: BittrPayoutTracker,
+        push: PushCoordinator,
         homeCache: HomeCache,
         descriptions: TransactionDescriptionStore,
         notes: TransactionNoteStore,
@@ -85,8 +87,9 @@ object RemovedWalletResetModule {
             homeCache::clear,
             customers::clearAccount,
             profits::reset,
-            // The payout iOS tracks as `lightningNotification`, and which rows were already opened.
+            // The expected payout and its invoices, the waiting push, and the opened or waiting rows.
             payouts::clear,
+            push::reset,
             confirmations::reset,
             // Which transactions were swaps, and what each was called or noted as.
             descriptions::clear,

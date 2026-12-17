@@ -1,6 +1,7 @@
 package com.bittr.android.core.wallet.ldk.host
 
 import com.bittr.android.core.wallet.SyncStep
+import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import com.bittr.android.core.wallet.ldk.node.NodeLifecycle
 import com.bittr.android.core.wallet.ldk.node.NodeStartOutcome
 import com.bittr.android.core.wallet.ldk.node.NodeStartResult
@@ -249,33 +250,36 @@ class WalletNodeHost(
      * wipe that lands between `build()` and `start()` produces a node running
      * against a seed that has been erased.
      *
-     * [beforeStop] runs under the same lock with the node still up: the last
-     * moment a node question can be answered, which is where `removeWallet`
-     * takes its final `WipeSafety` reading. Throwing there leaves the wallet as
-     * it was, running. By the time [block] runs, nothing holds the state
+     * [beforeStop] runs under the same lock with the node still up; throwing
+     * there leaves the wallet as it was, running. [whileStopped] runs with the
+     * node stopped but not yet released, which is where `removeWallet` takes its
+     * final `WipeSafety` reading (iOS's `performWalletReset` reads its stopped
+     * node too): no channel can open after it. Throwing there skips [block] and
+     * leaves the wallet down. By the time [block] runs, nothing holds the state
      * directory and nothing will start a node against key material that is
      * about to go.
      *
-     * The wallet is left down afterwards, including when [block] throws. There
-     * is no restart on the failure path on purpose: a removal that got part-way
-     * through is not a wallet to bring back up.
+     * The wallet is left down afterwards, including when [block] or
+     * [whileStopped] throws. Bringing it back after a refused removal is the
+     * removal coordinator's, as it is iOS's `performWalletReset`'s.
      */
     suspend fun <T> withWalletDown(
         beforeStop: suspend () -> Unit = {},
+        whileStopped: suspend (ManagedNode?) -> Unit = {},
         block: suspend () -> T,
     ): T = mutex.withLock {
         beforeStop()
-        stopLocked()
+        stopLocked(whileStopped)
         block()
     }
 
     /** Whether a node is up right now. `NodeLifecycle.current`, as a question. */
     val isRunning: Boolean get() = lifecycle.current != null
 
-    private suspend fun stopLocked() {
+    private suspend fun stopLocked(whileStopped: suspend (ManagedNode?) -> Unit = {}) {
         stopRunnersLocked()
         try {
-            lifecycle.stop()
+            lifecycle.stop(whileStopped)
         } finally {
             presence.demote()
             onNodeStart(SyncStep.Waiting)
