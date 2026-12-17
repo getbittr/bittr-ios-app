@@ -82,7 +82,10 @@ class BdkWalletOpenerTest {
         var fullScanStored = true
         override var rebuildRequested = false
         override val hasStoredFullScan: Boolean get() = fullScanStored
-        override fun storeFullScanCompletion() { fullScanStored = true }
+        override var databaseCreatedAt: Long? = 1_000L
+        override fun storeFullScanCompletion(scannedDatabaseCreatedAt: Long?) {
+            fullScanStored = scannedDatabaseCreatedAt == databaseCreatedAt
+        }
         override fun clearFullScanCompletion() { fullScanStored = false }
         override fun requestRebuild() { rebuildRequested = true; fullScanStored = false }
         override fun clearRebuildRequest() { rebuildRequested = false }
@@ -91,6 +94,7 @@ class BdkWalletOpenerTest {
     private val port = FakePort()
     private val record = FakeRecord()
     private var topPoolIndex: Int? = null
+    private var newWallets = 0
 
     private val errors = mutableListOf<Pair<String, Int>>()
 
@@ -98,6 +102,7 @@ class BdkWalletOpenerTest {
         port,
         record,
         topPoolIndex = { topPoolIndex },
+        onNewWallet = { newWallets += 1 },
         onError = { failure, row -> errors += (failure.message ?: "") to row },
     )
 
@@ -229,6 +234,18 @@ class BdkWalletOpenerTest {
         opener().open()
 
         assertFalse(port.calls.any { it.startsWith("revealTo") })
+    }
+
+    @Test
+    fun `only a new wallet counts as not yet scanned`() {
+        opener().open()
+        assertEquals(0, newWallets)
+        assertTrue(record.fullScanStored)
+
+        record.rebuildRequested = true
+        opener().open()
+        assertEquals(1, newWallets)
+        assertFalse("a scan stored since the request was of the old database", record.fullScanStored)
     }
 
     @Test

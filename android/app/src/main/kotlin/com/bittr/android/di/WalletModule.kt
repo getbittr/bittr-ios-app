@@ -24,6 +24,7 @@ import com.bittr.android.core.wallet.ldk.adapter.lightningNodePort
 import com.bittr.android.core.wallet.ldk.bip.Bip84Account
 import com.bittr.android.core.wallet.ldk.bip.RegistrationSigner
 import com.bittr.android.core.wallet.ldk.adapter.nodeOnchainPort
+import com.bittr.android.core.wallet.ldk.adapter.readWalletState
 import com.bittr.android.core.wallet.ldk.cache.CachedBdkScanRecord
 import com.bittr.android.core.wallet.ldk.cache.CachedChannelClosureStore
 import com.bittr.android.core.wallet.ldk.cache.CachedOnchainAddressStore
@@ -399,12 +400,11 @@ object WalletModule {
         /*
          * The stored full scan and rebuild request — iOS's `lastBdkFullScan` and
          * `bdkRebuildRequested`. A launch that loads the stored wallet light syncs it
-         * instead of scanning it again while a full scan is stored, newer than the
-         * database it describes.
+         * instead of scanning it again while a full scan of that database is stored.
          */
         val scanRecord = CachedBdkScanRecord(
             cache = cache,
-            databaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
+            readDatabaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
             onFailure = { failure -> Log.w(TAG, "Could not store the BDK scan record", failure) },
         )
         // The cached on-chain address pool, read by the BDK wallet's open and kept by the receive pool.
@@ -422,6 +422,7 @@ object WalletModule {
             record = scanRecord,
             // `CacheManager.getOnchainAddresses().map(\.addressIndex).max()`.
             topPoolIndex = { onchainAddresses.addresses().maxOfOrNull { it.index } },
+            onNewWallet = scans::markNeedsFullScan,
             log = { message -> Log.i(TAG, "BDK: $message") },
             onError = { failure, row -> Log.w(TAG, "BDK error (row $row)", failure) },
             onOpenFailure = { failure ->
@@ -714,11 +715,11 @@ object WalletModule {
                     CachedChannelClosureStore.KEY_CLOSURE_TX_IDS,
                 ).forEach(cache::remove)
             },
-            // The last word on the removal's hard rule, read with the node still up. No wallet
+            // The last word on the removal's hard rule, read from the stopped node. No wallet
             // means no channel to lose; a node that cannot answer is not safe.
-            wipeIsSafe = {
+            wipeIsSafe = { stopped ->
                 seed.state.value == WalletState.Uninitialized ||
-                    lightning.readWalletState()
+                    runCatching { stopped.readWalletState() }.getOrNull()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
             // Keeps the state whose discriminator matches the phrase and quarantines the rest, BIT-20's design.

@@ -12,6 +12,7 @@ import com.bittr.android.core.wallet.ldk.lightning.NodeEvent
 import com.bittr.android.core.wallet.ldk.lightning.PaymentFailureReasonView
 import com.bittr.android.di.WalletComposition
 import com.bittr.android.push.BittrPayoutTracker
+import com.bittr.android.push.PushCoordinator
 import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.Module
 import dagger.Provides
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -93,23 +95,29 @@ interface BittrLookup {
  *
  * ### bittr payouts and purchases (`checkPaymentWithBittr`)
  *
- * A payment that arrives while a bittr payout is expected ([BittrPayoutTracker], iOS's
- * `lightningNotification`) is checked with bittr before it opens: already sent to bittr → the payout
- * summary straight away; otherwise, three seconds later, `/transaction_info` — confirmed → the
- * summary (with the notification id stored as the payment's description), not confirmed → the
- * ordinary transaction screen. A new channel (`.channelPending`) is checked the same way with its
- * funding transaction, and opens the summary of the purchase that funded it only when bittr confirms.
+ * A payment that arrives while a bittr payout is expected, or that pays one of this process's payout
+ * invoices ([BittrPayoutTracker], iOS's `lightningNotification` and `payoutsWithInvoice`), is checked
+ * with bittr before it opens: already sent to bittr → the payout summary straight away; otherwise,
+ * three seconds later, `/transaction_info` — confirmed → the summary (with the notification id stored
+ * as the payment's description), not confirmed → the ordinary transaction screen. A new channel
+ * (`.channelPending`) is checked the same way with its funding transaction, and opens the summary of
+ * the purchase that funded it only when bittr confirms. A confirmed payout no longer waits in the
+ * push handler ([onPayoutConfirmed]).
  *
  * `.paymentFailed` raises iOS's `paymentfailed` alert with the reason.
  *
- * Nothing opens while the wallet is locked or during the 10-wrong-PIN removal, and a transaction
- * is asked for once: Send's own result and the node's event name the same payment.
+ * Nothing opens while the wallet is locked or during the 10-wrong-PIN removal: a transaction asked for
+ * then waits until the wallet is unlocked, and is dropped with the wallet, as is a check that finishes
+ * after the wallet is gone. A transaction is asked for once: Send's own result and the node's event
+ * name the same payment.
  *
  * @param raw the node's overview, where a Lightning row still has its payment hash.
  * @param history the matched overview the transaction screen reads (descriptions and swaps applied).
  * @param refresh sync and take a reading, so a just-completed payment reaches [raw].
  * @param swapPayment hands a received payment to the swap it completes, if it is one; true when it
  *   was, and the swap opens its own transaction.
+ * @param unlocked whether the wallet is unlocked; each unlock opens what waited behind the PIN pad.
+ * @param onPayoutConfirmed bittr confirmed the payment or new channel of the payout with this notification id.
  */
 class TransactionConfirmations(
     private val scope: CoroutineScope,
@@ -125,9 +133,11 @@ class TransactionConfirmations(
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = { runCatching { Log.i(TAG, it) } },
     private val swapPayment: (String) -> Boolean = { false },
+    private val unlocked: Flow<Boolean> = emptyFlow(),
+    private val onPayoutConfirmed: (notificationId: String) -> Unit = {},
 ) {
 
-    private val _requests = MutableSharedFlow<TransactionRequest>(extraBufferCapacity = 8)
+    private val _requests = MutableSharedFlow<TransactionRequest>(extraBufferCapacity = REQUEST_BUFFER)
 
     /** Transactions to open, in the matched history's terms. */
     val requests: SharedFlow<TransactionRequest> = _requests.asSharedFlow()
@@ -138,6 +148,10 @@ class TransactionConfirmations(
     val paymentFailure: StateFlow<PaymentFailureAlert?> = _paymentFailure.asStateFlow()
 
     private val asked = ArrayDeque<String>()
+
+    private val waiting = ArrayDeque<TransactionRequest>()
+
+    private var wallet = 0
 
     private val _transactionScreenOpen = MutableStateFlow(false)
 
@@ -168,6 +182,14 @@ class TransactionConfirmations(
             }
         }
         scope.launch { swapCompletions.collect { request(TransactionRequest(it)) } }
+        scope.launch {
+            unlocked.collect { isUnlocked ->
+                if (!isUnlocked) return@collect
+                val held = waiting.toList()
+                waiting.clear()
+                held.forEach(::request)
+            }
+        }
     }
 
     fun dismissPaymentFailure() {
@@ -176,11 +198,14 @@ class TransactionConfirmations(
 
     /**
      * The wallet is gone: forget which transactions were already opened (the next wallet's ids are
-     * new) and drop a payment-failed alert about the old one. On the scope that owns [asked].
+     * new), drop those waiting behind the PIN pad, the old wallet's checks still running and a
+     * payment-failed alert about it. On the scope that owns [asked].
      */
     fun reset() {
         scope.launch {
+            wallet++
             asked.clear()
+            waiting.clear()
             _paymentFailure.value = null
         }
     }
@@ -217,8 +242,9 @@ class TransactionConfirmations(
     }
 
     private suspend fun openPayment(paymentHash: String) {
+        val since = wallet
         val found = findRow(paymentHash) as? Lookup.Row ?: return
-        request(TransactionRequest(found.id))
+        request(TransactionRequest(found.id), since)
     }
 
     /** `.paymentReceived`: a bittr payout is checked with bittr first; anything else opens as it is. */
@@ -226,22 +252,27 @@ class TransactionConfirmations(
         // Read as the payment arrives, not after the row is found: the payout is expected before its
         // payment can come in (the push handler expects it, then asks bittr to pay), and the wait for
         // the row is the window in which anything else could act on it.
-        val notificationId = payouts.awaiting(clockMillis())
+        val notificationId = payouts.payoutFor(paymentHash, clockMillis())
+        val since = wallet
         val lookup = findRow(paymentHash)
         val found = lookup as? Lookup.Row
         log("Payment received: ${lookup::class.simpleName}, payout expected: ${notificationId != null}")
-        if (found == null) return
+        if (found == null || since != wallet) return
         if (notificationId == null) {
-            request(TransactionRequest(found.id))
+            request(TransactionRequest(found.id), since)
             return
         }
         // Checked once, whatever bittr answers: the next payment is not this payout.
-        payouts.clear()
+        payouts.stopExpecting(notificationId)
         checkWithBittr(
             txId = found.id,
             inHistory = true,
             otherwise = TransactionRequest(found.id),
-            onPurchase = { bittr.storeDescription(paymentHash, notificationId) },
+            since = since,
+            onPurchase = {
+                bittr.storeDescription(paymentHash, notificationId)
+                onPayoutConfirmed(notificationId)
+            },
         )
     }
 
@@ -251,18 +282,20 @@ class TransactionConfirmations(
             txId = fundingTxId,
             inHistory = false,
             otherwise = null,
+            since = wallet,
             onPurchase = {
                 bittr.rememberFunding(fundingTxId)
                 // `checkPaymentWithBittr(…isFundingTransaction: true)` stores the payout's notification id
                 // as the funding transaction's description too. Read here rather than on entry: the
                 // funding can land before the payout call is made.
                 //
-                // Not cleared, where iOS clears `lightningNotification`: a payout that opens the channel
+                // Still expected, where iOS clears `lightningNotification`: a payout that opens the channel
                 // can also send its payment over it, and that payment is checked against this same
                 // expected payout — cleared first, it opened without bittr's summary or description.
                 // The payment's own check clears it; with no payment, it lapses after its window.
                 payouts.awaiting(clockMillis())?.let { notificationId ->
                     bittr.storeDescription(fundingTxId, notificationId)
+                    onPayoutConfirmed(notificationId)
                 }
             },
         )
@@ -274,6 +307,7 @@ class TransactionConfirmations(
      * @param inHistory the transaction is a row of this wallet's history, which iOS looks it up in
      *   when bittr already knows it. The funding transaction is not; bittr's stored record stands in.
      * @param otherwise what opens when bittr doesn't confirm it (iOS: the payment details, if any).
+     * @param since the wallet the check is for; nothing is stored or opened once it is gone.
      * @param onPurchase it is a purchase bittr confirmed, now or on an earlier check — whether or not
      *   the screen can open, since iOS adds the row to Home either way.
      */
@@ -281,6 +315,7 @@ class TransactionConfirmations(
         txId: String,
         inHistory: Boolean,
         otherwise: TransactionRequest?,
+        since: Int,
         onPurchase: () -> Unit = {},
     ) {
         val sent = bittr.alreadySent(txId)
@@ -288,7 +323,7 @@ class TransactionConfirmations(
         if (sent) {
             if (bittr.isPurchase(txId)) {
                 onPurchase()
-                request(TransactionRequest(txId, confetti = true))
+                request(TransactionRequest(txId, confetti = true), since)
                 return
             }
             if (!inHistory) return
@@ -301,11 +336,12 @@ class TransactionConfirmations(
             .onFailure { log("bittr check failed: ${it.javaClass.simpleName}: ${it.message}") }
             .getOrDefault(false)
         log("bittr check: confirmed $confirmed")
+        if (since != wallet) return
         if (confirmed) {
             onPurchase()
-            request(TransactionRequest(txId, confetti = true))
+            request(TransactionRequest(txId, confetti = true), since)
         } else if (otherwise != null) {
-            request(otherwise)
+            request(otherwise, since)
         }
     }
 
@@ -318,8 +354,13 @@ class TransactionConfirmations(
         )
     }
 
-    private fun request(request: TransactionRequest) {
-        if (!canShow() || request.id in asked) return
+    private fun request(request: TransactionRequest, since: Int = wallet) {
+        if (since != wallet || request.id in asked) return
+        if (!canShow()) {
+            if (waiting.none { it.id == request.id }) waiting.addLast(request)
+            while (waiting.size > REQUEST_BUFFER) waiting.removeFirst()
+            return
+        }
         asked.addLast(request.id)
         while (asked.size > REMEMBERED) asked.removeFirst()
         _requests.tryEmit(request)
@@ -330,6 +371,7 @@ class TransactionConfirmations(
         /** An immediate look, a quick second one for the matched history to catch up, then iOS's 5 s. */
         val RETRY_WAITS_MS = listOf(0L, 1_000L, 5_000L, 5_000L)
         const val REMEMBERED = 16
+        const val REQUEST_BUFFER = 8
 
         /** `DispatchQueue.global().asyncAfter(deadline: .now() + 3)` before `/transaction_info`. */
         const val BITTR_CHECK_DELAY_MS = 3_000L
@@ -371,6 +413,7 @@ object TransactionConfirmationsModule {
         swaps: SwapCoordinator,
         bittr: BittrLookup,
         payouts: BittrPayoutTracker,
+        push: PushCoordinator,
     ): TransactionConfirmations = TransactionConfirmations(
         // Main, like the push coordinator: one thread owns what has been asked for.
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
@@ -388,6 +431,8 @@ object TransactionConfirmationsModule {
         bittr = bittr,
         payouts = payouts,
         swapPayment = swaps::onPaymentReceived,
+        unlocked = wallet.state.map { it == WalletState.Ready },
+        onPayoutConfirmed = push::payoutConfirmed,
     )
 }
 
