@@ -362,6 +362,13 @@ extension CoreViewController {
         }
         self.presentWaitingTransactionScreen()
         
+        if self.incomingPaymentIsWaiting {
+            self.handleHTLCNotification()
+            
+            // Leave the rest for the next pass, so nothing runs over the incoming payment.
+            if self.isHandlingIncomingHTLC { return }
+        }
+        
         if self.needsToHandleURI() {
             Log.info("Needs to handle URI.")
             self.hideLoading()
@@ -377,8 +384,6 @@ extension CoreViewController {
                 if !choiceWasForWaitingPayout {
                     self.handlePayoutNotification(actualNotification)
                 }
-            } else if actualNotification.type == .htlcIncoming {
-                self.handleHTLCNotification(actualNotification)
             } else if actualNotification.type == .lnUrl {
                 // It's an LNURL notification.
                 self.handleLightningAddressNotification(actualNotification)
