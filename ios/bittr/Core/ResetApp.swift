@@ -89,7 +89,7 @@ extension CoreViewController {
                         self.isRemovalInFlight = true
                         self.closeChannelConfirmed()
                     } else {
-                        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet4"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "closechannel")) { self.closeChannelAlert() }])
+                        self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet4"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "closechannel")) { self.closeChannelAlert() }])
                     }
                 } else {
                     // Channel is closed but the funds haven't fully returned
@@ -108,7 +108,7 @@ extension CoreViewController {
                         // so the next launch can offer to resume (covers a channel closed
                         // out from under us as well as our own coop close).
                         CacheManager.setWalletRemovalInProgress(true)
-                        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                        self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     }
                 }
             } else {
@@ -119,7 +119,7 @@ extension CoreViewController {
                     self.performWalletReset()
                 } else {
                     // Remove wallet.
-                    self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet2"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.walletRestoreAlert() }])
+                    self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet2"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.walletRestoreAlert() }])
                 }
             }
         }
@@ -158,6 +158,20 @@ extension CoreViewController {
         }
     }
 
+    // A removal step can finish after a lock, and its next alert must not skip the PIN.
+    func showRemovalAlert(title:String, message:String, buttons:[AlertButton]) {
+        guard self.userHasSignedIn || self.resettingPin || self.removingWalletForIncorrectPin else {
+            Log.info("Removal alert while locked. Deferring until the PIN is entered.")
+            let earlier = self.deferredPresentation
+            self.deferredPresentation = { [weak self] in
+                earlier?()
+                self?.showRemovalAlert(title: title, message: message, buttons: buttons)
+            }
+            return
+        }
+        self.showAlert(title: title, message: message, buttons: buttons)
+    }
+    
     func walletRestoreAlert() {
         self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet3"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.restoreWalletTapped(removalConfirmed: true) }])
     }
@@ -193,7 +207,7 @@ extension CoreViewController {
                         // Manual reset: let the user explicitly choose force close.
                         self.genericSpinner.stopAnimating()
                         self.fullViewCover.alpha = 0
-                        self.showAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.giveUpWalletRemoval() }, .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
+                        self.showRemovalAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.giveUpWalletRemoval() }, .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
                     }
                 }
             }
@@ -225,7 +239,7 @@ extension CoreViewController {
                     } else {
                         self.genericSpinner.stopAnimating()
                         self.fullViewCover.alpha = 0
-                        self.showAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.giveUpWalletRemoval() }, .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
+                        self.showRemovalAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.giveUpWalletRemoval() }, .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
                     }
                 }
                 return
@@ -250,7 +264,7 @@ extension CoreViewController {
                     self.showAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.startWalletInBackground() }])
                 } else {
                     self.fullViewCover.alpha = 0
-                    self.showAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    self.showRemovalAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                 }
             }
         }
@@ -290,7 +304,7 @@ extension CoreViewController {
                     if !self.removingWalletForIncorrectPin {
                         self.genericSpinner.stopAnimating()
                         self.fullViewCover.alpha = 0
-                        self.showAlert(title: Language.getWord(withID: "closechannel"), message: Language.getWord(withID: "forceclose3"), buttons: [.dismiss(Language.getWord(withID: "okay")) { self.giveUpWalletRemoval() }])
+                        self.showRemovalAlert(title: Language.getWord(withID: "closechannel"), message: Language.getWord(withID: "forceclose3"), buttons: [.dismiss(Language.getWord(withID: "okay")) { self.giveUpWalletRemoval() }])
                     }
                 }
                 return
@@ -304,7 +318,7 @@ extension CoreViewController {
                 self.didCloseChannel()
                 self.genericSpinner.stopAnimating()
                 self.fullViewCover.alpha = 0
-                self.showAlert(title: Language.getWord(withID: "forceclose"), message: Language.getWord(withID: "forceclose4"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                self.showRemovalAlert(title: Language.getWord(withID: "forceclose"), message: Language.getWord(withID: "forceclose4"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             }
         }
     }
