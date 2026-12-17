@@ -26,6 +26,7 @@ class TransactionConfirmationsTest {
     private val raw = MutableStateFlow(WalletOverview(hasNode = true, hasSynced = true))
     private val history = MutableStateFlow(WalletOverview(hasNode = true, hasSynced = true))
     private var showable = true
+    private var removing = false
     private var refreshes = 0
     private var onRefresh: (Int) -> Unit = {}
     private val opened = mutableListOf<TransactionRequest>()
@@ -66,6 +67,7 @@ class TransactionConfirmationsTest {
         history = history,
         refresh = { refreshes += 1; onRefresh(refreshes) },
         canShow = { showable },
+        removing = { removing },
         pause = { pauseGate?.await() },
         bittr = lookup,
         payouts = payouts,
@@ -385,14 +387,15 @@ class TransactionConfirmationsTest {
     }
 
     @Test
-    fun `a closed Send's result alert shows only while the wallet is unlocked`() {
+    fun `a closed Send's result alert waits out a lock, but not a wallet removal`() {
         showable = false
-        confirmations.showAlert("Success", "Sent.")
-        assertNull(confirmations.paymentAlert.value)
+        confirmations.showAlert("Error", "Not sent.")
+        assertEquals("Error", confirmations.paymentAlert.value!!.title)
 
-        showable = true
-        confirmations.showAlert("Success", "Sent.")
-        assertEquals("Success", confirmations.paymentAlert.value!!.title)
+        confirmations.dismissPaymentAlert()
+        removing = true
+        confirmations.showAlert("Error", "Not sent.")
+        assertNull(confirmations.paymentAlert.value)
     }
 
     /** After a wallet removal the next wallet's transactions open again, and the old alert is gone. */

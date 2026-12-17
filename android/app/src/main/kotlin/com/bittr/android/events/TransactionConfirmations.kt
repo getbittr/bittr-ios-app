@@ -106,10 +106,10 @@ interface BittrLookup {
  * `.paymentFailed` raises iOS's `paymentfailed` alert with the reason, and a payment whose Send was
  * closed raises its result alert the same way.
  *
- * Nothing opens or alerts while the wallet is locked or during the 10-wrong-PIN removal: a transaction
- * asked for then waits until the wallet is unlocked, and is dropped with the wallet, as is a check that
- * finishes after the wallet is gone. A transaction is asked for once: Send's own result and the node's
- * event name the same payment.
+ * Nothing opens while the wallet is locked or during the 10-wrong-PIN removal: a transaction asked for
+ * then waits until the wallet is unlocked, and is dropped with the wallet, as is a check that finishes
+ * after the wallet is gone. An alert waits for the unlock too. A transaction is asked for once: Send's
+ * own result and the node's event name the same payment.
  *
  * @param raw the node's overview, where a Lightning row still has its payment hash.
  * @param history the matched overview the transaction screen reads (descriptions and swaps applied).
@@ -127,6 +127,7 @@ class TransactionConfirmations(
     private val history: StateFlow<WalletOverview>,
     private val refresh: suspend () -> Unit,
     private val canShow: () -> Boolean,
+    private val removing: () -> Boolean = { false },
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val bittr: BittrLookup = BittrLookup.None,
     private val payouts: PushStore = PushStore(),
@@ -197,8 +198,9 @@ class TransactionConfirmations(
         scope.launch { request(TransactionRequest(id)) }
     }
 
+    // Held through a lock, as the screen shows the alert only while the wallet is unlocked.
     fun showAlert(title: String, message: String) {
-        if (!canShow()) return
+        if (removing()) return
         _paymentAlert.value = PaymentAlert(title, message)
     }
 
@@ -425,6 +427,7 @@ object TransactionConfirmationsModule {
             }
         },
         canShow = { wallet.state.value == WalletState.Ready && !removal.isLockoutRemoval },
+        removing = { removal.isLockoutRemoval },
         bittr = bittr,
         payouts = payouts,
         swapPayment = swaps::onPaymentReceived,

@@ -1220,9 +1220,9 @@ class SendController(
 
     private var closing = false
 
-    // The sheet slides away before its entry is popped and the scope ends.
-    fun onClosing() {
-        closing = true
+    // The sheet slides away before its entry is popped and the scope ends, and comes back when rebuilt.
+    fun onClosingChange(closing: Boolean) {
+        this.closing = closing
     }
 
     private val sendIsClosed: Boolean get() = closing || !scope.isActive

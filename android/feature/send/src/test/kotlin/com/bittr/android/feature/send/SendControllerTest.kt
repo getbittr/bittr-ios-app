@@ -775,11 +775,29 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a sheet rebuilt after it started closing keeps its result in Send`() = runTest {
+        val source = FakeSource().apply { paymentScope = this@runTest }
+        val controller = SendController(source, this)
+        val effects = mutableListOf<SendEffect>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
+        confirmOnchain(controller)
+        source.duringSend = {
+            controller.onClosingChange(true)
+            controller.onClosingChange(false)
+        }
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertTrue(source.openedOutsideSend.isEmpty())
+        assertEquals(listOf<SendEffect>(SendEffect.OpenTransaction("txid")), effects)
+    }
+
+    @Test
     fun `a payment whose Send is sliding away shows its result outside Send`() = runTest {
         val source = FakeSource().apply { paymentScope = this@runTest }
         val controller = SendController(source, this)
         confirmOnchain(controller)
-        source.duringSend = { controller.onClosing() }
+        source.duringSend = { controller.onClosingChange(true) }
         controller.onAlertButton(1)
         advanceUntilIdle()
 

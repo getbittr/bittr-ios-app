@@ -264,7 +264,7 @@ fun BittrNavHost(
     val confirmations = hiltViewModel<com.bittr.android.events.TransactionConfirmationsViewModel>().confirmations
     // `.paymentFailed`, or a closed Send's result: iOS's alert over whatever is on screen.
     val paymentAlert by confirmations.paymentAlert.collectAsState()
-    paymentAlert?.let { alert ->
+    paymentAlert?.takeIf { walletState == WalletState.Ready }?.let { alert ->
         BittrAlertDialog(
             title = alert.title,
             message = alert.message,

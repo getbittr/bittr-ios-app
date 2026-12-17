@@ -155,7 +155,7 @@ fun SendRoute(
 
     val closing = LocalSheetIsClosing.current
     LaunchedEffect(closing) {
-        if (closing) controller.onClosing()
+        controller.onClosingChange(closing)
     }
 
     val state by controller.state.collectAsState()
