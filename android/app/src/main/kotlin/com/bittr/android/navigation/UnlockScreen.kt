@@ -9,7 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.bittr.android.core.common.TestID
-import com.bittr.android.core.designsystem.BittrAlertDialog
+import com.bittr.android.core.designsystem.BittrAlert
+import com.bittr.android.core.designsystem.BittrAlertButton
 import com.bittr.android.core.designsystem.pageSlide
 import com.bittr.android.core.designsystem.stackSlideIn
 import com.bittr.android.core.designsystem.stackSlideOut
@@ -51,22 +52,23 @@ fun UnlockScreen(
     LaunchedEffect(Unit) { viewModel.checkLockout() }
 
     state.alert?.let { alert ->
-        BittrAlertDialog(
+        BittrAlert(
             title = alert.title,
             message = alert.message,
-            confirmLabel = alert.confirmLabel,
-            onConfirm = {
-                // The confirm button is the one that *does* something on the two
-                // alerts that have a second button; on the rest it is just Okay.
+            buttons = listOfNotNull(
+                alert.dismissLabel?.let { label ->
+                    BittrAlertButton(label, dismissesAlert = true, onClick = viewModel::dismissAlert)
+                },
                 when (alert) {
-                    is UnlockAlert.Warning, UnlockAlert.ConfirmReset -> viewModel.startPinReset()
-                    else -> viewModel.dismissAlert()
-                }
-            },
-            confirmTestTag = TestID.Alert.buttonAt(if (alert.dismissLabel != null) 1 else 0),
-            dismissLabel = alert.dismissLabel,
-            onDismiss = { viewModel.dismissAlert() },
-            dismissTestTag = TestID.Alert.buttonAt(0),
+                    is UnlockAlert.Warning, UnlockAlert.ConfirmReset, UnlockAlert.PinMissing ->
+                        BittrAlertButton(alert.confirmLabel, onClick = viewModel::startPinReset)
+                    is UnlockAlert.WalletUnreadable ->
+                        BittrAlertButton(alert.confirmLabel) { viewModel.retryPin(onUnlocked) }
+                    is UnlockAlert.IncorrectPin, is UnlockAlert.Message ->
+                        BittrAlertButton(alert.confirmLabel, dismissesAlert = true, onClick = viewModel::dismissAlert)
+                },
+            ),
+            identity = alert,
         )
     }
 
@@ -110,9 +112,9 @@ private fun UnlockStepContent(
             // `pin.restoreButton` id as Back on the signup steps — see PinScreen.
             onBack = viewModel::forgotPin,
             backLabel = UnlockStrings.FORGOT_PIN,
-            // `clearPinField()`, which iOS calls on every confirm that does not
-            // unlock — and only then, so a PIN that unlocks stays on the pad as it slides
-            // away. This is the one embedding where the screen stays put after a
+            // `clearPinField()` on every confirm that is refused — and only then, so a PIN
+            // that unlocks stays on the pad as it slides away, and one that could not be
+            // read stays for the retry. This is the one embedding where the screen stays put after a
             // rejection, so it is the one that has to empty the cells.
             clearKey = state.rejections,
         )
