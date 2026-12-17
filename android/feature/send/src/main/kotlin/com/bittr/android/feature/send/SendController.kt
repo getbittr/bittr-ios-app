@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -161,6 +162,8 @@ class SendController(
     private val scope: CoroutineScope,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
+
+    private val paymentScope = source.paymentScope ?: scope
 
     private val _state = MutableStateFlow(SendUiState(fiatCode = source.fiatCurrency().code))
     val state: StateFlow<SendUiState> = _state.asStateFlow()
@@ -400,7 +403,10 @@ class SendController(
     // ---- The confirm page. ----
 
     /** `backButtonTapped`. */
-    fun onBack() = closeConfirm()
+    fun onBack() {
+        if (_state.value.confirm?.sending == true) return
+        closeConfirm()
+    }
 
     // Every way off the confirm page catches up on balances that moved behind it.
     private fun closeConfirm() {
@@ -815,7 +821,7 @@ class SendController(
         val confirm = _state.value.confirm ?: return
         if (confirm.sending) return
         setSending(true)
-        scope.launch {
+        paymentScope.launch {
             val result = source.sendOnchain(
                 address = confirm.addressOrInvoice,
                 amountSats = confirm.amountSats,
@@ -824,7 +830,7 @@ class SendController(
             )
             val txId = result.getOrElse { failure ->
                 setSending(false)
-                raise(
+                raisePaymentResult(
                     SendAlert(
                         title = SendStrings.ERROR,
                         message = "${SendStrings.TRANSACTION_ERROR}: ${failure.message}",
@@ -841,7 +847,7 @@ class SendController(
     /** `performLightningPayment`. */
     private fun payLightning(confirm: ConfirmState) {
         setSending(true)
-        scope.launch {
+        paymentScope.launch {
             val result = source.payInvoice(confirm.addressOrInvoice, if (confirm.invoiceHasAmount) null else confirm.amountSats)
             val note = pendingNote
             pendingNote = null
@@ -852,7 +858,7 @@ class SendController(
                     // iOS, where Send only resets its fields. A second alert here would stack on it.
                     setSending(false)
                 } else {
-                    raise(okay(SendStrings.UNEXPECTED_ERROR, SendStrings.FAILED_INVOICE_PAYMENT_1.replace("<message>", failure.message.orEmpty())))
+                    raisePaymentResult(okay(SendStrings.UNEXPECTED_ERROR, SendStrings.FAILED_INVOICE_PAYMENT_1.replace("<message>", failure.message.orEmpty())))
                 }
                 return@launch
             }
@@ -869,6 +875,10 @@ class SendController(
     private suspend fun finishSend(id: String, note: String? = null) {
         val historyId = source.settledTransactionId(id)
         if (note != null) source.storeTransactionNote(historyId ?: id, note)
+        if (sendIsClosed) {
+            if (historyId != null) source.openTransactionOutsideSend(historyId) else source.alertOutsideSend(SendStrings.SUCCESS, SendStrings.TRANSACTION_SUCCESS)
+            return
+        }
         resetFields()
         _state.update { it.copy(confirm = null) }
         balancesMovedWhileConfirming = false
@@ -1206,6 +1216,12 @@ class SendController(
     private fun isUnchangedSince(snapshot: SendUiState): Boolean = _state.value.let {
         it.confirm == null && it.toText == snapshot.toText && it.amountText == snapshot.amountText &&
             it.currency == snapshot.currency && it.mode == snapshot.mode
+    }
+
+    private val sendIsClosed: Boolean get() = !scope.isActive
+
+    private fun raisePaymentResult(alert: SendAlert) {
+        if (sendIsClosed) source.alertOutsideSend(alert.title, alert.message) else raise(alert)
     }
 
     private fun stopNext(alert: SendAlert? = null) {

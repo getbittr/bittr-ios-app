@@ -10,6 +10,7 @@ import com.bittr.android.core.wallet.TransactionNoteStore
 import com.bittr.android.core.wallet.ldk.seed.SecureStoreSeedVault
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.di.WalletComposition
+import com.bittr.android.events.TransactionConfirmations
 import com.bittr.android.feature.send.SendSource
 import com.bittr.android.receive.BitcoinPriceSource
 import dagger.Module
@@ -39,6 +40,7 @@ object SendModule {
         http: HttpClient,
         notes: TransactionNoteStore,
         store: SecureStore,
+        confirmations: TransactionConfirmations,
     ): SendSource = AppSendSource(
         http = http,
         notes = notes,
@@ -53,6 +55,8 @@ object SendModule {
         prices = prices,
         network = BitcoinNetwork.fromBuildConfig(BuildConfig.BITCOIN_NETWORK),
         ensureBittrPeer = composition.bittrPeer::ensureConnected,
+        openTransaction = confirmations::open,
+        alert = confirmations::showAlert,
     )
 }
 

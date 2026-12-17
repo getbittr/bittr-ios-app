@@ -192,6 +192,14 @@ class TransactionConfirmations(
         }
     }
 
+    fun open(id: String) {
+        scope.launch { request(TransactionRequest(id)) }
+    }
+
+    fun showAlert(title: String, message: String) {
+        _paymentFailure.value = PaymentFailureAlert(title, message)
+    }
+
     fun dismissPaymentFailure() {
         _paymentFailure.value = null
     }

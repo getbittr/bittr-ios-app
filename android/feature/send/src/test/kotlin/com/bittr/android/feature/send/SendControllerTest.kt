@@ -4,6 +4,9 @@ import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.lnurl.LnurlSource
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -11,6 +14,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -94,9 +98,21 @@ class SendControllerTest {
         var drainSendable = 290_000L
         override suspend fun drainQuote(address: String?, satPerVb: Long) = DrainQuote(sendableSats = drainSendable, feeSats = 2_000, vsize = 150)
         override suspend fun transactionVsize(address: String, amountSats: Long, satPerVb: Long) = Result.success(141L)
+        var duringSend: () -> Unit = {}
+        var sendFails = false
         override suspend fun sendOnchain(address: String, amountSats: Long, satPerVb: Long, sendAll: Boolean): Result<String> {
+            duringSend()
             sent = Triple(address, amountSats, sendAll)
-            return Result.success("txid")
+            return if (sendFails) Result.failure(IllegalStateException("insufficient funds")) else Result.success("txid")
+        }
+        override var paymentScope: CoroutineScope? = null
+        val openedOutsideSend = mutableListOf<String>()
+        val alertsOutsideSend = mutableListOf<String>()
+        override fun openTransactionOutsideSend(id: String) {
+            openedOutsideSend += id
+        }
+        override fun alertOutsideSend(title: String, message: String) {
+            alertsOutsideSend += title
         }
         var payment: Result<String> = Result.success("hash")
         override suspend fun payInvoice(invoice: String, amountSats: Long?) = payment
@@ -693,6 +709,62 @@ class SendControllerTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
         advanceUntilIdle()
         assertEquals(listOf<SendEffect>(SendEffect.OpenTransaction("txid")), effects)
+    }
+
+    private fun TestScope.confirmOnchain(controller: SendController) {
+        controller.onModeSelected(SendMode.Onchain)
+        controller.onToChange(address)
+        controller.onAmountChange("5000")
+        controller.onNext()
+        advanceUntilIdle()
+        controller.onConfirm()
+    }
+
+    @Test
+    fun `back does nothing while the payment is being sent`() = runTest {
+        val source = FakeSource()
+        val controller = SendController(source, this)
+        confirmOnchain(controller)
+        var confirmAfterBack: ConfirmState? = null
+        source.duringSend = {
+            controller.onBack()
+            confirmAfterBack = controller.state.value.confirm
+        }
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertNotNull(confirmAfterBack)
+        assertEquals(Triple(address, 5_000L, false), source.sent)
+    }
+
+    @Test
+    fun `a payment whose Send was closed opens its transaction outside Send`() = runTest {
+        val source = FakeSource().apply { paymentScope = this@runTest }
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(source, sendScope)
+        confirmOnchain(controller)
+        source.duringSend = { sendScope.cancel() }
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertEquals(listOf("txid"), source.openedOutsideSend)
+    }
+
+    @Test
+    fun `a payment whose Send was closed shows its error outside Send`() = runTest {
+        val source = FakeSource().apply {
+            paymentScope = this@runTest
+            sendFails = true
+        }
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(source, sendScope)
+        confirmOnchain(controller)
+        source.duringSend = { sendScope.cancel() }
+        controller.onAlertButton(1)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Error"), source.alertsOutsideSend)
+        assertEquals(null, controller.state.value.alert)
     }
 
     @Test
