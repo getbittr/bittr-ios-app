@@ -603,16 +603,17 @@ extension CoreViewController {
         
         guard notification.swapID != nil else {
             Log.info("Swap ID is nil.")
-            self.lightningNotification = nil
+            self.forgetHeldSwapPush()
             return
         }
             
         Log.info("Received swap notification from background for ID.")
         
-        // Check if SwapViewController is already open - if so, ignore the notification
-        if self.swapScreenIsVisible() {
-            Log.info("A swap screen is already on screen, ignoring notification")
-            self.lightningNotification = nil
+        // Leave an open swap screen as it is; while locked, the push waits for the PIN.
+        if self.userHasSignedIn, self.swapScreenIsVisible() {
+            Log.info("A swap screen is already on screen. Only alert about the update.")
+            self.forgetHeldSwapPush()
+            self.alertAboutSwapUpdate(notification)
             return
         }
         
@@ -634,7 +635,7 @@ extension CoreViewController {
     }
     
     func handleSwapNotificationImmediately() {
-        self.lightningNotification = nil
+        self.forgetHeldSwapPush()
         self.hideLoading()
         
         guard CacheManager.getLatestSwap() != nil else { return }
@@ -648,6 +649,13 @@ extension CoreViewController {
         self.presentSwapStatus()
     }
     
+    // A payout's push stays held; only a swap's is let go here.
+    func forgetHeldSwapPush() {
+        if self.lightningNotification?.type == .swap {
+            self.lightningNotification = nil
+        }
+    }
+    
     func swapScreenIsVisible() -> Bool {
         if let swapVC = self.swapVC, swapVC.presentingViewController != nil || swapVC.parent != nil {
             return true
@@ -656,6 +664,34 @@ extension CoreViewController {
             return true
         }
         return false
+    }
+    
+    func alertAboutSwapUpdate(_ notification: BittrNotification) {
+        guard let pushedID = notification.swapID,
+              let status = notification.status,
+              let pushedSwap = SwapManager.loadSwapDetails(forPushedID: pushedID)?.toSwap(),
+              !self.swapIsOnScreen(boltzID: pushedSwap.boltzID) else { return }
+        
+        let needsClaim = pushedSwap.swapDirection == .lightningToOnchain && (status == "transaction.mempool" || status == "transaction.confirmed")
+        let needsRefund = pushedSwap.swapDirection == .onchainToLightning && (status == "invoice.failedToPay" || status == "transaction.lockupFailed")
+        
+        var message = Language.getWord(withID: "earlierswapstatus")
+            .replacingOccurrences(of: "<amount>", with: "\(pushedSwap.satoshisAmount)".addSpaces())
+            .replacingOccurrences(of: "<status>", with: status.userFriendlyStatus(direction: pushedSwap.swapDirection))
+        if needsClaim || needsRefund {
+            message += " " + Language.getWord(withID: "earlierswapaction")
+        }
+        self.showAlert(title: Language.getWord(withID: "earlierswapupdate"), message: message, buttons: [.dismiss(Language.getWord(withID: "okay"))])
+    }
+    
+    func swapIsOnScreen(boltzID: String?) -> Bool {
+        guard let boltzID else { return false }
+        let swapVC = self.swapVC
+        var shownIDs = [swapVC?.thisSwap?.boltzID, swapVC?.swapStatusVC?.thisSwap?.boltzID]
+        if let statusVC = self.homeVC?.swapStatusVC, statusVC.presentingViewController != nil || statusVC.parent != nil {
+            shownIDs.append(statusVC.thisSwap?.boltzID)
+        }
+        return shownIDs.contains(boltzID)
     }
     
     func presentSwapStatus() {

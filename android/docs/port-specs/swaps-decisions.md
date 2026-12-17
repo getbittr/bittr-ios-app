@@ -50,8 +50,8 @@ The calls made while porting `ios/bittr/Swaps` to `:core:swaps` / `:feature:swap
 1. **FCM token on the test emulator.** Without a Firebase token every swap stops at
    `alert.notificationsRequired`; `swap.yaml` then tries to reprovision the wallet. Is the emulator build
    expected to get a real FCM token (google-services + Play services image)?
-2. Should Android refund/claim in the background after a push when the app is not open? iOS does not; the
-   `SwapPushHandler` would allow it once the notifications port wires pushes through.
+2. Should Android refund/claim in the background after a push when the app is not open? iOS does not, and the
+   push path that could have done it was removed with iOS #148 (decision 67).
 
 ## Gaps (not ported yet)
 
@@ -84,7 +84,8 @@ The calls made while porting `ios/bittr/Swaps` to `:core:swaps` / `:feature:swap
    file (it shows its own amount and id plus the swap stack); a pending swap's amount isn't read from the swap file.
 4. **Decided — "Swap & Instant Receive" opens a lightning-to-onchain swap of the suggested amount straight away**
    (`SwapRoutes.payoutSwap`, iOS `handleNotificationSwap`), not a suggested swap.
-5. **Decided (decision 30) — a swap push matches iOS and never claims or refunds:** ignored while a swap screen is open;
+5. **Decided (decision 30) — a swap push matches iOS and never claims or refunds:** while a swap screen is open, only
+   an alert about another swap (decision 67);
    locked → `swapstatusupdate` / `pleasesignin` alert and the push is kept; syncing → `loading.syncingWallet`; synced →
    the latest swap's status screen opens, only while the app is on screen (`AppForeground`, set from `MainActivity`'s
    start/stop). `SwapCoordinator` is no longer bound as the push handler; claims and refunds stay with the swap screens

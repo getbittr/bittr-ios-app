@@ -115,9 +115,11 @@ class PushCoordinatorTest {
     private var answerSucceeds = true
 
     private var swapScreenOpen = false
+    private var anotherSwapMessage: String? = null
     private val swapPushesOpened = mutableListOf<PushEnvelope.Swap>()
     private val swapHandler = object : SwapPushHandler {
         override fun swapScreenOpen() = swapScreenOpen
+        override suspend fun anotherSwapUpdate(push: PushEnvelope.Swap) = anotherSwapMessage
         override suspend fun onSwapPush(push: PushEnvelope.Swap) {
             swapPushesOpened += push
         }
@@ -140,12 +142,36 @@ class PushCoordinatorTest {
     }
 
     @Test
-    fun `a swap push is ignored while a swap screen is open`() {
+    fun `a push about the swap on screen leaves it as it is`() {
         unlockAndSync()
         swapScreenOpen = true
         coordinator.receive(PushEnvelope.Swap("hashed-id", "invoice.settled"))
         assertTrue(swapPushesOpened.isEmpty())
         assertEquals(PushUiState(), state)
+    }
+
+    @Test
+    fun `a push about another swap over a swap screen only alerts`() {
+        unlockAndSync()
+        swapScreenOpen = true
+        anotherSwapMessage = "Your swap of 50 000 sats has a new status: Claiming."
+        coordinator.receive(PushEnvelope.Swap("hashed-id", "transaction.confirmed"))
+        assertTrue(swapPushesOpened.isEmpty())
+        val alert = state.alert!!
+        assertEquals(PushStrings.EARLIER_SWAP_UPDATE, alert.title)
+        assertEquals(anotherSwapMessage, alert.message)
+        assertEquals(listOf(PushStrings.OKAY), alert.buttons.map { it.label })
+    }
+
+    @Test
+    fun `a push about another swap while locked waits for the PIN even over a swap screen`() {
+        unlockAndSync()
+        swapScreenOpen = true
+        anotherSwapMessage = "Your swap of 50 000 sats has a new status: Claiming."
+        walletState.value = WalletState.Locked
+        coordinator.receive(PushEnvelope.Swap("hashed-id", "transaction.confirmed"))
+        assertEquals(PushStrings.SWAP_STATUS_UPDATE, state.alert?.title)
+        assertEquals(PushStrings.PLEASE_SIGN_IN, state.alert?.message)
     }
 
     @Test
@@ -440,6 +466,19 @@ class PushCoordinatorTest {
         assertEquals(PushUiState(), state)
         // The payout's payment gets the notification id as its description (buy_more.yaml).
         assertEquals(listOf("lnbcrt5000000" to "n1"), payoutInvoices)
+    }
+
+    @Test
+    fun `a swap push leaves a payout waiting for its tap`() {
+        unlockAndSync()
+        reply = HttpResponse(200, """{"success":true,"pre_image":"pre"}""")
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 5_000_000))
+        now += 11_000
+        coordinator.receive(PushEnvelope.Swap("hashed-id", "transaction.confirmed"))
+        assertEquals(PushStrings.BITTR_PAYOUT, state.alert?.title)
+
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        assertEquals(1, requests.size)
     }
 
     @Test
