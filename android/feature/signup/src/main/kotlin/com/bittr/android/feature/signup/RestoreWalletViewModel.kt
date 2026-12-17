@@ -2,6 +2,7 @@ package com.bittr.android.feature.signup
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.PhraseEntry
@@ -86,11 +87,11 @@ class RestoreWalletViewModel @Inject constructor(
         val mnemonic = when (val entry = SeedPhraseEntry.check(words)) {
             is PhraseEntry.Accepted -> entry.mnemonic
             PhraseEntry.Incomplete -> {
-                showAlert(SignupStrings.INCOMPLETE_PHRASE, SignupStrings.INCOMPLETE_PHRASE_2)
+                showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
                 return
             }
             PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> {
-                showAlert(SignupStrings.INVALID_PHRASE, SignupStrings.INVALID_PHRASE_2)
+                showAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2)
                 return
             }
         }
@@ -110,8 +111,8 @@ class RestoreWalletViewModel @Inject constructor(
                     busy = false,
                     step = RestoreWalletStep.Phrase,
                     alert = SignupAlert(
-                        SignupStrings.ERROR,
-                        SignupStrings.MNEMONIC_SAVE_FAIL,
+                        SignupStrings.OOPS,
+                        if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
                     ),
                 )
             }
@@ -119,6 +120,7 @@ class RestoreWalletViewModel @Inject constructor(
     }
 
     fun submitFirstPin(pin: String) {
+        if (_uiState.value.busy) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -128,6 +130,7 @@ class RestoreWalletViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = RestoreWalletStep.PinSet)
     }

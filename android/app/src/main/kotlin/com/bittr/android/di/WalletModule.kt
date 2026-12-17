@@ -724,7 +724,7 @@ object WalletModule {
             // Restore keeps the state whose discriminator matches the phrase and quarantines the rest
             // — BIT-20's design. After a create there is none left, so this only records the discriminator.
             prepareNodeState = { mnemonic ->
-                val decision = importGuard.prepareStateFor(mnemonic.phrase)
+                val decision = importGuard.prepareStateFor(mnemonic.phrase, seedIsStored = seed.holdsSeed(mnemonic))
                 when (decision) {
                     is SeedImportDecision.Abort -> throw WalletStorageException(
                         "Could not quarantine the previous wallet's node state",

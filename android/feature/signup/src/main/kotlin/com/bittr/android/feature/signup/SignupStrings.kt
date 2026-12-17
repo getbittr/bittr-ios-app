@@ -65,10 +65,8 @@ object SignupStrings {
     // Restore — the twelve fields. Restore2 / Restore3 reuse the PIN copy below,
     // exactly as iOS does: one `PinViewController`, three embeddings.
     const val ENTER_RECOVERY_PHRASE = "Enter your 12-word recovery phrase."
-    const val INCOMPLETE_PHRASE = "Incomplete Recovery Phrase"
     const val INCOMPLETE_PHRASE_2 =
         "Please enter all 12 words of your recovery phrase to restore your wallet."
-    const val INVALID_PHRASE = "Invalid Recovery Phrase"
     const val INVALID_PHRASE_2 =
         "The recovery phrase you entered is not valid. Please double-check your backup " +
             "and try again.\n\nFor your security, we recommend taking a fresh backup of " +
@@ -95,8 +93,11 @@ object SignupStrings {
 
     // Storage failure — the abort-loudly path.
     const val ERROR = "Error"
+    const val OOPS = "Oops!"
     const val MNEMONIC_SAVE_FAIL =
         "Something went wrong securely saving your wallet. Please try again."
+    const val WALLET_EXISTS =
+        "There's already a wallet on this device. Please close and reopen the app to open it."
     const val PIN_SAVE_FAIL = "Something went wrong securely saving your PIN. Please try again."
 
     // Shared.
