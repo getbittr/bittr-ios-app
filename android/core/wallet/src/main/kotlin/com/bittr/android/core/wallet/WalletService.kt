@@ -25,63 +25,41 @@ interface WalletService {
     /** Current wallet state. Cold consumers can read [StateFlow.value] for a snapshot. */
     val state: StateFlow<WalletState>
 
-    // Only a seed still awaiting its PIN may be replaced, or [restoring] itself entered again. Throws [WalletExistsException].
-    suspend fun ensureNoWalletExists(restoring: Mnemonic? = null)
+    // Throws [WalletExistsException] when a seed is stored, and [WalletStorageException] when that can't be read.
+    suspend fun ensureNoWalletExists()
 
     /**
-     * Generate a new 12-word BIP-39 mnemonic from `SecureRandom` entropy and persist
-     * it before returning.
+     * Generate a new 12-word BIP-39 mnemonic from `SecureRandom` entropy, without storing it.
      *
-     * Persisting first is the contract, not an implementation detail. iOS aborts the
-     * signup arc when the seed cannot be stored (`Signup1ViewController`, the
-     * `getNewMnemonic()` catch) rather than walking the user through a backup of a
-     * seed that is not on the device — a wallet they then fund would be
-     * unrecoverable. Callers must treat [WalletStorageException] the same way.
-     *
-     * Setup is not complete until [setPin] has also succeeded; see [WalletState].
-     * Calling this again before then replaces the unfinished seed. Any other stored
-     * wallet is refused, see [ensureNoWalletExists].
+     * The signup arc keeps it in memory while the user writes it down and chooses a PIN,
+     * and [storeWallet] stores the two together. A stored mnemonic therefore always has its PIN.
      *
      * @throws WalletExistsException if a wallet is already stored.
-     * @throws WalletStorageException if the seed cannot be written to secure storage.
+     * @throws WalletStorageException if secure storage cannot be read.
      */
-    suspend fun createWallet(): Mnemonic
+    suspend fun newMnemonic(): Mnemonic
 
     /**
-     * Adopt an existing phrase the user typed in, persisting it before returning.
+     * Store a new or restored wallet's mnemonic together with its PIN, completing setup.
      *
-     * The same contract as [createWallet] on every point that matters — persist or
-     * throw, and setup is not complete until [setPin] has also succeeded — and one
-     * that differs: **this does not generate anything, and it must not validate
-     * anything either.** By the time a caller reaches here the phrase has already
-     * been through `SeedPhraseEntry.check`, which is where a mistyped word is caught
-     * and told to the user in words they can act on. An implementation that silently
-     * re-checked and threw would turn that into a storage error.
-     *
-     * Restoring replaces an unfinished seed, matching [createWallet], and refuses any other
-     * wallet. Entering the stored phrase again leaves it as it is. Wiping a funded wallet
-     * is `removeWalletButton`'s job and it asks first — see BIT-7.
-     *
-     * @throws WalletExistsException if another wallet is already stored.
-     * @throws WalletStorageException if the seed cannot be written to secure storage.
-     */
-    suspend fun restoreWallet(mnemonic: Mnemonic)
-
-    // Removes a restored seed that never got its PIN, when the user leaves the restore flow.
-    suspend fun discardUnfinishedRestore()
-
-    /**
-     * Set the PIN that gates this wallet, completing setup.
+     * **This must not validate the phrase.** By the time a caller reaches here a restored
+     * phrase has already been through `SeedPhraseEntry.check`, which is where a mistyped
+     * word is caught and told to the user in words they can act on. An implementation that
+     * silently re-checked and threw would turn that into a storage error.
      *
      * The PIN is an app-level gate, not the thing that protects the seed at rest —
      * that is the platform's job, and on Android it is an Android Keystore key. The
      * implementation stores a verifier it can check [unlock] against, never the PIN.
      *
+     * If the PIN can't be stored, the mnemonic is removed again. Wiping a funded wallet is
+     * `removeWalletButton`'s job and it asks first — see BIT-7.
+     *
      * @throws IllegalArgumentException if [pin] is not 4–8 digits, matching the iOS
      *   `pinshouldbe4to8` rule.
-     * @throws WalletStorageException if the verifier cannot be written.
+     * @throws WalletExistsException if another wallet is already stored.
+     * @throws WalletStorageException if the mnemonic or the verifier cannot be written.
      */
-    suspend fun setPin(pin: String)
+    suspend fun storeWallet(mnemonic: Mnemonic, pin: String)
 
     /**
      * Check [pin] against the stored verifier and, on a match, move to
@@ -261,7 +239,7 @@ interface SecureStore {
 /**
  * Secure storage failed.
  *
- * Signup surfaces this as the iOS `mnemonicsavefail` or `pinsavefail` alert and refuses to advance.
+ * Signup surfaces this as the iOS `mnemonicsavefail` alert, a PIN reset as `pinsavefail`, and neither advances.
  * The message is for logs; it must never carry key material.
  */
 open class WalletStorageException(message: String, cause: Throwable? = null) :

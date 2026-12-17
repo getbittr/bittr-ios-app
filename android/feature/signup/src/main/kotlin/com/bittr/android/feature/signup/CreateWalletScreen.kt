@@ -49,12 +49,13 @@ fun CreateWalletScreen(
         BittrAlertDialog(
             title = alert.title,
             message = alert.message,
-            confirmLabel = SignupStrings.OKAY,
+            confirmLabel = if (alert.retry != null) SignupStrings.TRY_AGAIN else SignupStrings.OKAY,
             onConfirm = viewModel::dismissAlert,
             confirmTestTag = TestID.Alert.buttonAt(0),
             // The alert's own id goes on the card, as iOS's `showAlert(id:)` does —
             // BittrAlertDialog publishes it through exposeTestTags.
             modifier = if (alert.tag != null) Modifier.testTag(alert.tag) else Modifier,
+            identity = alert,
         )
     }
 
@@ -77,7 +78,7 @@ fun CreateWalletScreen(
             )
 
             CreateWalletStep.Confirm -> ConfirmScreen(
-                onUnderstood = viewModel::createWallet,
+                onUnderstood = viewModel::generatePhrase,
                 onBack = viewModel::backToStart,
                 busy = state.busy,
                 modifier = modifier,

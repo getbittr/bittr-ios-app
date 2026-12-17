@@ -1,6 +1,5 @@
 package com.bittr.android.core.wallet.ldk.seed
 
-import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.ldk.bip.Bip84Account
 import com.bittr.android.core.wallet.ldk.state.DiscriminatorRecord
 import com.bittr.android.core.wallet.ldk.state.DiscriminatorStore
@@ -90,15 +89,11 @@ class SeedImportGuard(
      * Keeps it, quarantines it, or finds nothing, without asking the vault
      * first.
      *
-     * For a caller that *replaces* the seed on purpose — the app's create and
-     * restore, where `SeedWalletService` writes the phrase itself and the vault
-     * can already answer `Present`, for the new seed or an unfinished one. There
-     * [prepareForImport]'s early return would keep the previous wallet's state
-     * live under the new seed, which is exactly what this class exists to
-     * stop. The caller owns the ordering argument that [SeedImporter] makes
-     * here: see `NodeBackedWalletService.createWallet`.
+     * For the app's create and restore, where `SeedWalletService` writes the
+     * phrase itself, after this has run. The caller owns the ordering argument
+     * that [SeedImporter] makes here: see `NodeBackedWalletService.storeWallet`.
      */
-    fun prepareStateFor(mnemonic: String, seedIsStored: Boolean = false): SeedImportDecision {
+    fun prepareStateFor(mnemonic: String): SeedImportDecision {
         val digest = SeedDiscriminator.compute(Bip84Account.accountXpub(mnemonic, mainnet))
 
         if (!stateStore.hasLightningState()) {
@@ -108,9 +103,7 @@ class SeedImportGuard(
         }
 
         val recorded = discriminatorStore.read()
-        // A stored seed's state was already checked before that seed was written.
-        val ownState = seedIsStored ||
-            (recorded is DiscriminatorRecord.Present && SeedDiscriminator.matches(recorded.digest, digest))
+        val ownState = recorded is DiscriminatorRecord.Present && SeedDiscriminator.matches(recorded.digest, digest)
 
         if (ownState) {
             // The row that did not exist on iOS. This is what makes BIT-8
@@ -132,20 +125,10 @@ class SeedImportGuard(
         }
     }
 
-    // For a newly generated seed, which never owns the state on disk.
-    fun quarantineForNewSeed(): File? {
-        if (!stateStore.hasLightningState()) return null
-        return try {
-            stateStore.quarantineLightningState()
-        } catch (failure: IOException) {
-            throw WalletStorageException("Could not quarantine the previous wallet's node state", failure)
-        }
-    }
-
     /**
      * Record the discriminator for the seed being imported.
      *
-     * [SeedImporter] calls it after the blob write, the app's restore before it.
+     * [SeedImporter] calls it after the blob write, the app's create and restore before it.
      * A seed write that then fails leaves this seed's discriminator behind.
      *
      * A failure here is *not* fatal: an unwritten discriminator reads as `absent`, which quarantines on the next import —

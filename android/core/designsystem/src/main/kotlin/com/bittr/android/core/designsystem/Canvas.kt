@@ -755,6 +755,7 @@ fun BittrAlertDialog(
     onDismiss: () -> Unit = onConfirm,
     dismissTestTag: String? = null,
     messageIsValue: Boolean = false,
+    identity: Any? = null,
 ) {
     // The ids are the index rule [BittrAlert] applies — `alert.button.0` the way out, the action
     // after it — which is what every caller passes; the parameters stay for them.
@@ -768,6 +769,7 @@ fun BittrAlertDialog(
         ),
         modifier = modifier,
         messageIsValue = messageIsValue,
+        identity = identity,
     )
 }
 
