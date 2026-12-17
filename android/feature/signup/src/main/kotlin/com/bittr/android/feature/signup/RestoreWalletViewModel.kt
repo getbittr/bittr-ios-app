@@ -69,6 +69,7 @@ class RestoreWalletViewModel @Inject constructor(
     val uiState: StateFlow<RestoreWalletUiState> = _uiState.asStateFlow()
 
     private var firstPin: String? = null
+    private var leaving = false
 
     /**
      * Check the twelve typed words and, if they are a phrase, store them.
@@ -80,7 +81,7 @@ class RestoreWalletViewModel @Inject constructor(
      * belongs to the Designer — see the note on [SeedPhraseEntry].
      */
     fun submitPhrase(words: List<String>) {
-        if (_uiState.value.busy) return
+        if (_uiState.value.busy || leaving) return
 
         val mnemonic = when (val entry = SeedPhraseEntry.check(words)) {
             is PhraseEntry.Accepted -> entry.mnemonic
@@ -165,7 +166,7 @@ class RestoreWalletViewModel @Inject constructor(
                 wallet.setPin(pin)
                 wallet.unlock(pin)
                 // Restore3 stays on as the arc leaves, as `hideSignup` slides it away to Home.
-                // [finish] here would step the pages back to the phrase while the arc is still
+                // Resetting the step here would move the pages back to the phrase while the arc is still
                 // on screen, sliding them across under the slide up to Home. Still busy, so a
                 // second Confirm during the slide does nothing.
                 firstPin = null
@@ -182,10 +183,15 @@ class RestoreWalletViewModel @Inject constructor(
         }
     }
 
-    /** Leave the arc. The caller navigates; this drops what the arc was holding. */
-    fun finish() {
+    // The step stays as it is, so the page slides away unchanged.
+    fun leave(onLeft: () -> Unit) {
+        if (_uiState.value.busy || leaving) return
+        leaving = true
         firstPin = null
-        _uiState.value = RestoreWalletUiState()
+        viewModelScope.launch {
+            wallet.discardUnfinishedRestore()
+            onLeft()
+        }
     }
 
     fun dismissAlert() {

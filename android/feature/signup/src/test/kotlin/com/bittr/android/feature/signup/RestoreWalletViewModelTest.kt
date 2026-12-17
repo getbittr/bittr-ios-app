@@ -236,6 +236,36 @@ class RestoreWalletViewModelTest {
     }
 
     @Test
+    fun `leaving before the PIN is set discards the restored seed`() = runTest(dispatcher) {
+        val (vm, store) = viewModel()
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+        var left = 0
+
+        vm.leave { left++ }
+        vm.leave { left++ }
+        vm.submitPhrase(flowPhrase)
+        advanceUntilIdle()
+
+        assertEquals(1, left)
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+    }
+
+    @Test
+    fun `the restore can't be left while the phrase is being stored`() = runTest(dispatcher) {
+        val (vm, store) = viewModel()
+        var left = false
+
+        vm.submitPhrase(flowPhrase)
+        vm.leave { left = true }
+        advanceUntilIdle()
+
+        assertFalse(left)
+        assertTrue(store.contains(SeedWalletService.KEY_SEED))
+        assertEquals(RestoreWalletStep.PinSet, vm.uiState.value.step)
+    }
+
+    @Test
     fun `dismissing an alert clears it`() = runTest(dispatcher) {
         val (vm, _) = viewModel()
 

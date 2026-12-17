@@ -43,6 +43,8 @@ class StubWalletService : WalletService {
     var restored: Mnemonic? = null
         private set
 
+    override suspend fun ensureNoWalletExists() = Unit
+
     override suspend fun createWallet(): Mnemonic {
         pin = null
         _state.value = WalletState.Uninitialized
@@ -61,6 +63,10 @@ class StubWalletService : WalletService {
         restored = mnemonic
         pin = null
         _state.value = WalletState.Uninitialized
+    }
+
+    override suspend fun discardUnfinishedRestore() {
+        if (pin == null) restored = null
     }
 
     override suspend fun setPin(pin: String) {

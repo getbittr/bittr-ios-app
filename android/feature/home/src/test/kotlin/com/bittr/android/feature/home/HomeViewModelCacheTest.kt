@@ -83,6 +83,8 @@ class HomeViewModelCacheTest {
 
         override suspend fun createWallet(): Mnemonic = error("unused")
         override suspend fun restoreWallet(mnemonic: Mnemonic) = Unit
+        override suspend fun ensureNoWalletExists() = Unit
+        override suspend fun discardUnfinishedRestore() = Unit
         override suspend fun setPin(pin: String) = Unit
         override suspend fun unlock(pin: String) = true
         override suspend fun failedUnlockAttempts() = 0
