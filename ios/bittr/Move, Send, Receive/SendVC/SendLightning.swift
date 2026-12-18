@@ -38,7 +38,7 @@ extension SendViewController {
         
         // Check invoice field.
         guard let enteredInvoice = lnurlInvoice ?? self.toTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines), !enteredInvoice.isEmpty else {
-            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "enterinvoice"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "pleaseenteraddressorinvoice"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
         

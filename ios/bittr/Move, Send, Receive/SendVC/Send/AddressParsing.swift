@@ -18,6 +18,7 @@ extension SendViewController {
         // A new code replaces any LNURL that was still pending, and a combined QR's address.
         self.clearPendingLnurlState()
         self.bitcoinQR = ""
+        self.bitcoinQRInvoice = ""
         self.toTextIsTyped = false
         
         // Drain only for onchain addresses without amount.
@@ -96,6 +97,7 @@ extension SendViewController {
             if bitcoinAddress != nil {
                 Log.info("Did also find onchain address.")
                 self.bitcoinQR = bitcoinAddress!
+                self.bitcoinQRInvoice = lightningInvoice
             }
         } else if let bitcoinAddress {
             Log.info("Did find onchain address.")
@@ -216,8 +218,11 @@ extension String {
     }
     
     func asBitcoinAddress() -> String? {
-        // Verify non-lowercased address first.
-        if self.isValidBitcoinAddress() { return self }
+        // Verify non-lowercased address first, and lowercase a valid uppercase segwit address.
+        if self.isValidBitcoinAddress() {
+            let lowercased = self.lowercased()
+            return lowercased != self && lowercased.isValidBitcoinAddress() ? lowercased : self
+        }
         
         // If invalid, then verify lowercased address.
         guard self.rangeOfCharacter(from: .lowercaseLetters) == nil else { return nil }
