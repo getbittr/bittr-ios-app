@@ -1470,6 +1470,42 @@ class SendControllerTest {
     }
 
     @Test
+    fun `an NFC tag's payment code is handled as Paste, once`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onNfcTapped(supported = false, enabled = false)
+        assertEquals(SendStrings.NFC_NOT_AVAILABLE, controller.state.value.alert?.message)
+        controller.onAlertButton(0)
+
+        controller.onNfcTapped(supported = true, enabled = true)
+        assertTrue(controller.state.value.nfcReading)
+        controller.onNfcCodes(listOf("https://example.com", address))
+        assertEquals(address, controller.state.value.toText)
+        assertEquals(null, controller.state.value.alert)
+        assertEquals(false, controller.state.value.nfcReading)
+
+        controller.onNfcCodes(listOf(invoice150Sats))
+        assertEquals(address, controller.state.value.toText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a tag without a payment code keeps what was entered`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.type(address)
+        controller.onAmountChange("5000")
+        for (codes in listOf(emptyList(), listOf("https://example.com"))) {
+            controller.onNfcTapped(supported = true, enabled = true)
+            controller.onNfcCodes(codes)
+            assertEquals(SendStrings.NFC_NO_CODE, controller.state.value.alert?.message)
+            assertEquals(false, controller.state.value.nfcReading)
+            assertEquals(address, controller.state.value.toText)
+            assertEquals("5000", controller.state.value.amountText)
+            controller.onAlertButton(0)
+        }
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `an upper-case address is sent and shown lower-cased`() = runTest {
         val controller = SendController(FakeSource(), this)
         controller.onPaste(address.uppercase())

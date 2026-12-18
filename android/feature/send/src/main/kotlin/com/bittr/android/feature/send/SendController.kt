@@ -129,6 +129,8 @@ data class SendUiState(
     val focusAmountRequests: Int = 0,
     /** A combined QR's address and invoice are both at hand, for Regular and Instant. */
     val combinedQr: Boolean = false,
+    /** Waiting for an NFC tag, while its prompt shows. */
+    val nfcReading: Boolean = false,
 ) {
     private val code: Destination by lazy { DestinationParser.parse(toText, network) }
 
@@ -396,6 +398,27 @@ class SendController(
         if (text != null) onDestination(DestinationParser.parse(text, source.network), text.trim(), LnurlSource.ManualEntry)
     }
 
+    /** `didTapNFC`: the prompt while the reader waits for a tag, or why it can't. */
+    fun onNfcTapped(supported: Boolean, enabled: Boolean) {
+        when {
+            !supported -> raise(okay(SendStrings.NFC_NOT_SUPPORTED, SendStrings.NFC_NOT_AVAILABLE))
+            !enabled -> raise(okay(SendStrings.NFC_OFF, SendStrings.NFC_OFF_MESSAGE))
+            else -> {
+                raise(SendAlert(SendStrings.NFC, SendStrings.NFC_MESSAGE, listOf(SendAlertButton(SendStrings.CANCEL))))
+                _state.update { it.copy(nfcReading = true) }
+            }
+        }
+    }
+
+    /** `readerSession(_:didDetectNDEFs:)`: one tag, a record that is a payment code first, handled as Paste. */
+    fun onNfcCodes(codes: List<String>) {
+        if (!_state.value.nfcReading) return
+        val code = codes.firstOrNull { DestinationParser.parse(it, source.network) != Destination.Unrecognised }
+            ?: return raise(okay(SendStrings.OOPS, SendStrings.NFC_NO_CODE))
+        _state.update { it.copy(nfcReading = false, alert = null) }
+        onPaste(code)
+    }
+
     /**
      * `handleLNURL(code:)` for an LNURL from outside Send — a first-party page's Lightning link in
      * the in-app browser. [origin] is what [LnurlSourcePolicy] judges it by, so a web page gets
@@ -539,14 +562,14 @@ class SendController(
     /** A button on the current alert, by position. */
     fun onAlertButton(position: Int) {
         val button = _state.value.alert?.buttons?.getOrNull(position) ?: return
-        _state.update { it.copy(alert = null) }
+        _state.update { it.copy(alert = null, nfcReading = false) }
         button.onTap()
     }
 
     /** A button on an alert with a text field, with what was typed into it. */
     fun onAlertText(position: Int, text: String) {
         val button = _state.value.alert?.buttons?.getOrNull(position) ?: return
-        _state.update { it.copy(alert = null) }
+        _state.update { it.copy(alert = null, nfcReading = false) }
         button.onText?.invoke(text) ?: button.onTap()
     }
 
@@ -646,6 +669,7 @@ class SendController(
                 available = SendMath.availableLabel(0),
                 availableLoading = true,
                 alert = if (quiet) it.alert else okay(SendStrings.SYNCING, SendStrings.AWAITING_BDK_SYNC),
+                nfcReading = quiet && it.nfcReading,
             )
         }
         if (readinessJob?.isActive == true) return
@@ -654,7 +678,7 @@ class SendController(
                 if (_state.value.mode == SendMode.Onchain) refreshAvailable(quiet = true)
             } else {
                 _state.update {
-                    it.copy(availableLoading = false, alert = okay(SendStrings.ONCHAIN_SYNC_FAILED_TITLE, SendStrings.ONCHAIN_SYNC_FAILED))
+                    it.copy(availableLoading = false, alert = okay(SendStrings.ONCHAIN_SYNC_FAILED_TITLE, SendStrings.ONCHAIN_SYNC_FAILED), nfcReading = false)
                 }
             }
         }
@@ -1365,10 +1389,10 @@ class SendController(
     }
 
     private fun stopNext(alert: SendAlert? = null) {
-        _state.update { it.copy(nextLoading = false, alert = alert ?: it.alert) }
+        _state.update { it.copy(nextLoading = false, alert = alert ?: it.alert, nfcReading = it.nfcReading && alert == null) }
     }
 
-    private fun raise(alert: SendAlert) = _state.update { it.copy(alert = alert) }
+    private fun raise(alert: SendAlert) = _state.update { it.copy(alert = alert, nfcReading = false) }
 
     private fun okay(title: String, message: String) = SendAlert(title, message, listOf(SendAlertButton(SendStrings.OKAY)))
 

@@ -190,6 +190,8 @@ internal fun SendScreen(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
+    val nfcAdapter = rememberNfcAdapter()
+    NfcReader(nfcAdapter, state.nfcReading, controller::onNfcCodes)
 
     state.alert?.let { alert ->
         val field = alert.field
@@ -275,6 +277,10 @@ internal fun SendScreen(
                                 focusManager.clearFocus()
                                 onOpenScanner()
                             },
+                            onNfc = {
+                                focusManager.clearFocus()
+                                controller.onNfcTapped(supported = nfcAdapter != null, enabled = nfcAdapter?.isEnabled == true)
+                            },
                         )
                     } else {
                         ConfirmPage(confirm, controller)
@@ -304,13 +310,14 @@ private fun BoxScope.LoadingCover(message: String, testTag: String) {
 }
 
 /**
- * `Scan Paste Stack`: Scan and Paste side by side as squares, 10 apart, `whiteorblue3` with 8
+ * `Scan Paste Stack`: NFC, Scan and Paste side by side as squares, 10 apart, `whiteorblue3` with 8
  * corners and the iOS shadow; the 36 pt icon 8 above the Gilroy-Bold 14 label, the pair 2 below centre.
  */
 @Composable
-private fun CodeCards(onScan: () -> Unit, onPaste: () -> Unit, controller: SendController) {
+private fun CodeCards(onNfc: () -> Unit, onScan: () -> Unit, onPaste: () -> Unit, controller: SendController) {
     val clipboard = rememberTextClipboard()
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        CodeCard(SendStrings.NFC, NFC_PATH, 41.dp, TestID.Send.nfcButton, Modifier.weight(1f), onNfc)
         CodeCard(SendStrings.SCAN, SCAN_PATH, 37.dp, TestID.Send.scanButton, Modifier.weight(1f), onScan)
         CodeCard(SendStrings.PASTE, PASTE_PATH, 40.5.dp, TestID.Send.pasteButton, Modifier.weight(1f)) {
             onPaste()
@@ -348,7 +355,7 @@ private fun CodeCard(label: String, path: String, iconSize: Dp, testTag: String,
 }
 
 /**
- * The card's content: Scan and Paste, 10 under them the address field, and once it holds a
+ * The card's content: NFC, Scan and Paste, 10 under them the address field, and once it holds a
  * payment code the amount with its currency, what can be sent, and for a combined QR the
  * Regular / Instant switch between the address and the amount. Next is 16 under what can be
  * sent, or 20 under the address while that is hidden.
@@ -359,6 +366,7 @@ private fun ColumnScope.SendPage(
     controller: SendController,
     clearFocus: () -> Unit,
     onScan: () -> Unit,
+    onNfc: () -> Unit,
 ) {
     val amountFocus = remember { FocusRequester() }
     // A pay request with a range: `amountTextField.becomeFirstResponder()`.
@@ -367,7 +375,7 @@ private fun ColumnScope.SendPage(
     }
     val amountIsFixed = state.invoiceAmountSats != null
 
-    CodeCards(onScan = onScan, onPaste = clearFocus, controller = controller)
+    CodeCards(onNfc = onNfc, onScan = onScan, onPaste = clearFocus, controller = controller)
     Gap(10.dp)
     ToField(state, controller, clearFocus, onReturn = { if (controller.onToReturn()) amountFocus.requestFocus() else clearFocus() })
 
@@ -1018,6 +1026,8 @@ private val Bold14 @Composable get() = MaterialTheme.typography.bodyMedium.copy(
 private const val SCAN_PATH =
     "M3.5 3.5h7v7h-7z M13.5 3.5h7v7h-7z M3.5 13.5h7v7h-7z M6.5 6.5h1v1h-1z M16.5 6.5h1v1h-1z M6.5 16.5h1v1h-1z " +
         "M14 14h2 M19 14h1.5 M14 17.5v3 M17.5 17.5h3v3"
+/** SF Symbols' `wave.3.right`: three arcs opening to the right. */
+private const val NFC_PATH = "M7 9a4 4 0 0 1 0 6 M11 6a8 8 0 0 1 0 12 M15 3a12 12 0 0 1 0 18"
 /** SF Symbols' `clipboard`: the board with its clip on top. */
 private const val PASTE_PATH =
     "M7.5 4.5a1.5 1.5 0 00-1.5 1.5v14a1.5 1.5 0 001.5 1.5h9a1.5 1.5 0 001.5-1.5v-14a1.5 1.5 0 00-1.5-1.5 M9.5 3h5v3h-5z"

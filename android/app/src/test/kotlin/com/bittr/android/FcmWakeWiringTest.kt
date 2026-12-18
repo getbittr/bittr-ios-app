@@ -102,6 +102,8 @@ class FcmWakeWiringTest {
             // MapLibre's, both of them (BIT-53).
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.ACCESS_WIFI_STATE",
+            // Send's NFC card.
+            "android.permission.NFC",
         ) + FCM_PERMISSIONS
     }
 
