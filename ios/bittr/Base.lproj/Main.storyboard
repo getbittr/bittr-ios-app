@@ -4161,16 +4161,67 @@
                                                         <rect key="frame" x="15" y="0.0" width="363" height="351"/>
                                                         <subviews>
                                                             <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="XIi-KX-kX9" userLabel="Scan Paste Stack">
-                                                                <rect key="frame" x="20" y="30" width="323" height="156.5"/>
+                                                                <rect key="frame" x="20" y="30" width="323" height="101"/>
                                                                 <subviews>
+                                                                    <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="nFc-Vw-k3a" userLabel="NFC View">
+                                                                        <rect key="frame" x="0.0" y="0.0" width="101" height="101"/>
+                                                                        <subviews>
+                                                                            <view userInteractionEnabled="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="nFc-Ct-k3b" userLabel="NFC Content">
+                                                                                <rect key="frame" x="0.0" y="23.5" width="101" height="58"/>
+                                                                                <subviews>
+                                                                                    <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="wave.3.right" catalog="system" translatesAutoresizingMaskIntoConstraints="NO" id="nFc-Im-k3c" userLabel="NFC Image">
+                                                                                        <rect key="frame" x="32.5" y="0.0" width="36" height="36"/>
+                                                                                        <color key="tintColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                                                                        <constraints>
+                                                                                            <constraint firstAttribute="width" constant="36" id="nFc-c1-k3g"/>
+                                                                                            <constraint firstAttribute="height" constant="36" id="nFc-c2-k3h"/>
+                                                                                        </constraints>
+                                                                                    </imageView>
+                                                                                    <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="NFC" textAlignment="center" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="nFc-Lb-k3d" userLabel="NFC Label">
+                                                                                        <rect key="frame" x="37" y="44" width="27" height="14"/>
+                                                                                        <fontDescription key="fontDescription" name="Gilroy-Bold" family="Gilroy-Bold" pointSize="14"/>
+                                                                                        <color key="textColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                                                                        <nil key="highlightedColor"/>
+                                                                                    </label>
+                                                                                </subviews>
+                                                                                <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                                                                <constraints>
+                                                                                    <constraint firstItem="nFc-Im-k3c" firstAttribute="centerX" secondItem="nFc-Ct-k3b" secondAttribute="centerX" id="nFc-c3-k3i"/>
+                                                                                    <constraint firstItem="nFc-Im-k3c" firstAttribute="top" secondItem="nFc-Ct-k3b" secondAttribute="top" id="nFc-c4-k3j"/>
+                                                                                    <constraint firstItem="nFc-Lb-k3d" firstAttribute="top" secondItem="nFc-Im-k3c" secondAttribute="bottom" constant="8" id="nFc-c5-k3k"/>
+                                                                                    <constraint firstItem="nFc-Lb-k3d" firstAttribute="centerX" secondItem="nFc-Ct-k3b" secondAttribute="centerX" id="nFc-c6-k3l"/>
+                                                                                    <constraint firstAttribute="bottom" secondItem="nFc-Lb-k3d" secondAttribute="bottom" id="nFc-c7-k3m"/>
+                                                                                    <constraint firstItem="nFc-Lb-k3d" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="nFc-Ct-k3b" secondAttribute="leading" constant="4" id="nFc-c8-k3n"/>
+                                                                                </constraints>
+                                                                            </view>
+                                                                            <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="nFc-Bt-k3e" userLabel="NFC Button">
+                                                                                <rect key="frame" x="0.0" y="0.0" width="101" height="101"/>
+                                                                                <state key="normal" title="Button"/>
+                                                                                <buttonConfiguration key="configuration" style="plain"/>
+                                                                                <connections>
+                                                                                    <action selector="nfcButtonTapped:" destination="BRF-rg-KPx" eventType="touchUpInside" id="nFc-Ac-k3f"/>
+                                                                                </connections>
+                                                                            </button>
+                                                                        </subviews>
+                                                                        <color key="backgroundColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                                                        <constraints>
+                                                                            <constraint firstItem="nFc-Ct-k3b" firstAttribute="centerX" secondItem="nFc-Vw-k3a" secondAttribute="centerX" id="nFc-c9-k3o"/>
+                                                                            <constraint firstItem="nFc-Ct-k3b" firstAttribute="width" secondItem="nFc-Vw-k3a" secondAttribute="width" id="sQr-Nw-a01"/>
+                                                                            <constraint firstItem="nFc-Ct-k3b" firstAttribute="centerY" secondItem="nFc-Vw-k3a" secondAttribute="centerY" constant="2" id="nFc-d1-k3p"/>
+                                                                            <constraint firstItem="nFc-Bt-k3e" firstAttribute="top" secondItem="nFc-Vw-k3a" secondAttribute="top" id="nFc-d2-k3q"/>
+                                                                            <constraint firstItem="nFc-Bt-k3e" firstAttribute="leading" secondItem="nFc-Vw-k3a" secondAttribute="leading" id="nFc-d3-k3r"/>
+                                                                            <constraint firstAttribute="trailing" secondItem="nFc-Bt-k3e" secondAttribute="trailing" id="nFc-d4-k3s"/>
+                                                                            <constraint firstAttribute="bottom" secondItem="nFc-Bt-k3e" secondAttribute="bottom" id="nFc-d5-k3t"/>
+                                                                        </constraints>
+                                                                    </view>
                                                                     <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="MTM-py-t2M" userLabel="Scan View">
-                                                                        <rect key="frame" x="0.0" y="0.0" width="156.5" height="156.5"/>
+                                                                        <rect key="frame" x="111" y="0.0" width="101" height="101"/>
                                                                         <subviews>
                                                                             <view userInteractionEnabled="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="iJt-7Z-br8" userLabel="Scan Content">
-                                                                                <rect key="frame" x="0.0" y="51.25" width="156.5" height="58"/>
+                                                                                <rect key="frame" x="0.0" y="23.5" width="101" height="58"/>
                                                                                 <subviews>
                                                                                     <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="qrcode" catalog="system" translatesAutoresizingMaskIntoConstraints="NO" id="KVs-nE-ZZN" userLabel="Scan Image">
-                                                                                        <rect key="frame" x="60.25" y="0.0" width="36" height="36"/>
+                                                                                        <rect key="frame" x="32.5" y="0.0" width="36" height="36"/>
                                                                                         <color key="tintColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                                                                         <constraints>
                                                                                             <constraint firstAttribute="width" constant="36" id="KjH-cl-8dx"/>
@@ -4178,7 +4229,7 @@
                                                                                         </constraints>
                                                                                     </imageView>
                                                                                     <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Scan" textAlignment="center" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="wFC-j3-Dbv" userLabel="Scan Label">
-                                                                                        <rect key="frame" x="62" y="44" width="32.5" height="14"/>
+                                                                                        <rect key="frame" x="34.25" y="44" width="32.5" height="14"/>
                                                                                         <fontDescription key="fontDescription" name="Gilroy-Bold" family="Gilroy-Bold" pointSize="14"/>
                                                                                         <color key="textColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                                                                         <nil key="highlightedColor"/>
@@ -4195,7 +4246,7 @@
                                                                                 </constraints>
                                                                             </view>
                                                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="bjw-TG-RAI" userLabel="Scan Button">
-                                                                                <rect key="frame" x="0.0" y="0.0" width="156.5" height="156.5"/>
+                                                                                <rect key="frame" x="0.0" y="0.0" width="101" height="101"/>
                                                                                 <state key="normal" title="Button"/>
                                                                                 <buttonConfiguration key="configuration" style="plain"/>
                                                                                 <connections>
@@ -4216,13 +4267,13 @@
                                                                         </constraints>
                                                                     </view>
                                                                     <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="E9R-RF-6WL" userLabel="Paste View">
-                                                                        <rect key="frame" x="166.5" y="0.0" width="156.5" height="156.5"/>
+                                                                        <rect key="frame" x="222" y="0.0" width="101" height="101"/>
                                                                         <subviews>
                                                                             <view userInteractionEnabled="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="gJB-A7-fxL" userLabel="Paste Content">
-                                                                                <rect key="frame" x="0.0" y="51.25" width="156.5" height="58"/>
+                                                                                <rect key="frame" x="0.0" y="23.5" width="101" height="58"/>
                                                                                 <subviews>
                                                                                     <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="clipboard" catalog="system" translatesAutoresizingMaskIntoConstraints="NO" id="OoE-zV-ec4" userLabel="Paste Image">
-                                                                                        <rect key="frame" x="60.25" y="0.0" width="36" height="36"/>
+                                                                                        <rect key="frame" x="32.5" y="0.0" width="36" height="36"/>
                                                                                         <color key="tintColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                                                                         <constraints>
                                                                                             <constraint firstAttribute="width" constant="36" id="mJ1-mQ-1oC"/>
@@ -4230,7 +4281,7 @@
                                                                                         </constraints>
                                                                                     </imageView>
                                                                                     <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Paste" textAlignment="center" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="f7o-MK-uDq" userLabel="Paste Label">
-                                                                                        <rect key="frame" x="60.25" y="44" width="36" height="14"/>
+                                                                                        <rect key="frame" x="32.5" y="44" width="36" height="14"/>
                                                                                         <fontDescription key="fontDescription" name="Gilroy-Bold" family="Gilroy-Bold" pointSize="14"/>
                                                                                         <color key="textColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                                                                         <nil key="highlightedColor"/>
@@ -4247,7 +4298,7 @@
                                                                                 </constraints>
                                                                             </view>
                                                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="r4a-ZS-v21" userLabel="Paste Button">
-                                                                                <rect key="frame" x="0.0" y="0.0" width="156.5" height="156.5"/>
+                                                                                <rect key="frame" x="0.0" y="0.0" width="101" height="101"/>
                                                                                 <state key="normal" title="Button"/>
                                                                                 <buttonConfiguration key="configuration" style="plain"/>
                                                                                 <connections>
@@ -4269,7 +4320,11 @@
                                                                 </subviews>
                                                                 <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                                                 <constraints>
-                                                                    <constraint firstItem="MTM-py-t2M" firstAttribute="leading" secondItem="XIi-KX-kX9" secondAttribute="leading" id="Pd8-0o-Py3"/>
+                                                                    <constraint firstItem="nFc-Vw-k3a" firstAttribute="leading" secondItem="XIi-KX-kX9" secondAttribute="leading" id="nFc-d6-k3u"/>
+                                                                    <constraint firstItem="nFc-Vw-k3a" firstAttribute="top" secondItem="XIi-KX-kX9" secondAttribute="top" id="nFc-d7-k3v"/>
+                                                                    <constraint firstAttribute="bottom" secondItem="nFc-Vw-k3a" secondAttribute="bottom" id="nFc-d8-k3w"/>
+                                                                    <constraint firstItem="MTM-py-t2M" firstAttribute="leading" secondItem="nFc-Vw-k3a" secondAttribute="trailing" constant="10" id="nFc-d9-k3x"/>
+                                                                    <constraint firstItem="nFc-Vw-k3a" firstAttribute="width" secondItem="MTM-py-t2M" secondAttribute="width" id="nFc-o1-k3y"/>
                                                                     <constraint firstItem="MTM-py-t2M" firstAttribute="top" secondItem="XIi-KX-kX9" secondAttribute="top" id="eUe-Uj-tn8"/>
                                                                     <constraint firstAttribute="bottom" secondItem="MTM-py-t2M" secondAttribute="bottom" id="aFC-8b-lUB"/>
                                                                     <constraint firstItem="E9R-RF-6WL" firstAttribute="leading" secondItem="MTM-py-t2M" secondAttribute="trailing" constant="10" id="u2T-X8-dkl"/>
@@ -4748,6 +4803,7 @@
                         <outlet property="availableButton" destination="GO1-yG-XiY" id="yKq-lf-qnW"/>
                         <outlet property="availableQuestionButton" destination="idc-0A-lWU" id="Cyq-O6-uRW"/>
                         <outlet property="backgroundButton" destination="cE0-ZO-fln" id="yY3-Ij-lyt"/>
+                        <outlet property="backgroundNFC" destination="nFc-Vw-k3a" id="nFc-o2-k3z"/>
                         <outlet property="backgroundPaste" destination="E9R-RF-6WL" id="WcV-pT-vo0"/>
                         <outlet property="backgroundQR" destination="MTM-py-t2M" id="IxZ-8M-0xA"/>
                         <outlet property="bdkSpinner" destination="aPM-jV-yZC" id="RyO-l4-Eah"/>
@@ -4769,6 +4825,7 @@
                         <outlet property="nextLabel" destination="ZBD-sQ-nGb" id="LYV-G8-mEn"/>
                         <outlet property="nextSpinner" destination="j8S-NX-g49" id="SGV-Jm-Z41"/>
                         <outlet property="nextView" destination="DbF-kL-nVG" id="39a-on-bZz"/>
+                        <outlet property="nfcButton" destination="nFc-Bt-k3e" id="nFc-o3-k4a"/>
                         <outlet property="pasteButton" destination="r4a-ZS-v21" id="SdJ-vL-l9H"/>
                         <outlet property="qrButton" destination="bjw-TG-RAI" id="oXv-06-Dwo"/>
                         <outlet property="questionCircle" destination="oYw-7I-hgj" id="rWH-Na-0Ll"/>
@@ -4776,8 +4833,10 @@
                         <outlet property="scrollView" destination="CMT-zp-WY3" id="HX6-IY-G0I"/>
                         <outlet property="scrollViewBottom" destination="SIx-bF-OxF" id="7yb-dB-riq"/>
                         <outlet property="scrollViewTrailing" destination="MXw-5l-Rny" id="uFh-QG-sJv"/>
+                        <outlet property="stackImageNFC" destination="nFc-Im-k3c" id="nFc-o4-k4b"/>
                         <outlet property="stackImagePaste" destination="OoE-zV-ec4" id="Iok-GO-Dea"/>
                         <outlet property="stackImageQR" destination="KVs-nE-ZZN" id="ijz-ob-PGQ"/>
+                        <outlet property="stackLabelNFC" destination="nFc-Lb-k3d" id="nFc-o5-k4c"/>
                         <outlet property="stackLabelPaste" destination="f7o-MK-uDq" id="feU-gS-WCt"/>
                         <outlet property="stackLabelQR" destination="wFC-j3-Dbv" id="MLi-OU-oAA"/>
                         <outlet property="switchQuestionButton" destination="cft-Qv-7It" id="RtE-HT-jSO"/>
@@ -14024,6 +14083,7 @@
         <image name="rectangle.portrait.and.arrow.right.fill" catalog="system" width="128" height="113"/>
         <image name="safari" catalog="system" width="128" height="128"/>
         <image name="sun.max.fill" catalog="system" width="128" height="128"/>
+        <image name="wave.3.right" catalog="system" width="104" height="128"/>
         <image name="zurichmap" width="1209" height="612"/>
         <systemColor name="systemBackgroundColor">
             <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>

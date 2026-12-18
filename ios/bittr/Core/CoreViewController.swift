@@ -24,6 +24,7 @@ class CoreViewController: UIViewController {
     var deferredPayoutChoice:(() -> Void)? // A channel-full choice made while the PIN was up.
     var loadingMessageAfterSignIn:String? // A loading card someone asked for while the PIN was up.
     var privacyCover:UIView? // Hides the wallet from the app switcher snapshot.
+    var isReadingNFCTag = false // The NFC sheet makes the app resign active without leaving it.
     var lockedDuringSignup = false
     
     // Pin reset
