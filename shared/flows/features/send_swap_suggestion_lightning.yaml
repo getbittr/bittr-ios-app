@@ -62,13 +62,30 @@ appId: ${APP_ID}
 - runScript: ../scripts/set_clipboard.js
 - runFlow: ../helpers/paste_into_send.yaml
 
-# Pasting the lightning invoice switches the type to lightning: the "to" label
-# reads "Invoice and amount", the invoice lands in the field, and the amount
+# The iOS simulator sometimes refuses a paste from another process without
+# asking, and Paste does nothing. Then type the invoice instead, and tap the
+# background left of the card, above the keyboard, to close it without
+# confirming the invoice.
+- runFlow:
+    when:
+      platform: iOS
+      notVisible:
+        id: "send.toTextField"
+        text: ".*lnbcrt.*"
+    commands:
+      - tapOn:
+          id: "send.toTextField"
+      - inputText: ${output.clipboardText}
+      - tapOn:
+          point: "2%,50%"
+
+# Pasting the lightning invoice switches the type to lightning: the field's title
+# reads "Invoice", the invoice lands in the field, and the amount
 # field shows the parsed 50000 sats (handleScannedOrPastedString displays the
 # invoice amount regardless of channel capacity).
 - assertVisible:
     id: "send.toLabel"
-    text: "Invoice and amount"
+    text: "Invoice"
 - assertVisible:
     id: "send.toTextField"
     text: ".*lnbcrt.*"

@@ -111,13 +111,30 @@ appId: ${APP_ID}
 - runScript: ../scripts/set_clipboard.js
 - runFlow: ../helpers/paste_into_send.yaml
 
-# Pasting a lightning invoice switches the type to lightning: the "to" label
-# reads "Invoice and amount", the invoice lands in the field, and because this
-# invoice carries an amount the amount field auto-populates with satoshis.
+# The iOS simulator sometimes refuses a paste from another process without
+# asking, and Paste does nothing. Then type the invoice instead, and tap the
+# background left of the card, above the keyboard, to close it without
+# confirming the invoice.
+- runFlow:
+    when:
+      platform: iOS
+      notVisible:
+        id: "send.toTextField"
+        text: ".*lnbcrt.*"
+    commands:
+      - tapOn:
+          id: "send.toTextField"
+      - inputText: ${output.clipboardText}
+      - tapOn:
+          point: "2%,50%"
+
+# Pasting a lightning invoice switches the type to lightning: the field's title
+# reads "Invoice", the invoice lands in the field, and because this invoice
+# carries an amount the amount field auto-populates with satoshis.
 # Maestro matches `text` as a full-string regex, so wrap partial matches in .*
 - assertVisible:
     id: "send.toLabel"
-    text: "Invoice and amount"
+    text: "Invoice"
 - assertVisible:
     id: "send.toTextField"
     text: ".*lnbcrt.*"
@@ -125,6 +142,34 @@ appId: ${APP_ID}
     id: "send.amountTextField"
     text: ".*[0-9].*"
 - takeScreenshot: shared/docs/screenshots/send_lightning/02_invoice_pasted
+
+# Tap the question mark next to the "You can send…" label → an alert when no
+# lightning connection is ready, otherwise the QuestionViewController explaining
+# the connection. Close either → back on Send.
+- evalScript: ${output.lightningAlert = false}
+- tapOn:
+    id: "send.availableQuestionButton"
+- runFlow:
+    when:
+      visible:
+        id: "alert.button.0"
+    commands:
+      - evalScript: ${output.lightningAlert = true}
+      - takeScreenshot: shared/docs/screenshots/send_lightning/02a_lightning_sendable_alert
+      - tapOn:
+          id: "alert.button.0"
+- runFlow:
+    when:
+      true: ${!output.lightningAlert}
+    commands:
+      - assertVisible:
+          id: "question.yellowCard"
+      - takeScreenshot: shared/docs/screenshots/send_lightning/02a_lightning_sendable_info
+      - tapOn:
+          id: "header.downButton"
+- assertVisible:
+    id: "send.toTextField"
+    text: ".*lnbcrt.*"
 
 # Continue to the ConfirmSendViewController. The amount is already filled (no
 # keyboard up), so tap the Next button rather than the amount keyboard's Done.
@@ -157,7 +202,7 @@ appId: ${APP_ID}
 - tapOn:
     id: "header.downButton"
 - assertVisible:
-    id: "send.toLabel"
+    id: "send.toTextField"
 
 # ---------------------------------------------------------------------------
 # 2. Zero-amount invoice.
@@ -170,6 +215,23 @@ appId: ${APP_ID}
 - runScript: ../scripts/request_invoice.js
 - runScript: ../scripts/set_clipboard.js
 - runFlow: ../helpers/paste_into_send.yaml
+
+# The iOS simulator sometimes refuses a paste from another process without
+# asking, and Paste does nothing. Then type the invoice instead, and tap the
+# background left of the card, above the keyboard, to close it without
+# confirming the invoice.
+- runFlow:
+    when:
+      platform: iOS
+      notVisible:
+        id: "send.toTextField"
+        text: ".*lnbcrt.*"
+    commands:
+      - tapOn:
+          id: "send.toTextField"
+      - inputText: ${output.clipboardText}
+      - tapOn:
+          point: "2%,50%"
 
 # The invoice lands in the field but, being a zero-amount invoice, no amount
 # appears.
@@ -234,7 +296,7 @@ appId: ${APP_ID}
 - tapOn:
     id: "header.downButton"
 - assertVisible:
-    id: "send.toLabel"
+    id: "send.toTextField"
 
 # ---------------------------------------------------------------------------
 # 3. Lightning Address (LNURL-pay).
@@ -301,7 +363,7 @@ appId: ${APP_ID}
 - tapOn:
     id: "header.downButton"
 - assertVisible:
-    id: "send.toLabel"
+    id: "send.toTextField"
 - tapOn:
     id: "header.downButton"
 - assertVisible:
