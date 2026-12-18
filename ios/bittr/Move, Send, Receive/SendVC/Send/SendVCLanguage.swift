@@ -18,8 +18,10 @@ extension SendViewController {
         
         self.stackLabelQR.text = Language.getWord(withID: "sendvcscan")
         self.stackLabelPaste.text = Language.getWord(withID: "sendvcpaste")
+        self.stackLabelNFC.text = Language.getWord(withID: "sendvcnfc")
         self.qrButton.accessibilityLabel = self.stackLabelQR.text
         self.pasteButton.accessibilityLabel = self.stackLabelPaste.text
+        self.nfcButton.accessibilityLabel = self.stackLabelNFC.text
         self.nextButton.accessibilityLabel = self.nextLabel.text
         
     }
@@ -38,10 +40,13 @@ extension SendViewController {
         
         self.backgroundQR.backgroundColor = Colors.getColor("whiteorblue3")
         self.backgroundPaste.backgroundColor = Colors.getColor("whiteorblue3")
+        self.backgroundNFC.backgroundColor = Colors.getColor("whiteorblue3")
         self.stackLabelQR.textColor = Colors.getColor("blackorwhite")
         self.stackLabelPaste.textColor = Colors.getColor("blackorwhite")
+        self.stackLabelNFC.textColor = Colors.getColor("blackorwhite")
         self.stackImageQR.tintColor = Colors.getColor("blackorwhite")
         self.stackImagePaste.tintColor = Colors.getColor("blackorwhite")
+        self.stackImageNFC.tintColor = Colors.getColor("blackorwhite")
         self.toView.backgroundColor = Colors.getColor("white0.7orblue1")
         self.toTextField.placeholderLabel.textColor = Colors.getColor("black0.5orwhite0.5")
         self.toTextField.textColor = Colors.getColor("blackorwhite")
@@ -82,6 +87,7 @@ extension SendViewController {
         self.amountTextField.accessibilityIdentifier = TestID.Send.amountTextField
         self.pasteButton.accessibilityIdentifier = TestID.Send.pasteButton
         self.qrButton.accessibilityIdentifier = TestID.Send.scanButton
+        self.nfcButton.accessibilityIdentifier = TestID.Send.nfcButton
         self.regularButton.accessibilityIdentifier = TestID.Send.regularButton
         self.switchQuestionButton.accessibilityIdentifier = TestID.Send.switchQuestionButton
         self.btcButton.accessibilityIdentifier = TestID.Send.currencyButton
@@ -93,7 +99,7 @@ extension SendViewController {
         self.nextButton.accessibilityIdentifier = TestID.Send.nextButton
         
         // VoiceOver reads the field and the labelled buttons, not what lies over or under them.
-        for view: UIView in [self.toButton, self.backgroundButton, self.centerBackgroundButton, self.stackLabelQR, self.stackLabelPaste, self.nextLabel] {
+        for view: UIView in [self.toButton, self.backgroundButton, self.centerBackgroundButton, self.stackLabelQR, self.stackLabelPaste, self.stackLabelNFC, self.nextLabel] {
             view.isAccessibilityElement = false
         }
         
@@ -107,6 +113,7 @@ extension SendViewController {
         self.regularButton.setTitle("", for: .normal)
         self.instantButton.setTitle("", for: .normal)
         self.qrButton.setTitle("", for: .normal)
+        self.nfcButton.setTitle("", for: .normal)
         self.toButton.setTitle("", for: .normal)
         self.btcButton.setTitle("", for: .normal)
         self.availableQuestionButton.setTitle("", for: .normal)
@@ -119,6 +126,7 @@ extension SendViewController {
         self.nextView.layer.cornerRadius = 8
         self.backgroundQR.layer.cornerRadius = 8
         self.backgroundPaste.layer.cornerRadius = 8
+        self.backgroundNFC.layer.cornerRadius = 8
         self.btcView.layer.cornerRadius = 8
         self.viewRegular.layer.cornerRadius = 8
         self.viewInstant.layer.cornerRadius = 8
@@ -126,6 +134,7 @@ extension SendViewController {
         // Shadows
         self.backgroundQR.setShadow()
         self.backgroundPaste.setShadow()
+        self.backgroundNFC.setShadow()
         self.btcView.setShadow()
         self.yellowCard.setShadow()
         

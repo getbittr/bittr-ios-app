@@ -7,6 +7,7 @@
 
 import UIKit
 import LDKNode
+import CoreNFC
 
 class SendViewController: UIViewController, UITextFieldDelegate, UITextViewDelegate, OnchainSyncFailureReporting {
     
@@ -48,6 +49,10 @@ class SendViewController: UIViewController, UITextFieldDelegate, UITextViewDeleg
     @IBOutlet weak var stackLabelPaste: UILabel!
     @IBOutlet weak var stackImageQR: UIImageView!
     @IBOutlet weak var stackImagePaste: UIImageView!
+    @IBOutlet weak var backgroundNFC: UIView!
+    @IBOutlet weak var nfcButton: UIButton!
+    @IBOutlet weak var stackLabelNFC: UILabel!
+    @IBOutlet weak var stackImageNFC: UIImageView!
     
     // Amount view
     @IBOutlet weak var amountStack: UIView!
@@ -91,6 +96,7 @@ class SendViewController: UIViewController, UITextFieldDelegate, UITextViewDeleg
     var pendingLightningInvoice = ""
     var pendingOnchainAddress = ""
     var pendingOnchainAmount:Int = 0
+    var nfcSession: NFCNDEFReaderSession?
     
     // Pending URI data from segue
     var pendingPaymentURI: String?
@@ -355,6 +361,11 @@ class SendViewController: UIViewController, UITextFieldDelegate, UITextViewDeleg
     func pasteCode(_ code: String) {
         self.view.endEditing(true)
         self.handleScannedOrPastedString(code)
+    }
+    
+    @IBAction func nfcButtonTapped(_ sender: UIButton) {
+        self.view.endEditing(true)
+        self.didTapNFC()
     }
     
     @IBAction func qrButtonTapped(_ sender: UIButton) {

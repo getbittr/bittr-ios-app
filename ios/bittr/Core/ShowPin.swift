@@ -10,14 +10,26 @@ import UIKit
 extension CoreViewController {
     
     @objc func appWillResignActive() {
+        guard !self.isReadingNFCTag else { return }
         self.showPrivacyCover()
     }
     
     @objc func appDidBecomeActive() {
+        self.isReadingNFCTag = false
         self.hidePrivacyCover()
         
         if self.incomingPaymentIsWaiting, self.userHasSignedIn, self.walletHasSynced {
             self.handleHTLCNotification()
+        }
+    }
+    
+    func nfcTagReadingEnded() {
+        self.isReadingNFCTag = false
+        
+        // The app switcher can open over the NFC sheet without the app resigning active again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard !self.isReadingNFCTag, UIApplication.shared.applicationState != .active else { return }
+            self.showPrivacyCover()
         }
     }
     
