@@ -17,19 +17,26 @@ extension SendViewController {
         guard self.checkInternetConnection() else { return }
             
         // Check address.
-        guard let enteredAddress = self.toTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines), !enteredAddress.isEmpty else {
-            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "enterbitcoinaddress2"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+        guard let typedAddress = self.toTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines), !typedAddress.isEmpty else {
+            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "pleaseenteraddressorinvoice"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
         
         // Check for any lightning address.
-        if enteredAddress.lowercased().hasPrefix("lnurl") || enteredAddress.lowercased().isValidEmail()
-            || enteredAddress.bolt11Invoice() != nil || enteredAddress.bolt12Offer() != nil {
+        if typedAddress.lowercased().hasPrefix("lnurl") || typedAddress.lowercased().isValidEmail()
+            || typedAddress.bolt11Invoice() != nil || typedAddress.bolt12Offer() != nil {
             self.onchainOrLightning = .lightning
             self.updateLabels()
             self.checkSendLightning()
             return
         }
+        
+        // A typed address is sent and shown as a scanned one is.
+        guard let enteredAddress = typedAddress.asBitcoinAddress() else {
+            self.showAlert(title: Language.getWord(withID: "nobitcoinaddressfound"), message: Language.getWord(withID: "pleasescan"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            return
+        }
+        if enteredAddress != typedAddress { self.toTextField.text = enteredAddress }
         
         // A genuine onchain send is never an LNURL payment: drop any LNURL state left over.
         self.pendingLnurlInvoice = nil
@@ -37,14 +44,14 @@ extension SendViewController {
         
         // Check amount.
         guard let enteredAmount = self.amountTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines), !enteredAmount.isEmpty else {
-            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "enteramount"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "pleaseenteramount"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
         
         // Convert the entered amount to satoshis.
         guard var enteredSatoshis = self.getSatoshisFrom(enteredAmount: enteredAmount) else { return }
         guard enteredSatoshis > 0 else {
-            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "enteramount"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "pleaseenteramount"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
         
