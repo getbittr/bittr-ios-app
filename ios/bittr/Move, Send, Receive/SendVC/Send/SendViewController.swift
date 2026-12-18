@@ -388,8 +388,8 @@ class SendViewController: UIViewController, UITextFieldDelegate, UITextViewDeleg
         }
         
         // Pending LNURL data only belongs to the LNURL it came from.
-        let enteredCode = (self.toTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if self.pendingLNURLSource != enteredCode {
+        let enteredCode = (self.toTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if self.pendingLNURLSource != (enteredCode.lud17URL() != nil ? enteredCode : enteredCode.lowercased()) {
             self.clearPendingLnurlState()
         }
         

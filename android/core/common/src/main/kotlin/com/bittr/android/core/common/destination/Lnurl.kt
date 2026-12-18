@@ -39,6 +39,8 @@ internal object Lnurl {
         val target: LnurlTarget,
     )
 
+    private val LUD17_SCHEMES = listOf("lnurlp://", "lnurlw://")
+
     private val EMAIL = Regex("[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,64}")
 
     fun isLightningAddress(component: String): Boolean = EMAIL.matches(component)
@@ -81,6 +83,12 @@ internal object Lnurl {
             carriesAuthChallenge(raw) -> {
                 normalised = raw
                 url = raw
+            }
+
+            // LUD-17: the same link over https, its case kept.
+            LUD17_SCHEMES.any { raw.startsWith(it, ignoreCase = true) } -> {
+                normalised = raw
+                url = "https://" + raw.substringAfter("://")
             }
 
             raw.startsWith("lnurl", ignoreCase = true) -> {
