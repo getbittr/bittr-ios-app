@@ -18,6 +18,10 @@ internal object SendStrings {
     const val SCAN = "Scan"
     /** `sendvcpaste`. */
     const val PASTE = "Paste"
+    /** `sendvcnfc`. */
+    const val NFC = "NFC"
+    /** `sendvcnfcmessage`, for a phone rather than an iPhone. */
+    const val NFC_MESSAGE = "Hold your phone near the payment tag."
     const val REGULAR = "Regular"
     const val INSTANT = "Instant"
     const val NEXT = "Next"
@@ -74,6 +78,12 @@ internal object SendStrings {
             "address or lightning invoice."
     const val INVALID_PAYMENT_LINK =
         "This payment link isn't valid, so bittr won't use it. Please ask the recipient for a new one."
+    const val NFC_NOT_SUPPORTED = "NFC not supported"
+    const val NFC_NOT_AVAILABLE = "Your device can't read NFC tags. Please scan the QR code or paste the code instead."
+    /** Android only: NFC can be switched off. */
+    const val NFC_OFF = "NFC is off"
+    const val NFC_NO_CODE = "We couldn't read a payment code from this tag."
+    const val NFC_OFF_MESSAGE = "Please turn on NFC in your device's settings, or scan the QR code or paste the code instead."
     const val SYNCING = "Syncing"
     const val AWAITING_BDK_SYNC = "To send a regular transaction, please wait a moment while we sync your wallet."
     /** `onchainsyncfailedtitle`. */
