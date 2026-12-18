@@ -44,7 +44,7 @@ extension SendViewController {
         
         // Check for LNURL
         if enteredInvoice.lowercased().isValidEmail() || enteredInvoice.lowercased().hasPrefix("lnurl") {
-            self.handleLNURL(code: enteredInvoice.lowercased())
+            self.handleLNURL(code: enteredInvoice.lud17URL() != nil ? enteredInvoice : enteredInvoice.lowercased())
             return
         }
         

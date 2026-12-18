@@ -192,7 +192,8 @@ extension String {
         if single.isValidInvoice() {
             paymentCode.lightningInvoice = single
         } else if single.isValidEmail() || single.hasPrefix("lnurl") {
-            paymentCode.lnurl = single
+            // A LUD-17 link keeps its case, as its path can need it.
+            paymentCode.lnurl = single.lud17URL() != nil ? String(code.suffix(single.count)) : single
         } else if single.hasPrefix("https://") || single.hasPrefix("http://"), let lnurl = URLComponents(string: single)?.queryItems?.first(where: { $0.name == "lightning" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), lnurl.hasPrefix("lnurl") {
             // LUD-01's fallback: a web link that carries its LNURL in a lightning parameter.
             paymentCode.lnurl = lnurl
@@ -227,6 +228,12 @@ extension String {
         // If invalid, then verify lowercased address.
         guard self.rangeOfCharacter(from: .lowercaseLetters) == nil else { return nil }
         return self.lowercased().isValidBitcoinAddress() ? self.lowercased() : nil
+    }
+    
+    // LUD-17: lnurlp:// and lnurlw:// stand for the same link over https.
+    func lud17URL() -> String? {
+        guard let scheme = ["lnurlp://", "lnurlw://"].first(where: { self.lowercased().hasPrefix($0) }) else { return nil }
+        return "https://" + self.dropFirst(scheme.count)
     }
     
     func isValidBitcoinAddress() -> Bool {

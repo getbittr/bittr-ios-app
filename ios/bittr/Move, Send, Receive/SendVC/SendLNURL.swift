@@ -134,6 +134,8 @@ extension UIViewController {
             decodedOrConstructedURL = "https://\(urlDomain)/.well-known/lnurlp/\(urlUsername)"
         } else if code.contains("tag=login&k1") {
             decodedOrConstructedURL = code
+        } else if let lud17URL = code.lud17URL() {
+            decodedOrConstructedURL = lud17URL
         } else {
             do {
                 decodedOrConstructedURL = try LNURLDecoder.decode(lnurl: code)
