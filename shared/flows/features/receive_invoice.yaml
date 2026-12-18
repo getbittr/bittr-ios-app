@@ -88,13 +88,13 @@ appId: ${APP_ID}
     id: "home.sendButton"
 - runFlow: ../helpers/paste_into_send.yaml
 
-# Pasting a lightning invoice switches the type to lightning: the "to" label
-# reads "Invoice and amount", the invoice lands in the field, and because this
+# Pasting a lightning invoice switches the type to lightning: the field's title
+# reads "Invoice", the invoice lands in the field, and because this
 # is a zero-amount invoice no amount is set.
 # Maestro matches `text` as a full-string regex, so wrap partial matches in .*
 - assertVisible:
     id: "send.toLabel"
-    text: "Invoice and amount"
+    text: "Invoice"
 - assertVisible:
     id: "send.toTextField"
     text: ".*lnbcrt.*"
@@ -161,7 +161,7 @@ appId: ${APP_ID}
 - runFlow: ../helpers/paste_into_send.yaml
 - assertVisible:
     id: "send.toLabel"
-    text: "Invoice and amount"
+    text: "Invoice"
 - assertVisible:
     id: "send.toTextField"
     text: ".*lnbcrt.*"

@@ -206,13 +206,12 @@ env:
     id: "alert.button.0"
     optional: true
 
-# Pasting an onchain address switches the type to Regular (onchain): the "to"
-# label flips from "Invoice and amount" to "Address and amount", the address
-# lands in the field, and no amount is set.
+# Pasting an onchain address switches the type to Regular (onchain): the field's
+# title reads "Address", the address lands in the field, and no amount is set.
 # Maestro matches `text` as a full-string regex, so wrap partial matches in .*
 - assertVisible:
     id: "send.toLabel"
-    text: "Address and amount"
+    text: "Address"
 - assertVisible:
     id: "send.toTextField"
     text: ".*bcrt1.*"
@@ -283,7 +282,7 @@ env:
     optional: true
 - assertVisible:
     id: "send.toLabel"
-    text: "Address and amount"
+    text: "Address"
 - assertVisible:
     id: "send.toTextField"
     text: ".*bcrt1.*"
@@ -401,7 +400,7 @@ env:
           optional: true
       - assertVisible:
           id: "send.toLabel"
-          text: "Invoice and amount"
+          text: "Invoice"
       - assertVisible:
           id: "send.toTextField"
           text: ".*lnbcrt.*"
@@ -409,6 +408,16 @@ env:
           id: "send.amountTextField"
           text: ".*[0-9].*"
       - takeScreenshot: shared/docs/screenshots/receive_onchain/07c_send_invoice_amount
+
+      # A combined QR shows the Regular / Instant switch. Its question mark
+      # explains the two (single Okay button) — close it.
+      - tapOn:
+          id: "send.switchQuestionButton"
+      - assertVisible:
+          id: "alert.button.0"
+      - takeScreenshot: shared/docs/screenshots/receive_onchain/07c_regular_instant_info
+      - tapOn:
+          id: "alert.button.0"
 
       # Switch to Regular (onchain): the stored onchain address from the unified
       # QR replaces the invoice, keeping the amount. A BDK rescan may surface a
@@ -424,7 +433,7 @@ env:
           timeout: 60000
       - assertVisible:
           id: "send.toLabel"
-          text: "Address and amount"
+          text: "Address"
       - assertVisible:
           id: "send.toTextField"
           text: ".*bcrt1.*"
