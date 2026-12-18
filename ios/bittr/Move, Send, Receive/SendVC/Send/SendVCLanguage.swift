@@ -11,15 +11,18 @@ extension SendViewController {
     
     func setWords() {
         
-        self.toLabel.text = Language.getWord(withID: "addressandamount")
-        self.toTextField.placeholder = Language.getWord(withID: "enteraddress")
+        self.toTextField.placeholderLabel.text = Language.getWord(withID: "enteraddressorinvoice")
         self.labelRegular.text = Language.getWord(withID: "regular")
         self.labelInstant.text = Language.getWord(withID: "instant")
-        self.amountTextField.placeholder = Language.getWord(withID: "enteramount")
         self.nextLabel.text = Language.getWord(withID: "next")
         
         self.stackLabelQR.text = Language.getWord(withID: "sendvcscan")
         self.stackLabelPaste.text = Language.getWord(withID: "sendvcpaste")
+        self.stackLabelNFC.text = Language.getWord(withID: "sendvcnfc")
+        self.qrButton.accessibilityLabel = self.stackLabelQR.text
+        self.pasteButton.accessibilityLabel = self.stackLabelPaste.text
+        self.nfcButton.accessibilityLabel = self.stackLabelNFC.text
+        self.nextButton.accessibilityLabel = self.nextLabel.text
         
     }
     
@@ -35,19 +38,19 @@ extension SendViewController {
         self.iconLightning.tintColor = Colors.getColor("blackorwhite")
         self.switchQuestionMark.tintColor = Colors.getColor("blackorwhite")
         
-        self.toLabel.textColor = Colors.getColor("blackoryellow")
         self.backgroundQR.backgroundColor = Colors.getColor("whiteorblue3")
         self.backgroundPaste.backgroundColor = Colors.getColor("whiteorblue3")
+        self.backgroundNFC.backgroundColor = Colors.getColor("whiteorblue3")
         self.stackLabelQR.textColor = Colors.getColor("blackorwhite")
         self.stackLabelPaste.textColor = Colors.getColor("blackorwhite")
+        self.stackLabelNFC.textColor = Colors.getColor("blackorwhite")
         self.stackImageQR.tintColor = Colors.getColor("blackorwhite")
         self.stackImagePaste.tintColor = Colors.getColor("blackorwhite")
+        self.stackImageNFC.tintColor = Colors.getColor("blackorwhite")
         self.toView.backgroundColor = Colors.getColor("white0.7orblue1")
-        self.toTextField.attributedPlaceholder = NSAttributedString(
-            string: Language.getWord(withID: "enteraddress"),
-            attributes: [NSAttributedString.Key.foregroundColor: Colors.getColor("grey2orwhite0.7")]
-        )
+        self.toTextField.placeholderLabel.textColor = Colors.getColor("black0.5orwhite0.5")
         self.toTextField.textColor = Colors.getColor("blackorwhite")
+        self.toTitle.textColor = Colors.getColor("blackoryellow")
         
         self.bdkSpinner.color = Colors.getColor("blackorwhite")
         self.availableAmount.textColor = Colors.getColor("blackorwhite")
@@ -57,7 +60,7 @@ extension SendViewController {
         self.amountView.backgroundColor = Colors.getColor("white0.7orblue1")
         self.amountTextField.attributedPlaceholder = NSAttributedString(
             string: Language.getWord(withID: "enteramount"),
-            attributes: [NSAttributedString.Key.foregroundColor: Colors.getColor("grey2orwhite0.7")]
+            attributes: [NSAttributedString.Key.foregroundColor: Colors.getColor("black0.5orwhite0.5")]
         )
         self.amountTextField.textColor = Colors.getColor("blackorwhite")
     }
@@ -70,7 +73,8 @@ extension SendViewController {
         
         // Text fields
         self.toTextField.delegate = self
-        (self.toTextField as? SendToTextField)?.onPaste = { [weak self] pasted in self?.pasteCode(pasted) }
+        self.toTextField.onPaste = { [weak self] pasted in self?.pasteCode(pasted) }
+        self.toTextField.onTextChange = { [weak self] in self?.updateVisibleRows() }
         self.toTextField.autocorrectionType = .no
         self.toTextField.autocapitalizationType = .none
         self.toTextField.smartQuotesType = .no
@@ -78,11 +82,12 @@ extension SendViewController {
         self.amountTextField.delegate = self
         self.amountTextField.inputAccessoryView = createAmountInputAccessoryView()
         
-        self.toLabel.accessibilityIdentifier = TestID.Send.toLabel
         self.toTextField.accessibilityIdentifier = TestID.Send.toTextField
+        self.toTitle.accessibilityIdentifier = TestID.Send.toLabel
         self.amountTextField.accessibilityIdentifier = TestID.Send.amountTextField
         self.pasteButton.accessibilityIdentifier = TestID.Send.pasteButton
         self.qrButton.accessibilityIdentifier = TestID.Send.scanButton
+        self.nfcButton.accessibilityIdentifier = TestID.Send.nfcButton
         self.regularButton.accessibilityIdentifier = TestID.Send.regularButton
         self.switchQuestionButton.accessibilityIdentifier = TestID.Send.switchQuestionButton
         self.btcButton.accessibilityIdentifier = TestID.Send.currencyButton
@@ -92,6 +97,11 @@ extension SendViewController {
         self.availableAmount.accessibilityIdentifier = TestID.Send.availableLabel
         self.availableQuestionButton.accessibilityIdentifier = TestID.Send.availableQuestionButton
         self.nextButton.accessibilityIdentifier = TestID.Send.nextButton
+        
+        // VoiceOver reads the field and the labelled buttons, not what lies over or under them.
+        for view: UIView in [self.toButton, self.backgroundButton, self.centerBackgroundButton, self.stackLabelQR, self.stackLabelPaste, self.stackLabelNFC, self.nextLabel] {
+            view.isAccessibilityElement = false
+        }
         
         // Button titles
         self.amountButton.setTitle("", for: .normal)
@@ -103,6 +113,7 @@ extension SendViewController {
         self.regularButton.setTitle("", for: .normal)
         self.instantButton.setTitle("", for: .normal)
         self.qrButton.setTitle("", for: .normal)
+        self.nfcButton.setTitle("", for: .normal)
         self.toButton.setTitle("", for: .normal)
         self.btcButton.setTitle("", for: .normal)
         self.availableQuestionButton.setTitle("", for: .normal)
@@ -115,6 +126,7 @@ extension SendViewController {
         self.nextView.layer.cornerRadius = 8
         self.backgroundQR.layer.cornerRadius = 8
         self.backgroundPaste.layer.cornerRadius = 8
+        self.backgroundNFC.layer.cornerRadius = 8
         self.btcView.layer.cornerRadius = 8
         self.viewRegular.layer.cornerRadius = 8
         self.viewInstant.layer.cornerRadius = 8
@@ -122,6 +134,7 @@ extension SendViewController {
         // Shadows
         self.backgroundQR.setShadow()
         self.backgroundPaste.setShadow()
+        self.backgroundNFC.setShadow()
         self.btcView.setShadow()
         self.yellowCard.setShadow()
         
@@ -173,7 +186,8 @@ extension SendViewController {
             self.checkContentViewHeight()
             
             // Scroll view up to text field.
-            var fieldFrame = self.scrollView.convert(self.amountTextField.bounds, from: self.amountTextField.superview)
+            let field: UIView = self.toTextField.isFirstResponder ? self.toTextField : self.amountTextField
+            var fieldFrame = self.scrollView.convert(field.bounds, from: field.superview)
             fieldFrame = fieldFrame.insetBy(dx: 0, dy: -25)
             self.scrollView.scrollRectToVisible(fieldFrame, animated: true)
         }

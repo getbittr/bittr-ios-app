@@ -211,6 +211,7 @@ object TestID {
         const val currencyButton = "send.currencyButton"
         const val currencyLabel = "send.currencyLabel"
         const val nextButton = "send.nextButton"
+        const val nfcButton = "send.nfcButton"
         const val pasteButton = "send.pasteButton"
         const val regularButton = "send.regularButton"
         const val scanButton = "send.scanButton"

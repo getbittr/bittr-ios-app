@@ -94,9 +94,10 @@ shared/flows/
                           the "Unavailable" state (QR hidden). Read-only; needs
                           an active channel for the More button. Uses
                           helpers/show_onchain_address.yaml + show_lnurl.yaml.
-    send_onchain.yaml     Onchain send end-to-end: open Send, switch to
-                          Regular, wait out the BDK sync spinner, enter an
-                          address and a 5 EUR amount, confirm on the Confirm
+    send_onchain.yaml     Onchain send end-to-end: open Send, check the
+                          scanner and NFC alerts, enter an address (which
+                          picks Regular), wait out the BDK sync spinner,
+                          enter a 5 EUR amount, confirm on the Confirm
                           screen (address + euro amount, fast fee), send,
                           mine 6 blocks, then open the new transaction from
                           the history table.

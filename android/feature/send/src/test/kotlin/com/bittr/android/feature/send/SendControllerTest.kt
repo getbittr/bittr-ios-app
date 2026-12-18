@@ -126,6 +126,7 @@ class SendControllerTest {
     @Test
     fun `a bitcoin amount drops spaces and refuses a minus or a second separator`() = runTest {
         val controller = SendController(FakeSource(), this)
+        controller.type(address)
         controller.onCurrencyButton()
         controller.onAlertButton(1) // Bitcoin
         controller.onAmountChange(" 0.000 01 ")
@@ -143,6 +144,7 @@ class SendControllerTest {
     @Test
     fun `a satoshi amount with a separator is refused, not read as more satoshis`() = runTest {
         val controller = SendController(FakeSource(), this)
+        controller.type(address)
         controller.onAmountChange("50 000")
         assertEquals("50000", controller.state.value.amountText)
 
@@ -535,7 +537,6 @@ class SendControllerTest {
         val effects = mutableListOf<SendEffect>()
         val collecting = launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
 
-        controller.onModeSelected(SendMode.Onchain)
         controller.type(address)
         controller.onAmountChange("300000")
         controller.onNext()
@@ -564,7 +565,6 @@ class SendControllerTest {
     @Test
     fun `a fiat amount to an address reaches the confirm page converted to sats`() = runTest {
         val controller = SendController(FakeSource(), this)
-        controller.onModeSelected(SendMode.Onchain)
         controller.type(address)
         controller.onCurrencyButton()
         controller.onAlertButton(3)
@@ -586,7 +586,6 @@ class SendControllerTest {
     @Test
     fun `an amount at the drain sends the maximum`() = runTest {
         val controller = SendController(FakeSource(), this)
-        controller.onModeSelected(SendMode.Onchain)
         controller.type(address)
         controller.onAmountChange("290000")
         controller.onNext()
@@ -605,10 +604,9 @@ class SendControllerTest {
         val source = FakeSource(walletUpdates = updates.receiveAsFlow())
         val controller = SendController(source, this)
         controller.start()
-        controller.onModeSelected(SendMode.Onchain)
+        controller.type(address)
         advanceUntilIdle()
         assertEquals(SendMath.availableLabel(290_000), controller.state.value.available)
-        controller.type(address)
         controller.onAmountChange("5000")
         controller.onNext()
         advanceUntilIdle()
@@ -681,7 +679,6 @@ class SendControllerTest {
 
         // Confirmed, then the app goes to the background: Send leaves composition and with it the
         // screen's collector, and the payment finishes with no one listening.
-        controller.onModeSelected(SendMode.Onchain)
         controller.type(address)
         controller.onAmountChange("5000")
         controller.onNext()
@@ -705,7 +702,6 @@ class SendControllerTest {
         val effects = mutableListOf<SendEffect>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
 
-        controller.onModeSelected(SendMode.Onchain)
         controller.type(address)
         controller.onAmountChange("5000")
         controller.onNext()
@@ -882,7 +878,6 @@ class SendControllerTest {
     fun `an on-chain check of input that changed meanwhile opens nothing`() = runTest {
         val source = FakeSource()
         val controller = SendController(source, this)
-        controller.onModeSelected(SendMode.Onchain)
         advanceUntilIdle()
         controller.onPaste(address)
         controller.onAvailableTapped()
@@ -974,7 +969,7 @@ class SendControllerTest {
     @Test
     fun `an earlier tap on Available doesn't empty the wallet to a code with its own amount`() = runTest {
         val controller = SendController(FakeSource(), this)
-        controller.onModeSelected(SendMode.Onchain)
+        controller.type(address)
         advanceUntilIdle()
         controller.onAvailableTapped()
         controller.onPaste("bitcoin:$address?amount=0.0001")
@@ -989,7 +984,7 @@ class SendControllerTest {
     @Test
     fun `an address without an amount keeps the tapped maximum`() = runTest {
         val controller = SendController(FakeSource(), this)
-        controller.onModeSelected(SendMode.Onchain)
+        controller.type(address)
         advanceUntilIdle()
         controller.onAvailableTapped()
         controller.onPaste(address)
@@ -1002,7 +997,6 @@ class SendControllerTest {
     @Test
     fun `an amount above the maximum says how much less to send`() = runTest {
         val controller = SendController(FakeSource(), this)
-        controller.onModeSelected(SendMode.Onchain)
         controller.type(address)
         controller.onAmountChange("291500")
         controller.onNext()
@@ -1056,11 +1050,11 @@ class SendControllerTest {
                 advanceUntilIdle()
             },
         )) {
-            controller.onModeSelected(SendMode.Lightning)
             controller.onPaste(combined)
             change()
+            val changed = controller.state.value.toText
             controller.onModeSelected(SendMode.Onchain)
-            assertEquals("", controller.state.value.toText)
+            assertEquals(changed, controller.state.value.toText)
         }
         advanceUntilIdle()
     }
@@ -1071,7 +1065,6 @@ class SendControllerTest {
         assertTrue(controller.onToChange(address))
         assertEquals(SendMode.Onchain, controller.state.value.mode)
 
-        controller.onModeSelected(SendMode.Lightning)
         assertTrue(controller.onToChange("bitcoin:$address?lightning=$invoice150Sats"))
         assertEquals(invoice150Sats, controller.state.value.toText)
         assertEquals("150", controller.state.value.amountText)
@@ -1079,8 +1072,10 @@ class SendControllerTest {
         controller.onModeSelected(SendMode.Onchain)
         assertEquals(address, controller.state.value.toText)
         controller.onModeSelected(SendMode.Lightning)
+        assertEquals(invoice150Sats, controller.state.value.toText)
         controller.type(address)
-        assertEquals(SendMode.Lightning, controller.state.value.mode)
+        assertEquals(address, controller.state.value.toText)
+        assertEquals(SendMode.Onchain, controller.state.value.mode)
         advanceUntilIdle()
     }
 
@@ -1095,7 +1090,6 @@ class SendControllerTest {
         assertEquals(address, controller.state.value.toText)
         assertEquals("", controller.state.value.amountText)
 
-        controller.onModeSelected(SendMode.Lightning)
         controller.type("to ")
         assertTrue(controller.onToChange("to $invoice150Sats"))
         assertEquals(invoice150Sats, controller.state.value.toText)
@@ -1154,6 +1148,116 @@ class SendControllerTest {
         controller.onModeSelected(SendMode.Onchain)
         assertEquals(address, controller.state.value.toText)
         assertEquals("150", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `an invoice's own amount is filled in and can't be changed`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onAmountChange("5")
+        controller.type(invoice150Sats)
+        assertEquals("150", controller.state.value.amountText)
+
+        controller.onAmountChange("7")
+        assertEquals("150", controller.state.value.amountText)
+        controller.onCurrencyButton()
+        assertEquals(SendStrings.INVOICE, controller.state.value.alert?.title)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `an NFC tag's payment code is handled as Paste, once`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onNfcTapped(supported = false, enabled = false)
+        assertEquals(SendStrings.NFC_NOT_AVAILABLE, controller.state.value.alert?.message)
+        controller.onAlertButton(0)
+
+        controller.onNfcTapped(supported = true, enabled = true)
+        assertTrue(controller.state.value.nfcReading)
+        controller.onNfcCodes(listOf("https://example.com", address))
+        assertEquals(address, controller.state.value.toText)
+        assertEquals(null, controller.state.value.alert)
+        assertEquals(false, controller.state.value.nfcReading)
+
+        controller.onNfcCodes(listOf(invoice150Sats))
+        assertEquals(address, controller.state.value.toText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a tag without a payment code keeps what was entered`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.type(address)
+        controller.onAmountChange("5000")
+        for (codes in listOf(emptyList(), listOf("https://example.com"))) {
+            controller.onNfcTapped(supported = true, enabled = true)
+            controller.onNfcCodes(codes)
+            assertEquals(SendStrings.NFC_NO_CODE, controller.state.value.alert?.message)
+            assertEquals(false, controller.state.value.nfcReading)
+            assertEquals(address, controller.state.value.toText)
+            assertEquals("5000", controller.state.value.amountText)
+            controller.onAlertButton(0)
+        }
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `an upper-case address is sent and shown lower-cased`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onPaste(address.uppercase())
+        assertEquals(address, controller.state.value.toText)
+
+        controller.type(address.uppercase())
+        controller.onAmountChange("5000")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(address, controller.state.value.toText)
+        assertEquals(address, controller.state.value.confirm!!.addressOrInvoice)
+    }
+
+    @Test
+    fun `Next on text that isn't a code asks for an address, not the hidden amount`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.type(address)
+        controller.onAmountChange("1,5")
+        controller.type(address.dropLast(1))
+        assertTrue(!controller.state.value.showsAmount)
+
+        controller.onNext()
+        assertEquals(SendStrings.PLEASE_SCAN, controller.state.value.alert?.message)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a typed code that changes onchain or lightning drops send all`() = runTest {
+        val source = FakeSource()
+        val controller = SendController(source, this)
+        controller.type(address)
+        advanceUntilIdle()
+        controller.onAvailableTapped()
+        controller.type(lightningAddress)
+        assertEquals(SendMode.Lightning, controller.state.value.mode)
+        source.drainSendable = 390_000
+        controller.type(address)
+        advanceUntilIdle()
+        assertEquals("290000", controller.state.value.amountText)
+
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(290_000L, controller.state.value.confirm!!.amountSats)
+        assertEquals(false, controller.state.value.confirm!!.sendingMaximum)
+    }
+
+    @Test
+    fun `Regular and Instant do nothing once the combined QR is gone`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
+        controller.onToChange(controller.state.value.toText.dropLast(1))
+
+        val before = controller.state.value
+        controller.onModeSelected(if (before.mode == SendMode.Onchain) SendMode.Lightning else SendMode.Onchain)
+        assertEquals(before.toText, controller.state.value.toText)
+        assertEquals(before.mode, controller.state.value.mode)
         advanceUntilIdle()
     }
 

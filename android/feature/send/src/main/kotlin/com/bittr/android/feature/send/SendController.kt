@@ -1,6 +1,7 @@
 package com.bittr.android.feature.send
 
 import com.bittr.android.core.common.TestID
+import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.common.destination.DestinationParser
 import com.bittr.android.core.common.destination.LnurlTarget
@@ -110,6 +111,7 @@ data class ConfirmState(
 
 /** Everything the Send screen draws. */
 data class SendUiState(
+    val network: BitcoinNetwork,
     val mode: SendMode = SendMode.Lightning,
     val toText: String = "",
     val amountText: String = "",
@@ -124,7 +126,36 @@ data class SendUiState(
     val lnurlLoading: Boolean = false,
     /** Bumped when the amount field should take focus — a pay request with a range. */
     val focusAmountRequests: Int = 0,
+    /** A combined QR's address and invoice are both at hand, for Regular and Instant. */
+    val combinedQr: Boolean = false,
+    /** Waiting for an NFC tag, while its prompt shows. */
+    val nfcReading: Boolean = false,
 ) {
+    private val code: Destination by lazy { DestinationParser.parse(toText, network) }
+
+    val showsAmount: Boolean
+        get() = code is Destination.OnChain || code is Destination.Lightning || code is Destination.Lnurl
+
+    val showsSwitch: Boolean get() = showsAmount && combinedQr
+
+    val toTitle: String get() = if (mode == SendMode.Onchain) SendStrings.ADDRESS else SendStrings.INVOICE
+
+    /** An invoice that carries an amount is paid for exactly that amount. */
+    val invoiceAmountSats: Long?
+        get() = (code as? Destination.Lightning)?.amountSats?.takeIf { mode == SendMode.Lightning }
+
+    /** As on Confirm: an address shows whole, an invoice or LNURL in three lines, and a lightning address as typed. */
+    val groupedLines: Int?
+        get() {
+            val entered = toText.trim()
+            return when (val code = code) {
+                is Destination.OnChain -> Int.MAX_VALUE.takeIf { code.address == entered }
+                is Destination.Lightning -> 3.takeIf { code.invoice == entered.lowercase() }
+                is Destination.Lnurl -> 3.takeIf { code.raw == entered.lowercase() && '@' !in entered }
+                else -> null
+            }
+        }
+
     /** `btcLabel`. */
     val currencyLabel: String
         get() = when (currency) {
@@ -132,11 +163,6 @@ data class SendUiState(
             AmountCurrency.Bitcoin -> SendStrings.BTC_LABEL
             AmountCurrency.Fiat -> fiatCode
         }
-
-    /** `toLabel`: "Address and amount" or "Invoice and amount". */
-    val toLabel: String get() = if (mode == SendMode.Onchain) SendStrings.ADDRESS_AND_AMOUNT else SendStrings.INVOICE_AND_AMOUNT
-
-    val toPlaceholder: String get() = if (mode == SendMode.Onchain) SendStrings.ENTER_BITCOIN_ADDRESS else SendStrings.ENTER_INVOICE
 }
 
 /**
@@ -162,7 +188,7 @@ class SendController(
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
 
-    private val _state = MutableStateFlow(SendUiState(fiatCode = source.fiatCurrency().code))
+    private val _state = MutableStateFlow(SendUiState(network = source.network, fiatCode = source.fiatCurrency().code))
     val state: StateFlow<SendUiState> = _state.asStateFlow()
 
     // A queue, not a broadcast: the screen's collector stops while the app is in the background —
@@ -179,6 +205,11 @@ class SendController(
     /** The amount the app itself last put in the amount field. */
     private var filledInAmount: String? = null
     private var bitcoinQr = ""
+        set(value) {
+            field = value
+            _state.update { it.copy(combinedQr = value.isNotEmpty()) }
+        }
+    private var bitcoinQrInvoice = ""
     private var toTextIsTyped = false
     private var fees: FeeEstimates? = null
     private var availableJob: Job? = null
@@ -217,18 +248,17 @@ class SendController(
 
     // ---- The send page. ----
 
-    /** `switchTapped`. The type that's already selected keeps what was entered. */
+    /**
+     * `switchTapped`, which only shows for a combined QR: the field swaps between its address and
+     * invoice. The type that's already selected keeps what was entered.
+     */
     fun onModeSelected(mode: SendMode) {
-        if (mode == _state.value.mode) return
+        if (mode == _state.value.mode || !_state.value.combinedQr) return
         clearPendingLnurl()
-        if (mode == SendMode.Onchain && bitcoinQr.isNotEmpty()) {
-            val address = bitcoinQr
-            bitcoinQr = ""
-            _state.update { it.copy(toText = address) }
-        } else {
-            resetFields()
-        }
-        _state.update { it.copy(mode = mode) }
+        didTapAvailable = false
+        val code = if (mode == SendMode.Onchain) bitcoinQr else bitcoinQrInvoice
+        _state.update { it.copy(mode = mode, toText = code) }
+        lockInvoiceAmount()
         refreshAvailable()
     }
 
@@ -239,6 +269,7 @@ class SendController(
     fun onToChange(text: String): Boolean {
         clearPendingLnurl()
         bitcoinQr = ""
+        bitcoinQrInvoice = ""
         val earlier = _state.value.toText
         val kept = earlier.commonPrefixWith(text).length
         val inserted = text.substring(kept, text.length - earlier.drop(kept).commonSuffixWith(text.drop(kept)).length)
@@ -253,11 +284,22 @@ class SendController(
             }
         }
         toTextIsTyped = true
-        _state.update { it.copy(toText = text) }
+        // A typed code decides between onchain and lightning, as the switch only shows for a combined QR.
+        val typedMode = when (DestinationParser.parse(text, source.network)) {
+            is Destination.Lightning, is Destination.Lnurl -> SendMode.Lightning
+            is Destination.OnChain -> SendMode.Onchain
+            else -> null
+        }
+        val modeChanges = typedMode != null && typedMode != _state.value.mode
+        if (modeChanges) didTapAvailable = false
+        _state.update { it.copy(toText = text, mode = typedMode ?: it.mode) }
+        lockInvoiceAmount()
+        if (modeChanges) refreshAvailable()
         return false
     }
 
     fun onAmountChange(text: String) {
+        if (_state.value.invoiceAmountSats != null) return
         didTapAvailable = false
         // Spaces go: the keyboards offer them and no amount uses them. Anything else stays — a
         // separator in satoshis, a `-` or a second separator — for Next to refuse with an
@@ -266,9 +308,9 @@ class SendController(
     }
 
     /**
-     * `textFieldShouldReturn` for the address field: a recognised code is handled as the Paste
-     * button handles it, then an invoice with an amount goes straight on, an LNURL is under way
-     * and anything else moves to the amount. Returns whether to focus the amount.
+     * `confirmEnteredCode`, the address field's return key: a recognised code is handled as the
+     * Paste button handles it, then an invoice with an amount goes straight on, an LNURL is under
+     * way and an address or other invoice moves to the amount. Returns whether to focus the amount.
      */
     fun onToReturn(): Boolean {
         val entered = _state.value.toText.trim()
@@ -279,7 +321,7 @@ class SendController(
             handleLnurl(entered, null, LnurlSource.ManualEntry)
             return false
         }
-        if (destination == Destination.Unrecognised) return true
+        if (destination == Destination.Unrecognised) return false
         if (toTextIsTyped) onDestination(destination, entered, LnurlSource.ManualEntry)
         return when (val handled = DestinationParser.parse(_state.value.toText, source.network)) {
             is Destination.Lightning -> if (handled.amountSats != null) {
@@ -295,6 +337,7 @@ class SendController(
 
     /** `availableButtonTapped`: fill in the most that can be sent. */
     fun onAvailableTapped() {
+        if (invoiceAmountIsFixed()) return
         val onchain = _state.value.mode == SendMode.Onchain
         val sats = if (onchain) {
             maxSendableOnchainSats ?: maxOf(source.onchainSpendableSats(), 0L)
@@ -305,7 +348,17 @@ class SendController(
     }
 
     /** `btcButtonTapped`: Cancel, Bitcoin, Satoshis, the fiat symbol. */
-    fun onCurrencyButton() = raise(
+    fun onCurrencyButton() {
+        if (invoiceAmountIsFixed()) return
+        raise(currencyAlert())
+    }
+
+    /** `amountButtonTapped` while an invoice fixes the amount. */
+    fun onFixedAmountTapped() {
+        invoiceAmountIsFixed()
+    }
+
+    private fun currencyAlert() =
         SendAlert(
             title = SendStrings.SELECT_CURRENCY,
             message = SendStrings.SELECT_CURRENCY_MESSAGE,
@@ -315,8 +368,7 @@ class SendController(
                 SendAlertButton(SendStrings.SATOSHIS) { selectCurrency(AmountCurrency.Satoshis) },
                 SendAlertButton(source.fiatCurrency().symbol) { selectCurrency(AmountCurrency.Fiat) },
             ),
-        ),
-    )
+        )
 
     /** `switchQuestionTapped`. */
     fun onSwitchQuestion() = raise(okay(SendStrings.TRANSACTION_TYPE, SendStrings.TRANSACTION_TYPE_3))
@@ -337,6 +389,27 @@ class SendController(
     /** `toPasteButtonTapped`. */
     fun onPaste(text: String?) {
         if (text != null) onDestination(DestinationParser.parse(text, source.network), text.trim(), LnurlSource.ManualEntry)
+    }
+
+    /** `didTapNFC`: the prompt while the reader waits for a tag, or why it can't. */
+    fun onNfcTapped(supported: Boolean, enabled: Boolean) {
+        when {
+            !supported -> raise(okay(SendStrings.NFC_NOT_SUPPORTED, SendStrings.NFC_NOT_AVAILABLE))
+            !enabled -> raise(okay(SendStrings.NFC_OFF, SendStrings.NFC_OFF_MESSAGE))
+            else -> {
+                raise(SendAlert(SendStrings.NFC, SendStrings.NFC_MESSAGE, listOf(SendAlertButton(SendStrings.CANCEL))))
+                _state.update { it.copy(nfcReading = true) }
+            }
+        }
+    }
+
+    /** `readerSession(_:didDetectNDEFs:)`: one tag, a record that is a payment code first, handled as Paste. */
+    fun onNfcCodes(codes: List<String>) {
+        if (!_state.value.nfcReading) return
+        val code = codes.firstOrNull { DestinationParser.parse(it, source.network) != Destination.Unrecognised }
+            ?: return raise(okay(SendStrings.OOPS, SendStrings.NFC_NO_CODE))
+        _state.update { it.copy(nfcReading = false, alert = null) }
+        onPaste(code)
     }
 
     /**
@@ -375,7 +448,10 @@ class SendController(
                 }
                 _state.update { it.copy(toText = destination.invoice, mode = SendMode.Lightning) }
                 if (amount != null) fillInAmount(amount.toString())
-                if (fallback != null) bitcoinQr = fallback.address
+                if (fallback != null) {
+                    bitcoinQr = fallback.address
+                    bitcoinQrInvoice = destination.invoice
+                }
             }
             is Destination.OnChain -> {
                 _state.update { it.copy(toText = destination.address, mode = SendMode.Onchain) }
@@ -404,7 +480,7 @@ class SendController(
     /** `nextButtonTapped`, and the amount field's Done. */
     fun onNext() {
         if (_state.value.nextLoading || _state.value.lnurlLoading) return
-        if (!SendMath.isWellFormedAmount(_state.value.amountText, _state.value.currency)) {
+        if (_state.value.showsAmount && !SendMath.isWellFormedAmount(_state.value.amountText, _state.value.currency)) {
             return raise(okay(SendStrings.OOPS, SendStrings.ENTER_VALID_AMOUNT))
         }
         // Pending LNURL data only belongs to the LNURL it came from.
@@ -468,14 +544,14 @@ class SendController(
     /** A button on the current alert, by position. */
     fun onAlertButton(position: Int) {
         val button = _state.value.alert?.buttons?.getOrNull(position) ?: return
-        _state.update { it.copy(alert = null) }
+        _state.update { it.copy(alert = null, nfcReading = false) }
         button.onTap()
     }
 
     /** A button on an alert with a text field, with what was typed into it. */
     fun onAlertText(position: Int, text: String) {
         val button = _state.value.alert?.buttons?.getOrNull(position) ?: return
-        _state.update { it.copy(alert = null) }
+        _state.update { it.copy(alert = null, nfcReading = false) }
         button.onText?.invoke(text) ?: button.onTap()
     }
 
@@ -505,6 +581,7 @@ class SendController(
     private fun forgetEarlierCode() {
         clearPendingLnurl()
         bitcoinQr = ""
+        bitcoinQrInvoice = ""
         toTextIsTyped = false
         didTapAvailable = false
         _state.update { if (it.amountText == filledInAmount) it.copy(amountText = "") else it }
@@ -524,7 +601,21 @@ class SendController(
     private fun resetFields() {
         didTapAvailable = false
         bitcoinQr = ""
+        bitcoinQrInvoice = ""
         _state.update { it.copy(toText = "", amountText = "") }
+    }
+
+    /** `updateAmountLock`: an invoice's own amount, in satoshis. */
+    private fun lockInvoiceAmount() {
+        val sats = _state.value.invoiceAmountSats ?: return
+        if (_state.value.amountText != sats.toString() || _state.value.currency != AmountCurrency.Satoshis) fillInAmount(sats.toString())
+    }
+
+    /** `showInvoiceAmountFixed`, when an invoice fixes the amount. */
+    private fun invoiceAmountIsFixed(): Boolean {
+        val sats = _state.value.invoiceAmountSats ?: return false
+        raise(okay(SendStrings.INVOICE, SendStrings.INVOICE_AMOUNT_FIXED.replace("<amount>", SendMath.group(sats))))
+        return true
     }
 
     /** `setSendAllLabel`. */
@@ -560,6 +651,7 @@ class SendController(
                 available = SendMath.availableLabel(0),
                 availableLoading = true,
                 alert = if (quiet) it.alert else okay(SendStrings.SYNCING, SendStrings.AWAITING_BDK_SYNC),
+                nfcReading = quiet && it.nfcReading,
             )
         }
         if (readinessJob?.isActive == true) return
@@ -568,7 +660,7 @@ class SendController(
                 if (_state.value.mode == SendMode.Onchain) refreshAvailable(quiet = true)
             } else {
                 _state.update {
-                    it.copy(availableLoading = false, alert = okay(SendStrings.ONCHAIN_SYNC_FAILED_TITLE, SendStrings.ONCHAIN_SYNC_FAILED))
+                    it.copy(availableLoading = false, alert = okay(SendStrings.ONCHAIN_SYNC_FAILED_TITLE, SendStrings.ONCHAIN_SYNC_FAILED), nfcReading = false)
                 }
             }
         }
@@ -576,9 +668,15 @@ class SendController(
 
     /** `checkSendOnchain`. */
     private fun checkOnchain() {
+        // A typed address is sent and shown as a scanned one is.
+        val typed = _state.value.toText.trim()
+        val normalised = (DestinationParser.parse(typed, source.network) as? Destination.OnChain)?.address
+        if (normalised != null && normalised != typed && normalised.equals(typed, ignoreCase = true)) {
+            _state.update { it.copy(toText = normalised) }
+        }
         val snapshot = _state.value
         val address = snapshot.toText.trim()
-        if (address.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_BITCOIN_ADDRESS_2))
+        if (address.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.PLEASE_ENTER_ADDRESS_OR_INVOICE))
 
         val parsed = DestinationParser.parse(address, source.network)
         if (SendMath.isLnurl(address) || parsed is Destination.Lightning || parsed is Destination.Lnurl) {
@@ -587,8 +685,13 @@ class SendController(
             checkLightning()
             return
         }
+        when (parsed) {
+            is Destination.OnChain -> Unit
+            Destination.UnsupportedLink, Destination.InvalidLink -> return raise(refusedLink(parsed))
+            else -> return raise(okay(SendStrings.NO_BITCOIN_ADDRESS_FOUND, SendStrings.PLEASE_SCAN))
+        }
 
-        if (snapshot.amountText.isBlank()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
+        if (snapshot.amountText.isBlank()) return raise(okay(SendStrings.OOPS, SendStrings.PLEASE_ENTER_AMOUNT))
 
         val tappedAvailable = didTapAvailable
         _state.update { it.copy(nextLoading = true) }
@@ -598,7 +701,7 @@ class SendController(
             val price = pricePerBitcoin(isRequired = snapshot.currency == AmountCurrency.Fiat)
             var sats = SendMath.parseSats(snapshot.amountText, snapshot.currency, price)
             if (sats == null) return@launch stop(conversionProblem(snapshot.amountText, snapshot.currency, price))
-            if (sats <= 0) return@launch stop(okay(SendStrings.OOPS, SendStrings.ENTER_AMOUNT))
+            if (sats <= 0) return@launch stop(okay(SendStrings.OOPS, SendStrings.PLEASE_ENTER_AMOUNT))
             val spendable = source.onchainSpendableSats()
             if (sats > spendable) {
                 // `checkSendOnchain`: offer Swap & Pay when Lightning could cover it instead.
@@ -676,7 +779,7 @@ class SendController(
     private fun checkLightning() {
         val snapshot = _state.value
         val entered = snapshot.toText.trim()
-        if (entered.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.ENTER_INVOICE))
+        if (entered.isEmpty()) return raise(okay(SendStrings.OOPS, SendStrings.PLEASE_ENTER_ADDRESS_OR_INVOICE))
 
         val destination = DestinationParser.parse(entered, source.network)
         if (destination is Destination.Lnurl || SendMath.isLnurl(entered)) {
@@ -1236,10 +1339,10 @@ class SendController(
     }
 
     private fun stopNext(alert: SendAlert? = null) {
-        _state.update { it.copy(nextLoading = false, alert = alert ?: it.alert) }
+        _state.update { it.copy(nextLoading = false, alert = alert ?: it.alert, nfcReading = it.nfcReading && alert == null) }
     }
 
-    private fun raise(alert: SendAlert) = _state.update { it.copy(alert = alert) }
+    private fun raise(alert: SendAlert) = _state.update { it.copy(alert = alert, nfcReading = false) }
 
     private fun okay(title: String, message: String) = SendAlert(title, message, listOf(SendAlertButton(SendStrings.OKAY)))
 

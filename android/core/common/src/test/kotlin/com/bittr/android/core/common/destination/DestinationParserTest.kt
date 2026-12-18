@@ -423,6 +423,15 @@ class DestinationParserTest {
     }
 
     @Test
+    fun `an LUD-17 link is the same link over https, its case kept`() {
+        for (scheme in listOf("lnurlp", "LNURLW")) {
+            val parsed = DestinationParser.parse("$scheme://pay.example.com/lnurl/AbC1", network) as Destination.Lnurl
+            assertEquals("$scheme://pay.example.com/lnurl/AbC1", parsed.raw)
+            assertEquals(LnurlTarget.Service("https://pay.example.com/lnurl/AbC1"), parsed.target)
+        }
+    }
+
+    @Test
     fun `nothing usable is Unrecognised rather than a null`() {
         // The caller has to show "no bitcoin address found" — iOS's else branch. An
         // optional would invite a `?.let` that shows the user nothing at all.

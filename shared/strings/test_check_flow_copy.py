@@ -29,7 +29,7 @@ SWIFT = "ios/bittr/Language.swift"
 LOCK = "shared/strings/copy-lock.json"
 # Locked copy with exactly one key and no `literals`, so a mutation of it has a
 # single unambiguous expected failure.
-SIMPLE = ("Invoice and amount", "invoiceandamount", "Invoice and amount")
+SIMPLE = ("Invoice", "invoice", "Invoice")
 
 
 def build() -> Path:

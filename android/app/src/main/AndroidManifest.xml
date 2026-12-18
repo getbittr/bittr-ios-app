@@ -75,6 +75,10 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Send reads a payment code from an NFC tag; without NFC its card explains so. -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
     <!--
         Declared once, above. Two identical <uses-permission> elements stood here
         until BIT-41: one arrived with the Wave 1 screens and one with the WebView
