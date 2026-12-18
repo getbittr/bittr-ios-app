@@ -9,11 +9,9 @@ internal object SendStrings {
     /** `sendbitcoin`. */
     const val SEND_BITCOIN = "send bitcoin"
     const val YOU_CAN_SEND = "You can send <amount> satoshis."
-    const val ADDRESS_AND_AMOUNT = "Address and amount"
-    const val INVOICE_AND_AMOUNT = "Invoice and amount"
-    const val ENTER_BITCOIN_ADDRESS = "Enter bitcoin address"
-    const val ENTER_BITCOIN_ADDRESS_2 = "Please enter a bitcoin address."
-    const val ENTER_INVOICE = "Enter lightning address or invoice"
+    const val PLEASE_ENTER_ADDRESS_OR_INVOICE = "Please enter an address or invoice."
+    const val ENTER_ADDRESS_OR_INVOICE = "Enter address or invoice"
+    const val PLEASE_ENTER_AMOUNT = "Please enter an amount."
     const val ENTER_AMOUNT = "Enter amount"
     const val ENTER_VALID_AMOUNT = "Please enter a valid amount."
     /** `sendvcscan`. */
@@ -90,6 +88,7 @@ internal object SendStrings {
         "We couldn't fetch the latest conversion rates. Please enter the amount in bitcoin or satoshis."
     const val CANNOT_PROCEED = "We couldn't proceed to the next step"
     const val AMOUNT_MISSING = "Please enter the amount of satoshis you'd like to send."
+    const val INVOICE_AMOUNT_FIXED = "This invoice is for the amount of <b><amount> satoshis</b>. The amount cannot be changed."
     const val BOLT12_NOT_SUPPORTED =
         "This type of lightning payment isn't supported yet. Please use a lightning invoice or address instead."
     const val INVALID_INVOICE_2 = "The following is not a valid invoice.\n\n<invoice>"
