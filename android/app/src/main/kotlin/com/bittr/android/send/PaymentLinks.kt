@@ -9,6 +9,7 @@ import com.bittr.android.core.wallet.WalletOverviewSource
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.push.PushCoordinator
+import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -44,6 +45,7 @@ class PaymentLinks(
     private val walletState: StateFlow<WalletState>,
     private val overview: StateFlow<WalletOverview>,
     incomingPaymentUnderWay: Flow<Boolean> = flowOf(false),
+    removalIsBusy: Flow<Boolean> = flowOf(false),
     private val clockMillis: () -> Long = SystemClock::elapsedRealtime,
 ) {
 
@@ -59,9 +61,11 @@ class PaymentLinks(
 
     private val ready = MutableStateFlow<PaymentLinkRequest?>(null)
 
-    // Nothing opens over an incoming payment or a payment being sent, as iOS's handlePendingWork waits for an incoming one.
-    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, homeShown, incomingPaymentUnderWay, sendInFlight, walletState) { request, home, receiving, sending, state ->
-        request.takeIf { home && !receiving && !sending && state == WalletState.Ready }
+    // Nothing opens over an incoming payment, a payment being sent or a wallet removal, as iOS's handlePendingWork waits for an incoming one.
+    private val mustWait = combine(incomingPaymentUnderWay, sendInFlight, removalIsBusy) { receiving, sending, removing -> receiving || sending || removing }
+
+    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, homeShown, mustWait, walletState) { request, home, waits, state ->
+        request.takeIf { home && !waits && state == WalletState.Ready }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private var held: PaymentLinkRequest? = null
@@ -171,10 +175,12 @@ object PaymentLinksModule {
 
     @Provides
     @Singleton
-    fun providePaymentLinks(wallet: WalletService, overview: WalletOverviewSource, push: PushCoordinator): PaymentLinks = PaymentLinks(
+    fun providePaymentLinks(wallet: WalletService, overview: WalletOverviewSource, push: PushCoordinator, removal: WalletRemovalCoordinator): PaymentLinks = PaymentLinks(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         walletState = wallet.state,
         overview = overview.overview,
         incomingPaymentUnderWay = push.uiState.map { it.loading?.testTag == TestID.Loading.receivingPayment },
+        // Not removalIsUnderWay, which stays true for as long as closed funds are settling.
+        removalIsBusy = combine(removal.uiState, removal.walletIsBeingRemoved) { shown, erasing -> shown.busy || shown.alert != null || erasing },
     )
 }

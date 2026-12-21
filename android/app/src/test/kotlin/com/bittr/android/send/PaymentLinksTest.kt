@@ -21,7 +21,8 @@ class PaymentLinksTest {
     private val receivingPayment = MutableStateFlow(false)
     private var now = 1_000_000L
     private val scheduler = TestCoroutineScheduler()
-    private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher(scheduler)), walletState, overview, receivingPayment) { now }
+    private val removalIsBusy = MutableStateFlow(false)
+    private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher(scheduler)), walletState, overview, receivingPayment, removalIsBusy) { now }
 
     init {
         links.setHomeShown(true)
@@ -169,6 +170,17 @@ class PaymentLinksTest {
         assertNull(links.takeToFill())
 
         walletState.value = WalletState.Ready
+        assertEquals(link, openedLink())
+    }
+
+    @Test
+    fun `a link waits for a wallet removal that is busy`() {
+        walletState.value = WalletState.Ready
+        removalIsBusy.value = true
+        links.receive(link)
+        assertNull(links.forSend.value)
+
+        removalIsBusy.value = false
         assertEquals(link, openedLink())
     }
 
