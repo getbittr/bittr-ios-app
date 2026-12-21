@@ -39,10 +39,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A transaction to open, and whether as the bittr payout summary (`showConfetti`). */
-data class TransactionRequest(val id: String, val confetti: Boolean = false)
+data class TransactionRequest(
+    val id: String,
+    val confetti: Boolean = false,
+    // Shown in the transaction's place when another screen is open over Home.
+    val alertOverOtherScreens: PaymentAlert? = null,
+)
 
-/** iOS's `paymentfailed` alert. */
-data class PaymentFailureAlert(val title: String, val message: String)
+/** iOS's `paymentfailed` alert, or the result of a payment whose Send was closed. */
+data class PaymentAlert(val title: String, val message: String)
 
 /**
  * What the confirmations ask bittr — `checkPaymentWithBittr` over `GET /transaction_info`.
@@ -103,12 +108,13 @@ interface BittrLookup {
  * the purchase that funded it only when bittr confirms. A confirmed payout no longer waits in the
  * push handler ([onPayoutConfirmed]).
  *
- * `.paymentFailed` raises iOS's `paymentfailed` alert with the reason.
+ * `.paymentFailed` raises iOS's `paymentfailed` alert with the reason, and a payment whose Send was
+ * closed raises its result alert the same way.
  *
  * Nothing opens while the wallet is locked or during the 10-wrong-PIN removal: a transaction asked for
  * then waits until the wallet is unlocked, and is dropped with the wallet, as is a check that finishes
- * after the wallet is gone. A transaction is asked for once: Send's own result and the node's event
- * name the same payment.
+ * after the wallet is gone. An alert waits for the unlock too. A transaction is asked for once: Send's
+ * own result and the node's event name the same payment.
  *
  * @param raw the node's overview, where a Lightning row still has its payment hash.
  * @param history the matched overview the transaction screen reads (descriptions and swaps applied).
@@ -126,6 +132,7 @@ class TransactionConfirmations(
     private val history: StateFlow<WalletOverview>,
     private val refresh: suspend () -> Unit,
     private val canShow: () -> Boolean,
+    private val removing: () -> Boolean = { false },
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val bittr: BittrLookup = BittrLookup.None,
     private val payouts: PushStore = PushStore(),
@@ -142,10 +149,13 @@ class TransactionConfirmations(
     /** Transactions to open, in the matched history's terms. */
     val requests: SharedFlow<TransactionRequest> = _requests.asSharedFlow()
 
-    private val _paymentFailure = MutableStateFlow<PaymentFailureAlert?>(null)
+    private val _paymentAlert = MutableStateFlow<PaymentAlert?>(null)
 
-    /** The `paymentfailed` alert on screen, if any. */
-    val paymentFailure: StateFlow<PaymentFailureAlert?> = _paymentFailure.asStateFlow()
+    /** The `paymentfailed` or payment result alert on screen, if any. */
+    val paymentAlert: StateFlow<PaymentAlert?> = _paymentAlert.asStateFlow()
+
+    // The alert on screen first, then the ones that came in before it was closed.
+    private val paymentAlerts = ArrayDeque<PaymentAlert>()
 
     private val asked = ArrayDeque<String>()
 
@@ -192,21 +202,40 @@ class TransactionConfirmations(
         }
     }
 
-    fun dismissPaymentFailure() {
-        _paymentFailure.value = null
+    fun openOverHome(id: String, alertTitle: String, alertMessage: String) {
+        scope.launch { request(TransactionRequest(id, alertOverOtherScreens = PaymentAlert(alertTitle, alertMessage))) }
+    }
+
+    // Held through a lock, as the screen shows the alert only while the wallet is unlocked.
+    fun showAlert(title: String, message: String) {
+        if (removing()) return
+        addPaymentAlert(PaymentAlert(title, message))
+    }
+
+    private fun addPaymentAlert(alert: PaymentAlert) = synchronized(paymentAlerts) {
+        paymentAlerts.addLast(alert)
+        _paymentAlert.value = paymentAlerts.first()
+    }
+
+    fun dismissPaymentAlert(alert: PaymentAlert) = synchronized(paymentAlerts) {
+        if (paymentAlerts.firstOrNull() === alert) paymentAlerts.removeFirst()
+        _paymentAlert.value = paymentAlerts.firstOrNull()
     }
 
     /**
      * The wallet is gone: forget which transactions were already opened (the next wallet's ids are
      * new), drop those waiting behind the PIN pad, the old wallet's checks still running and a
-     * payment-failed alert about it. On the scope that owns [asked].
+     * payment alert about it. On the scope that owns [asked].
      */
     fun reset() {
         scope.launch {
             wallet++
             asked.clear()
             waiting.clear()
-            _paymentFailure.value = null
+            synchronized(paymentAlerts) {
+                paymentAlerts.clear()
+                _paymentAlert.value = null
+            }
         }
     }
 
@@ -335,9 +364,11 @@ class TransactionConfirmations(
     private fun paymentFailed(reason: PaymentFailureReasonView?) {
         if (!canShow()) return
         val reasonText = reason?.let(::reasonWords).orEmpty()
-        _paymentFailure.value = PaymentFailureAlert(
-            title = PAYMENT_FAILED,
-            message = PAYMENT_FAILED_2.replace("<reason>", if (reasonText.isEmpty()) "" else " $reasonText."),
+        addPaymentAlert(
+            PaymentAlert(
+                title = PAYMENT_FAILED,
+                message = PAYMENT_FAILED_2.replace("<reason>", if (reasonText.isEmpty()) "" else " $reasonText."),
+            ),
         )
     }
 
@@ -415,6 +446,7 @@ object TransactionConfirmationsModule {
             }
         },
         canShow = { wallet.state.value == WalletState.Ready && !removal.isLockoutRemoval },
+        removing = { removal.isLockoutRemoval },
         bittr = bittr,
         payouts = payouts,
         swapPayment = swaps::onPaymentReceived,

@@ -166,6 +166,34 @@ extension SendViewController {
 
 extension UIViewController {
     
+    // A payment's result alert, which follows the result out of a closed Send.
+    func showResultAlert(id:String? = nil, title:String, message:String, buttons:[AlertButton]) {
+        guard let confirmSendVC = self as? ConfirmSendViewController else {
+            return self.showAlert(id: id, title: title, message: message, buttons: buttons)
+        }
+        confirmSendVC.afterDismissalsEnd {
+            guard let coreVC = confirmSendVC.coreVC else {
+                confirmSendVC.resultPresenter?.showAlert(id: id, title: title, message: message, buttons: buttons)
+                return
+            }
+            coreVC.resultAlertsInLine.append {
+                guard let presenter = confirmSendVC.resultPresenter else {
+                    // The wallet is locked, so the result waits for the PIN.
+                    coreVC.deferUntilSignIn {
+                        confirmSendVC.showResultAlert(id: id, title: title, message: message, buttons: buttons)
+                    }
+                    return coreVC.showNextResultAlert()
+                }
+                coreVC.resultAlertHost = presenter
+                presenter.showAlert(id: id, title: title, message: message, buttons: buttons) {
+                    coreVC.resultAlertHost = nil
+                    coreVC.showNextResultAlert()
+                }
+            }
+            coreVC.showNextResultAlert()
+        }
+    }
+    
     func performLightningPayment(
         invoiceText:String,
         satoshisAmount:Int
@@ -196,7 +224,16 @@ extension UIViewController {
                     DispatchQueue.main.async {
                         confirmSendVC?.confirmLabel.alpha = 1
                         confirmSendVC?.confirmSpinner.stopAnimating()
-                        self.showAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close")), .action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }])
+                        let showNotConnected = {
+                            // Connecting would retry a payment whose Send was closed.
+                            let connect:[AlertButton] = confirmSendVC?.sendIsClosed == true ? [] : [.action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }]
+                            self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close"))] + connect)
+                        }
+                        if let confirmSendVC {
+                            confirmSendVC.afterDismissalsEnd(showNotConnected)
+                        } else {
+                            showNotConnected()
+                        }
                         SentryManager.countMetric("lightning.payment.failure.peerUnreachable")
                     }
                 }
@@ -212,7 +249,7 @@ extension UIViewController {
                     DispatchQueue.main.async {
                         confirmSendVC?.confirmLabel.alpha = 1
                         confirmSendVC?.confirmSpinner.stopAnimating()
-                        self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "bolt12notsupported"), buttons: [.action(Language.getWord(withID: "okay"), {
+                        self.showResultAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "bolt12notsupported"), buttons: [.action(Language.getWord(withID: "okay"), {
                             confirmSendVC?.sendVC?.slideFromConfirmToSend()
                         })])
                     }
@@ -246,7 +283,7 @@ extension UIViewController {
                 }()
                 DispatchQueue.main.async {
                     // Show alert.
-                    self.showAlert(title: Language.getWord(withID: "unexpectederror"), message: Language.getWord(withID: "failedinvoicepayment1").replacingOccurrences(of: "<message>", with: errorMessage), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    self.showResultAlert(title: Language.getWord(withID: "unexpectederror"), message: Language.getWord(withID: "failedinvoicepayment1").replacingOccurrences(of: "<message>", with: errorMessage), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     
                     // Slide back from ConfirmSendVC to SendVC.
                     confirmSendVC?.confirmLabel.alpha = 1

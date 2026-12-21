@@ -66,6 +66,7 @@ import com.bittr.android.core.common.TestID
 import com.bittr.android.core.designsystem.BittrLoadingCard
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.designsystem.BittrAlert
+import com.bittr.android.core.designsystem.LocalSheetIsClosing
 import com.bittr.android.core.designsystem.dismissOnPullDown
 import com.bittr.android.core.designsystem.BittrAlertButton
 import com.bittr.android.core.designsystem.BittrIconPaths
@@ -158,6 +159,11 @@ fun SendRoute(
     }
     LaunchedEffect(paymentLink) {
         if (paymentLink != null) controller.onPaymentLink(paymentLink)
+    }
+
+    val closing = LocalSheetIsClosing.current
+    LaunchedEffect(closing) {
+        controller.onClosingChange(closing)
     }
 
     val state by controller.state.collectAsState()

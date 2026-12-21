@@ -265,19 +265,27 @@ fun BittrNavHost(
     // A completed payment or swap opens its transaction over whatever is showing, as iOS's
     // `launchTransactionVC`, `addNewPaymentToTable` and `openCompletedSwapTransaction` do.
     val confirmations = hiltViewModel<com.bittr.android.events.TransactionConfirmationsViewModel>().confirmations
-    // `.paymentFailed`: iOS's `paymentfailed` alert, over whatever is on screen.
-    val paymentFailure by confirmations.paymentFailure.collectAsState()
-    paymentFailure?.let { failure ->
+    // `.paymentFailed`, or a closed Send's result: iOS's alert over whatever is on screen.
+    val paymentAlert by confirmations.paymentAlert.collectAsState()
+    paymentAlert?.takeIf { walletState == WalletState.Ready }?.let { alert ->
         BittrAlertDialog(
-            title = failure.title,
-            message = failure.message,
+            title = alert.title,
+            message = alert.message,
             confirmLabel = "Okay",
-            onConfirm = confirmations::dismissPaymentFailure,
+            onConfirm = { confirmations.dismissPaymentAlert(alert) },
             confirmTestTag = TestID.Alert.buttonAt(0),
+            identity = alert,
         )
     }
     LaunchedEffect(confirmations) {
-        confirmations.requests.collect { request -> navController.openTransaction(request.id, request.confetti) }
+        confirmations.requests.collect { request ->
+            val alert = request.alertOverOtherScreens
+            if (alert != null && navController.currentBackStackEntry?.destination?.route != Routes.HOME) {
+                confirmations.showAlert(alert.title, alert.message)
+            } else {
+                navController.openTransaction(request.id, request.confetti)
+            }
+        }
     }
     LaunchedEffect(navController) {
         navController.currentBackStackEntryFlow.collect { entry ->

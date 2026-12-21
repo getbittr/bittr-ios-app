@@ -10,6 +10,7 @@ import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.di.WalletComposition
 import com.bittr.android.events.TransactionConfirmations
+import com.bittr.android.feature.send.SendSource
 import com.bittr.android.push.PushCoordinator
 import com.bittr.android.push.PushStore
 import dagger.Module
@@ -21,6 +22,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -77,10 +79,13 @@ object RemovedWalletResetModule {
         descriptions: TransactionDescriptionStore,
         notes: TransactionNoteStore,
         swaps: SwapStore,
+        send: SendSource,
     ): RemovedWalletReset = RemovedWalletReset(
         walletState = wallet.state,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        resets = listOf(
+        resets = listOf<() -> Unit>(
+            // A payment still being sent has no wallet left to report its result in.
+            { send.paymentScope?.coroutineContext?.cancelChildren() },
             // `bittrWallet = BittrWallet()`: balance, channels, transactions, height.
             composition.resetOverview,
             // `deleteClientInfo()`: `walletcache`, `device`; and the profit figures computed from them.

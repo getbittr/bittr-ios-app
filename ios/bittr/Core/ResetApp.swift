@@ -416,6 +416,7 @@ extension CoreViewController {
                 self.loadingMessageAfterSignIn = nil
                 self.deferredPresentation = nil
                 self.deferredPayoutChoice = nil
+                self.resultAlertsInLine.removeAll()
                 self.transactionScreensWaiting.removeAll()
                 self.lightningNotification = nil
                 self.isHandlingPayout = false

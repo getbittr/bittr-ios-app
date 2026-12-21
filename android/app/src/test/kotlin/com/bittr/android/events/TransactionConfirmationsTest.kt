@@ -26,6 +26,7 @@ class TransactionConfirmationsTest {
     private val raw = MutableStateFlow(WalletOverview(hasNode = true, hasSynced = true))
     private val history = MutableStateFlow(WalletOverview(hasNode = true, hasSynced = true))
     private var showable = true
+    private var removing = false
     private var refreshes = 0
     private var onRefresh: (Int) -> Unit = {}
     private val opened = mutableListOf<TransactionRequest>()
@@ -66,6 +67,7 @@ class TransactionConfirmationsTest {
         history = history,
         refresh = { refreshes += 1; onRefresh(refreshes) },
         canShow = { showable },
+        removing = { removing },
         pause = { pauseGate?.await() },
         bittr = lookup,
         payouts = payouts,
@@ -138,7 +140,7 @@ class TransactionConfirmationsTest {
         swapCompletions.tryEmit("swap")
         nodeEvents.tryEmit(NodeEvent.PaymentFailed("hash4", PaymentFailureReasonView.RouteNotFound))
         assertTrue(opened.isEmpty())
-        assertNull(confirmations.paymentFailure.value)
+        assertNull(confirmations.paymentAlert.value)
     }
 
     @Test
@@ -375,13 +377,41 @@ class TransactionConfirmationsTest {
     @Test
     fun `a failed payment raises the payment failed alert with its reason`() {
         nodeEvents.tryEmit(NodeEvent.PaymentFailed("hash10", PaymentFailureReasonView.RouteNotFound))
-        val alert = confirmations.paymentFailure.value!!
+        val alert = confirmations.paymentAlert.value!!
         assertEquals("Payment failed", alert.title)
         assertTrue(alert.message, alert.message.startsWith("Your Lightning payment didn't go through. Route not found.\n\n"))
 
-        confirmations.dismissPaymentFailure()
+        confirmations.dismissPaymentAlert(confirmations.paymentAlert.value!!)
         nodeEvents.tryEmit(NodeEvent.PaymentFailed(null, null))
-        assertTrue(confirmations.paymentFailure.value!!.message.startsWith("Your Lightning payment didn't go through.\n\n"))
+        assertTrue(confirmations.paymentAlert.value!!.message.startsWith("Your Lightning payment didn't go through.\n\n"))
+    }
+
+    @Test
+    fun `a closed Send's result alert waits out a lock, but not a wallet removal`() {
+        showable = false
+        confirmations.showAlert("Error", "Not sent.")
+        assertEquals("Error", confirmations.paymentAlert.value!!.title)
+
+        confirmations.dismissPaymentAlert(confirmations.paymentAlert.value!!)
+        removing = true
+        confirmations.showAlert("Error", "Not sent.")
+        assertNull(confirmations.paymentAlert.value)
+    }
+
+    @Test
+    fun `a second payment alert shows once the first is closed`() {
+        confirmations.showAlert("Error", "Not sent.")
+        nodeEvents.tryEmit(NodeEvent.PaymentFailed(null, null))
+        val first = confirmations.paymentAlert.value!!
+        assertEquals("Error", first.title)
+
+        confirmations.dismissPaymentAlert(first)
+        confirmations.dismissPaymentAlert(first)
+        val second = confirmations.paymentAlert.value!!
+        assertEquals("Payment failed", second.title)
+
+        confirmations.dismissPaymentAlert(second)
+        assertNull(confirmations.paymentAlert.value)
     }
 
     /** After a wallet removal the next wallet's transactions open again, and the old alert is gone. */
@@ -393,7 +423,7 @@ class TransactionConfirmationsTest {
         assertEquals(1, opened.size)
 
         confirmations.reset()
-        assertNull(confirmations.paymentFailure.value)
+        assertNull(confirmations.paymentAlert.value)
         nodeEvents.tryEmit(NodeEvent.PaymentReceived("hash1", 1_000_000))
         assertEquals(listOf(TransactionRequest("preimage1"), TransactionRequest("preimage1")), opened)
     }
