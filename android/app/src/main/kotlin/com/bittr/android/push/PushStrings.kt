@@ -37,6 +37,7 @@ internal object PushStrings {
             "those even when you're offline."
     const val COULDNT_CONNECT = "We couldn't connect to bittr. Please try again."
     const val BITTR_PAYOUT_RETRY = "Something went wrong with our payout. Please try again."
+    const val BITTR_PAYOUT_SIGN_IN = "Something went wrong with our payout. Please sign in to try again."
     const val CHANNEL_FULL_SWAP_RECOMMENDATION =
         "Bittr recommends you to swap <amount> satoshis. Alternatively you can get this transaction paid " +
             "out to your regular balance. Would you like to receive this payment regularly (within 4-24 " +

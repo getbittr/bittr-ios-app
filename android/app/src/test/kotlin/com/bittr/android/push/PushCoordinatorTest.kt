@@ -636,6 +636,30 @@ class PushCoordinatorTest {
     }
 
     @Test
+    fun `a payout that fails after the lock asks to sign in, and is offered again after the PIN`() {
+        unlockAndSync()
+        reply = HttpResponse(502, "")
+        val held = CompletableDeferred<Unit>()
+        replyHeld = held
+        coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        walletState.value = WalletState.Locked
+        held.complete(Unit)
+        assertEquals(PushStrings.BITTR_PAYOUT_SIGN_IN, state.alert!!.message)
+        assertEquals(listOf(PushStrings.OKAY), state.alert!!.buttons.map { it.label })
+        closeAlert()
+        assertEquals("n1", coordinator.waitingPayout())
+
+        replyHeld = null
+        reply = HttpResponse(200, """{"success":true,"pre_image":"pre"}""")
+        walletState.value = WalletState.Ready
+        assertEquals(PushStrings.NEW_BITTR_PAYMENT, state.alert!!.message)
+        coordinator.onAlertButton(state.alert!!.buttons.single())
+        assertEquals(2, requests.size)
+        assertNull(state.alert)
+    }
+
+    @Test
     fun `an error from bittr that says try again keeps the payout, and any other drops it`() {
         unlockAndSync()
         reply = HttpResponse(200, """{"success":false,"error":"Busy. Please try again."}""")
