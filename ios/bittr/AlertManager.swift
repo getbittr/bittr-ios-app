@@ -19,10 +19,18 @@ private class OverlayView: UIView {
     var card: UIView?
     // Set the moment it starts sliding out.
     var isDismissing = false
+    // Runs once, when the card is replaced or starts sliding out.
+    var whenCardIsGone: (() -> Void)?
     // Drops the current card so a replacement can be built into this same overlay.
     func discardCard() {
         card?.removeFromSuperview()
         card = nil
+        cardIsGone()
+    }
+    func cardIsGone() {
+        let whenGone = whenCardIsGone
+        whenCardIsGone = nil
+        whenGone?()
     }
 }
 
@@ -262,6 +270,7 @@ private extension UIViewController {
     func slideOut(_ overlay: OverlayView, from host: UIViewController) {
         
         overlay.isDismissing = true
+        overlay.cardIsGone()
         guard let card = overlay.card, let bottom = overlay.bottomConstraint else {
             overlay.removeFromSuperview()
             return
@@ -303,7 +312,7 @@ extension UIViewController {
     // goes on the card rather than the overlay because replacing a live alert
     // reuses the overlay and rebuilds only the card — the id has to travel with
     // the content, or a replaced alert keeps answering to its predecessor's id.
-    func showAlert(presentingController:UIViewController? = nil, id:String? = nil, title:String, message:String, buttons:[AlertButton]) {
+    func showAlert(presentingController:UIViewController? = nil, id:String? = nil, title:String, message:String, buttons:[AlertButton], whenGone:(() -> Void)? = nil) {
 
         let host = presentingController ?? self.alertHost
         
@@ -322,6 +331,7 @@ extension UIViewController {
             live?.discardCard()
             
             let chrome = self.makeAlertChrome(live ?? AlertOverlayView(), on: host, cardColor: Colors.getColor("yelloworblue2"))
+            chrome.overlay.whenCardIsGone = whenGone
             let card = chrome.card
             card.accessibilityIdentifier = id
 

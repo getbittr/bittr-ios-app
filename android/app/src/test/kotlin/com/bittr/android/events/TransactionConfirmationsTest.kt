@@ -381,7 +381,7 @@ class TransactionConfirmationsTest {
         assertEquals("Payment failed", alert.title)
         assertTrue(alert.message, alert.message.startsWith("Your Lightning payment didn't go through. Route not found.\n\n"))
 
-        confirmations.dismissPaymentAlert()
+        confirmations.dismissPaymentAlert(confirmations.paymentAlert.value!!)
         nodeEvents.tryEmit(NodeEvent.PaymentFailed(null, null))
         assertTrue(confirmations.paymentAlert.value!!.message.startsWith("Your Lightning payment didn't go through.\n\n"))
     }
@@ -392,9 +392,25 @@ class TransactionConfirmationsTest {
         confirmations.showAlert("Error", "Not sent.")
         assertEquals("Error", confirmations.paymentAlert.value!!.title)
 
-        confirmations.dismissPaymentAlert()
+        confirmations.dismissPaymentAlert(confirmations.paymentAlert.value!!)
         removing = true
         confirmations.showAlert("Error", "Not sent.")
+        assertNull(confirmations.paymentAlert.value)
+    }
+
+    @Test
+    fun `a second payment alert shows once the first is closed`() {
+        confirmations.showAlert("Error", "Not sent.")
+        nodeEvents.tryEmit(NodeEvent.PaymentFailed(null, null))
+        val first = confirmations.paymentAlert.value!!
+        assertEquals("Error", first.title)
+
+        confirmations.dismissPaymentAlert(first)
+        confirmations.dismissPaymentAlert(first)
+        val second = confirmations.paymentAlert.value!!
+        assertEquals("Payment failed", second.title)
+
+        confirmations.dismissPaymentAlert(second)
         assertNull(confirmations.paymentAlert.value)
     }
 

@@ -149,6 +149,9 @@ class TransactionConfirmations(
     /** The `paymentfailed` or payment result alert on screen, if any. */
     val paymentAlert: StateFlow<PaymentAlert?> = _paymentAlert.asStateFlow()
 
+    // The alert on screen first, then the ones that came in before it was closed.
+    private val paymentAlerts = ArrayDeque<PaymentAlert>()
+
     private val asked = ArrayDeque<String>()
 
     private val waiting = ArrayDeque<TransactionRequest>()
@@ -201,11 +204,17 @@ class TransactionConfirmations(
     // Held through a lock, as the screen shows the alert only while the wallet is unlocked.
     fun showAlert(title: String, message: String) {
         if (removing()) return
-        _paymentAlert.value = PaymentAlert(title, message)
+        addPaymentAlert(PaymentAlert(title, message))
     }
 
-    fun dismissPaymentAlert() {
-        _paymentAlert.value = null
+    private fun addPaymentAlert(alert: PaymentAlert) = synchronized(paymentAlerts) {
+        paymentAlerts.addLast(alert)
+        _paymentAlert.value = paymentAlerts.first()
+    }
+
+    fun dismissPaymentAlert(alert: PaymentAlert) = synchronized(paymentAlerts) {
+        if (paymentAlerts.firstOrNull() === alert) paymentAlerts.removeFirst()
+        _paymentAlert.value = paymentAlerts.firstOrNull()
     }
 
     /**
@@ -218,7 +227,10 @@ class TransactionConfirmations(
             wallet++
             asked.clear()
             waiting.clear()
-            _paymentAlert.value = null
+            synchronized(paymentAlerts) {
+                paymentAlerts.clear()
+                _paymentAlert.value = null
+            }
         }
     }
 
@@ -347,9 +359,11 @@ class TransactionConfirmations(
     private fun paymentFailed(reason: PaymentFailureReasonView?) {
         if (!canShow()) return
         val reasonText = reason?.let(::reasonWords).orEmpty()
-        _paymentAlert.value = PaymentAlert(
-            title = PAYMENT_FAILED,
-            message = PAYMENT_FAILED_2.replace("<reason>", if (reasonText.isEmpty()) "" else " $reasonText."),
+        addPaymentAlert(
+            PaymentAlert(
+                title = PAYMENT_FAILED,
+                message = PAYMENT_FAILED_2.replace("<reason>", if (reasonText.isEmpty()) "" else " $reasonText."),
+            ),
         )
     }
 

@@ -353,6 +353,12 @@ extension CoreViewController {
         }
     }
     
+    // A payment result shows once the one before it has been closed, or its screen has gone.
+    func showNextResultAlert() {
+        guard self.resultAlertHost?.view.window == nil, !self.resultAlertsInLine.isEmpty else { return }
+        self.resultAlertsInLine.removeFirst()()
+    }
+    
     func handlePendingWork() {
         
         // Pending work waits until the PIN has been entered.

@@ -165,14 +165,25 @@ extension UIViewController {
             return self.showAlert(id: id, title: title, message: message, buttons: buttons)
         }
         confirmSendVC.afterDismissalsEnd {
-            if let presenter = confirmSendVC.resultPresenter {
-                presenter.showAlert(id: id, title: title, message: message, buttons: buttons)
-            } else if let coreVC = confirmSendVC.coreVC {
-                // The wallet is locked, so the result waits for the PIN.
-                coreVC.deferUntilSignIn {
-                    confirmSendVC.showResultAlert(id: id, title: title, message: message, buttons: buttons)
+            guard let coreVC = confirmSendVC.coreVC else {
+                confirmSendVC.resultPresenter?.showAlert(id: id, title: title, message: message, buttons: buttons)
+                return
+            }
+            coreVC.resultAlertsInLine.append {
+                guard let presenter = confirmSendVC.resultPresenter else {
+                    // The wallet is locked, so the result waits for the PIN.
+                    coreVC.deferUntilSignIn {
+                        confirmSendVC.showResultAlert(id: id, title: title, message: message, buttons: buttons)
+                    }
+                    return coreVC.showNextResultAlert()
+                }
+                coreVC.resultAlertHost = presenter
+                presenter.showAlert(id: id, title: title, message: message, buttons: buttons) {
+                    coreVC.resultAlertHost = nil
+                    coreVC.showNextResultAlert()
                 }
             }
+            coreVC.showNextResultAlert()
         }
     }
     

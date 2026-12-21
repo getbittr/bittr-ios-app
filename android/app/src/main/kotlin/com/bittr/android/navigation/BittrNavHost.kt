@@ -269,8 +269,9 @@ fun BittrNavHost(
             title = alert.title,
             message = alert.message,
             confirmLabel = "Okay",
-            onConfirm = confirmations::dismissPaymentAlert,
+            onConfirm = { confirmations.dismissPaymentAlert(alert) },
             confirmTestTag = TestID.Alert.buttonAt(0),
+            identity = alert,
         )
     }
     LaunchedEffect(confirmations) {
