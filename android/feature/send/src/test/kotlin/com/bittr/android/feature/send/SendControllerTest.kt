@@ -1047,6 +1047,24 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a typed amount stays after the confirm page showed it`() = runTest {
+        val controller = SendController(rangeSource(), this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
+        controller.onBack()
+
+        controller.onToChange("", "")
+        controller.type(address)
+        controller.onToReturn()
+        assertEquals("150", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `a combined QR that falls back to on-chain keeps the link's amount, else the invoice's`() = runTest {
         val controller = SendController(FakeSource(lightningBalance = 0), this)
         controller.onPaste("bitcoin:$address?amount=0.00002&lightning=$invoice150Sats")

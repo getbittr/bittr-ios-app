@@ -747,7 +747,13 @@ class SendController(
             return
         }
         val symbol = source.fiatCurrency().symbol
-        fillInAmount(sats.toString())
+        if (snapshot.amountText != filledInAmount && SendMath.parseSats(snapshot.amountText, snapshot.currency, price) == sats) {
+            // A typed amount stays the user's own.
+            filledInAmount = null
+            _state.update { it.copy(amountText = sats.toString(), currency = AmountCurrency.Satoshis) }
+        } else {
+            fillInAmount(sats.toString())
+        }
         _state.update {
             it.copy(
                 confirm = ConfirmState(
