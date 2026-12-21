@@ -57,8 +57,8 @@ class PaymentLinks(
     private val ready = MutableStateFlow<PaymentLinkRequest?>(null)
 
     // Nothing opens over an incoming payment or a payment being sent, as iOS's handlePendingWork waits for an incoming one.
-    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, homeShown, incomingPaymentUnderWay, sendInFlight) { request, home, receiving, sending ->
-        request.takeIf { home && !receiving && !sending }
+    val forSend: StateFlow<PaymentLinkRequest?> = combine(ready, homeShown, incomingPaymentUnderWay, sendInFlight, walletState) { request, home, receiving, sending, state ->
+        request.takeIf { home && !receiving && !sending && state == WalletState.Ready }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private var held: PaymentLinkRequest? = null
@@ -72,7 +72,14 @@ class PaymentLinks(
                 .distinctUntilChanged()
                 .collect { (signedIn, synced) ->
                     when {
-                        !signedIn -> _uiState.update { it.copy(syncing = false) }
+                        !signedIn -> {
+                            _uiState.update { it.copy(syncing = false) }
+                            // A link still waiting to open waits for the PIN again.
+                            ready.value?.let { waiting ->
+                                held = waiting
+                                ready.value = null
+                            }
+                        }
                         synced -> {
                             _uiState.update { it.copy(syncing = false) }
                             if (!(wasSignedIn && wasSynced)) heldLink()?.let(::openSend)
@@ -104,6 +111,7 @@ class PaymentLinks(
 
     // Whether Send should open for [request] now; Send then takes its link with [takeToFill].
     fun open(request: PaymentLinkRequest): Boolean {
+        if (walletState.value != WalletState.Ready) return false
         ready.compareAndSet(request, null)
         if (!isFresh(request)) return false
         toFill = request.link

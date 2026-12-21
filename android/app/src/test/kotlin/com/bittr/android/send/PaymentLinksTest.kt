@@ -98,6 +98,36 @@ class PaymentLinksTest {
     }
 
     @Test
+    fun `a link that is waiting when the wallet locks opens after the PIN`() {
+        walletState.value = WalletState.Ready
+        overview.value = overview.value.copy(hasSynced = true)
+        receivingPayment.value = true
+        links.receive(link)
+
+        walletState.value = WalletState.Locked
+        receivingPayment.value = false
+        assertNull(links.forSend.value)
+
+        walletState.value = WalletState.Ready
+        assertEquals(link, openedLink())
+    }
+
+    @Test
+    fun `a link handed over as the wallet locks is kept for after the PIN`() {
+        walletState.value = WalletState.Ready
+        overview.value = overview.value.copy(hasSynced = true)
+        links.receive(link)
+        val request = links.forSend.value!!
+
+        walletState.value = WalletState.Locked
+        assertFalse(links.open(request))
+        assertNull(links.takeToFill())
+
+        walletState.value = WalletState.Ready
+        assertEquals(link, openedLink())
+    }
+
+    @Test
     fun `a link waits for a payment being sent`() {
         walletState.value = WalletState.Ready
         links.setSendInFlight(true)
