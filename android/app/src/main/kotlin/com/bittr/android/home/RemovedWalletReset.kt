@@ -83,7 +83,7 @@ object RemovedWalletResetModule {
     ): RemovedWalletReset = RemovedWalletReset(
         walletState = wallet.state,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        resets = listOf(
+        resets = listOf<() -> Unit>(
             // A payment still being sent has no wallet left to report its result in.
             { send.paymentScope?.coroutineContext?.cancelChildren() },
             // `bittrWallet = BittrWallet()`: balance, channels, transactions, height.
