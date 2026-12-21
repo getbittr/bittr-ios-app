@@ -94,9 +94,11 @@ class PaymentLinks(
 
     fun receive(link: String) {
         val request = PaymentLinkRequest(link, clockMillis())
-        if (walletState.value == WalletState.Ready) return openSend(request)
+        val signedIn = walletState.value == WalletState.Ready
+        // A newer link takes the place of one still waiting for the sync.
+        if (signedIn && heldLink() == null) return openSend(request)
         held = request
-        _uiState.update { it.copy(askToSignIn = true) }
+        if (!signedIn) _uiState.update { it.copy(askToSignIn = true) }
     }
 
     fun onSignInAlertClosed() = _uiState.update { it.copy(askToSignIn = false) }

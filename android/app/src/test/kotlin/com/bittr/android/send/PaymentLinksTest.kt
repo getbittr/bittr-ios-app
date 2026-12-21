@@ -56,6 +56,21 @@ class PaymentLinksTest {
     }
 
     @Test
+    fun `a second link tapped during the sync takes the first one's place and waits too`() {
+        val second = link.replace("0.001", "0.002")
+        links.receive(link)
+        walletState.value = WalletState.Ready
+
+        links.receive(second)
+        assertTrue(links.uiState.value.syncing)
+        assertNull(links.forSend.value)
+
+        overview.value = overview.value.copy(hasSynced = true)
+        assertEquals(second, openedLink())
+        assertNull(links.forSend.value)
+    }
+
+    @Test
     fun `a link opens send right after the PIN when the wallet had synced`() {
         overview.value = overview.value.copy(hasSynced = true)
         links.receive(link)
