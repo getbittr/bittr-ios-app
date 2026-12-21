@@ -392,7 +392,7 @@ extension CoreViewController {
         }
         
         // A push held for the sync is handled now, even with the syncing card up, unless a channel-full choice just carried it out.
-        if let heldPush = self.lightningNotification, !choiceWasForWaitingPayout {
+        if let heldPush = self.lightningNotification, !choiceWasForWaitingPayout, !CacheManager.walletRemovalIsInProgress() {
             self.handlePush(heldPush)
         }
         self.handleWaitingPushes()
@@ -407,7 +407,7 @@ extension CoreViewController {
             }
             // Not while a payout push is under way, nor during a wipe or PIN reset.
             let payoutIsUnderWay = self.lightningNotification != nil || CacheManager.waitingPushes().contains { $0.type == .lightningPayout }
-            if userHasBittrAccount, !payoutIsUnderWay, !self.resettingPin, !self.removingWalletForIncorrectPin, !self.walletIsBeingRemoved {
+            if userHasBittrAccount, !payoutIsUnderWay, !self.resettingPin, !self.removingWalletForIncorrectPin, !self.walletIsBeingRemoved, !CacheManager.walletRemovalIsInProgress() {
                 Log.info("Check for pending payout.")
                 self.checkPendingPayout()
             }
