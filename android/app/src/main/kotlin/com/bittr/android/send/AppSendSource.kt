@@ -59,13 +59,13 @@ class AppSendSource(
      * the send: a payment that still can't route fails with the existing alert.
      */
     private val ensureBittrPeer: suspend () -> Boolean = { true },
-    private val openTransaction: (String) -> Unit = {},
+    private val openTransaction: (id: String, alertTitle: String, alertMessage: String) -> Unit = { _, _, _ -> },
     private val alert: (title: String, message: String) -> Unit = { _, _ -> },
 ) : SendSource {
 
     override val paymentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    override fun openTransactionOutsideSend(id: String) = openTransaction(id)
+    override fun openTransactionOutsideSend(id: String, alertTitle: String, alertMessage: String) = openTransaction(id, alertTitle, alertMessage)
 
     override fun alertOutsideSend(title: String, message: String) = alert(title, message)
 

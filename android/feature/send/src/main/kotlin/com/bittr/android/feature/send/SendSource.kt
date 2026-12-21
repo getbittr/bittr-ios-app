@@ -89,7 +89,8 @@ interface SendSource {
     // The wait for a Lightning payment ran out before the payment ended.
     suspend fun lightningPaymentIsPending(id: String): Boolean = false
 
-    fun openTransactionOutsideSend(id: String) = Unit
+    // The alert shows in its place when another screen is open over Home.
+    fun openTransactionOutsideSend(id: String, alertTitle: String, alertMessage: String) = Unit
 
     fun alertOutsideSend(title: String, message: String) = Unit
 }

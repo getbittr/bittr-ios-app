@@ -112,7 +112,7 @@ class SendControllerTest {
         val alertsOutsideSend = mutableListOf<String>()
         var paymentIsPending = false
         override suspend fun lightningPaymentIsPending(id: String) = paymentIsPending
-        override fun openTransactionOutsideSend(id: String) {
+        override fun openTransactionOutsideSend(id: String, alertTitle: String, alertMessage: String) {
             openedOutsideSend += id
         }
         override fun alertOutsideSend(title: String, message: String) {

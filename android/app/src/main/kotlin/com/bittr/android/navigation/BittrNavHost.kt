@@ -275,7 +275,14 @@ fun BittrNavHost(
         )
     }
     LaunchedEffect(confirmations) {
-        confirmations.requests.collect { request -> navController.openTransaction(request.id, request.confetti) }
+        confirmations.requests.collect { request ->
+            val alert = request.alertOverOtherScreens
+            if (alert != null && navController.currentBackStackEntry?.destination?.route != Routes.HOME) {
+                confirmations.showAlert(alert.title, alert.message)
+            } else {
+                navController.openTransaction(request.id, request.confetti)
+            }
+        }
     }
     LaunchedEffect(navController) {
         navController.currentBackStackEntryFlow.collect { entry ->

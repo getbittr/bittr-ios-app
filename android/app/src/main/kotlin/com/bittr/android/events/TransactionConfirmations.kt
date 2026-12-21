@@ -39,7 +39,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A transaction to open, and whether as the bittr payout summary (`showConfetti`). */
-data class TransactionRequest(val id: String, val confetti: Boolean = false)
+data class TransactionRequest(
+    val id: String,
+    val confetti: Boolean = false,
+    // Shown in the transaction's place when another screen is open over Home.
+    val alertOverOtherScreens: PaymentAlert? = null,
+)
 
 /** iOS's `paymentfailed` alert, or the result of a payment whose Send was closed. */
 data class PaymentAlert(val title: String, val message: String)
@@ -197,8 +202,8 @@ class TransactionConfirmations(
         }
     }
 
-    fun open(id: String) {
-        scope.launch { request(TransactionRequest(id)) }
+    fun openOverHome(id: String, alertTitle: String, alertMessage: String) {
+        scope.launch { request(TransactionRequest(id, alertOverOtherScreens = PaymentAlert(alertTitle, alertMessage))) }
     }
 
     // Held through a lock, as the screen shows the alert only while the wallet is unlocked.

@@ -881,7 +881,11 @@ class SendController(
         if (sendIsClosed) {
             // A payment that is still pending is reported by the node once it ends.
             if (isLightning && source.lightningPaymentIsPending(id)) return
-            if (historyId != null) source.openTransactionOutsideSend(historyId) else source.alertOutsideSend(SendStrings.SUCCESS, SendStrings.TRANSACTION_SUCCESS)
+            if (historyId != null) {
+                source.openTransactionOutsideSend(historyId, SendStrings.SUCCESS, SendStrings.TRANSACTION_SUCCESS)
+            } else {
+                source.alertOutsideSend(SendStrings.SUCCESS, SendStrings.TRANSACTION_SUCCESS)
+            }
             return
         }
         balancesMovedWhileConfirming = false
