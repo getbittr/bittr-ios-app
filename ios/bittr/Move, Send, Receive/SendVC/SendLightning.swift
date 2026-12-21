@@ -208,9 +208,16 @@ extension UIViewController {
                     DispatchQueue.main.async {
                         confirmSendVC?.confirmLabel.alpha = 1
                         confirmSendVC?.confirmSpinner.stopAnimating()
-                        // Connecting would retry a payment whose Send was closed.
-                        let connect:[AlertButton] = confirmSendVC?.sendIsClosed == true ? [] : [.action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }]
-                        self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close"))] + connect)
+                        let showNotConnected = {
+                            // Connecting would retry a payment whose Send was closed.
+                            let connect:[AlertButton] = confirmSendVC?.sendIsClosed == true ? [] : [.action(Language.getWord(withID: "connect")) { self.performLightningPayment(invoiceText: invoiceText, satoshisAmount: satoshisAmount) }]
+                            self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close"))] + connect)
+                        }
+                        if let confirmSendVC {
+                            confirmSendVC.afterSendSettles(showNotConnected)
+                        } else {
+                            showNotConnected()
+                        }
                         SentryManager.countMetric("lightning.payment.failure.peerUnreachable")
                     }
                 }
