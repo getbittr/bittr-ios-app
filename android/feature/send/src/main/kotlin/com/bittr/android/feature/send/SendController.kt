@@ -234,22 +234,18 @@ class SendController(
 
     /**
      * Any edit to the address drops a pending LNURL request and a combined QR's address. A code
-     * pasted into the field is handled as the Paste button handles it. Returns whether it was.
+     * [inserted] in one go is handled as the Paste button handles it. Returns whether it was.
      */
-    fun onToChange(text: String): Boolean {
+    fun onToChange(text: String, inserted: String): Boolean {
         clearPendingLnurl()
         bitcoinQr = ""
-        val earlier = _state.value.toText
-        val kept = earlier.commonPrefixWith(text).length
-        val inserted = text.substring(kept, text.length - earlier.drop(kept).commonSuffixWith(text.drop(kept)).length)
-        // Typing inserts one character at a time; a paste inserts more.
-        if (inserted.length > 1) {
-            for (code in listOf(text.trim(), inserted.trim())) {
-                val destination = DestinationParser.parse(code, source.network)
-                if (destination != Destination.Unrecognised) {
-                    onDestination(destination, code, LnurlSource.ManualEntry)
-                    return true
-                }
+        // As iOS's `paste`, only the inserted text is read.
+        val code = inserted.trim()
+        if (code.length > 1) {
+            val destination = DestinationParser.parse(code, source.network)
+            if (destination != Destination.Unrecognised) {
+                onDestination(destination, code, LnurlSource.ManualEntry)
+                return true
             }
         }
         toTextIsTyped = true

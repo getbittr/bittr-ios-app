@@ -28,7 +28,7 @@ class SendControllerTest {
     private val address = "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
 
     // As a user types it: one character at a time, never a paste.
-    private fun SendController.type(text: String) = text.indices.forEach { onToChange(text.take(it + 1)) }
+    private fun SendController.type(text: String) = text.indices.forEach { onToChange(text.take(it + 1), text.substring(it, it + 1)) }
 
     private class FakeSource(
         private val lightningBalance: Long = 0L,
@@ -799,7 +799,7 @@ class SendControllerTest {
         val controller = SendController(rangeSource(), this)
         controller.type(lightningAddress)
         controller.onToReturn()
-        controller.onToChange("someone else")
+        controller.onToChange("someone else", "e")
         advanceUntilIdle()
 
         assertEquals(0, controller.state.value.focusAmountRequests)
@@ -813,7 +813,7 @@ class SendControllerTest {
         controller.onPaste(lightningAddress)
         advanceUntilIdle()
         controller.onAmountChange("150")
-        source.during = "$callback?amount=150000" to { controller.onToChange("someone else") }
+        source.during = "$callback?amount=150000" to { controller.onToChange("someone else", "e") }
         controller.onNext()
         advanceUntilIdle()
 
@@ -1087,11 +1087,12 @@ class SendControllerTest {
     @Test
     fun `a code pasted into the To field is handled as the Paste button does`() = runTest {
         val controller = SendController(FakeSource(lightningBalance = 1_000), this)
-        assertTrue(controller.onToChange(address))
+        assertTrue(controller.onToChange(address, address))
         assertEquals(SendMode.Onchain, controller.state.value.mode)
 
         controller.onModeSelected(SendMode.Lightning)
-        assertTrue(controller.onToChange("bitcoin:$address?lightning=$invoice150Sats"))
+        val combined = "bitcoin:$address?lightning=$invoice150Sats"
+        assertTrue(controller.onToChange(combined, combined))
         assertEquals(invoice150Sats, controller.state.value.toText)
         assertEquals("150", controller.state.value.amountText)
 
@@ -1109,17 +1110,39 @@ class SendControllerTest {
         controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
         assertEquals("150", controller.state.value.amountText)
 
-        assertTrue(controller.onToChange(address))
+        assertTrue(controller.onToChange(address, address))
         assertEquals(SendMode.Onchain, controller.state.value.mode)
         assertEquals(address, controller.state.value.toText)
         assertEquals("", controller.state.value.amountText)
 
         controller.onModeSelected(SendMode.Lightning)
         controller.type("to ")
-        assertTrue(controller.onToChange("to $invoice150Sats"))
+        assertTrue(controller.onToChange("to $invoice150Sats", invoice150Sats))
         assertEquals(invoice150Sats, controller.state.value.toText)
         assertEquals("150", controller.state.value.amountText)
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `a code pasted in front of one of the same kind replaces it`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        val earlier = address.dropLast(6)
+        controller.type(earlier)
+
+        assertTrue(controller.onToChange(address + earlier, address))
+        assertEquals(address, controller.state.value.toText)
+    }
+
+    @Test
+    fun `text that a keyboard completes in one go stays typed`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.type(lightningAddress.removeSuffix(".com"))
+
+        assertEquals(false, controller.onToChange(lightningAddress, ".com"))
+        advanceUntilIdle()
+        assertEquals(lightningAddress, controller.state.value.toText)
+        assertEquals(emptyList<String>(), source.fetched)
     }
 
     @Test
