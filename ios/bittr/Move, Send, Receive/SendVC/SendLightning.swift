@@ -169,9 +169,7 @@ extension UIViewController {
                 presenter.showAlert(id: id, title: title, message: message, buttons: buttons)
             } else if let coreVC = confirmSendVC.coreVC {
                 // The wallet is locked, so the result waits for the PIN.
-                let earlier = coreVC.deferredPresentation
-                coreVC.deferredPresentation = {
-                    earlier?()
+                coreVC.deferUntilSignIn {
                     confirmSendVC.showResultAlert(id: id, title: title, message: message, buttons: buttons)
                 }
             }

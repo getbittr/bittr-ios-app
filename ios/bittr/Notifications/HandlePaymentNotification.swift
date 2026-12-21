@@ -872,7 +872,7 @@ extension CoreViewController {
             // The swap screen carries amounts, so it waits for the PIN.
             guard self.userHasSignedIn else {
                 Log.info("openSwapStatus while locked. Deferring until the PIN is entered.")
-                self.deferredPresentation = { [weak self] in self?.openSwapStatus() }
+                self.deferUntilSignIn { [weak self] in self?.openSwapStatus() }
                 return
             }
             

@@ -344,6 +344,15 @@ extension CoreViewController {
         }
     }
     
+    // Work asked for while the PIN is up runs after it, in the order it was asked.
+    func deferUntilSignIn(_ work: @escaping () -> Void) {
+        let earlier = self.deferredPresentation
+        self.deferredPresentation = {
+            earlier?()
+            work()
+        }
+    }
+    
     func handlePendingWork() {
         
         // Pending work waits until the PIN has been entered.
