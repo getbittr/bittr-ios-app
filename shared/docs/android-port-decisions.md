@@ -921,7 +921,13 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 
 **2026-12-03.**
 
-- **Payment links from other apps** (`bitcoin:` and `lightning:`) aren't accepted yet. They have their own ticket.
+- **A payment link from another app** (`bitcoin:` or `lightning:`) that arrives before sign-in is held in memory
+  only, as the in-app browser's LNURL is, so it's gone if the app is swiped away first. iOS keeps it in
+  UserDefaults. Both forget it after 10 minutes.
+- **Only lower-case `bitcoin:` and `lightning:` links open bittr.** Android matches intent-filter schemes
+  case-sensitively, and lint refuses upper-case ones. iOS accepts any case.
+- **The app runs as `singleTask`**, so a link opens the one bittr task, as iOS does, instead of a second copy of
+  the app inside the app that sent it.
 - **An LNURL service on a `.onion` address over http is refused.** iOS accepts it. The manifest blocks plain
   http for the whole app, and the HTTP client never follows a redirect between https and http.
 - **A private or malformed host is refused** with the general LNURL error, as before.

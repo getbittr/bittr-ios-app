@@ -4,6 +4,9 @@ import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.lnurl.LnurlSource
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -667,6 +670,39 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a payment is reported as being sent until it ends`() = runTest {
+        val reports = mutableListOf<Boolean>()
+        val source = FakeSource(lightningBalance = 10_000)
+        source.payment = Result.failure(LightningPaymentFailedException())
+        val controller = SendController(source, this)
+        controller.onSendingChange = { reports += it }
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+
+        controller.onConfirm()
+        assertEquals(listOf(true), reports)
+        advanceUntilIdle()
+        assertEquals(listOf(true, false), reports)
+    }
+
+    @Test
+    fun `a payment cut off by closing Send is no longer reported as being sent`() = runTest {
+        val reports = mutableListOf<Boolean>()
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(FakeSource(lightningBalance = 10_000), sendScope)
+        controller.onSendingChange = { reports += it }
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+
+        controller.onConfirm()
+        sendScope.cancel()
+        advanceUntilIdle()
+        assertEquals(listOf(true, false), reports)
+    }
+
+    @Test
     fun `a finished send catches up on moved balances, so the next Back refreshes nothing`() = runTest {
         val updates = Channel<Any>(Channel.UNLIMITED).apply { trySend(0) }
         val source = FakeSource(lightningBalance = 10_000, walletUpdates = updates.receiveAsFlow())
@@ -778,6 +814,22 @@ class SendControllerTest {
             controller.onBack()
             controller.onAmountChange("")
         }
+    }
+
+    @Test
+    fun `a payment link from another app only fills in its LNURL, which next then pays`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.onPaymentLink("lightning:$lightningAddress")
+        advanceUntilIdle()
+        assertEquals(lightningAddress, controller.state.value.toText)
+        assertEquals(SendMode.Lightning, controller.state.value.mode)
+        assertTrue(source.fetched.isEmpty())
+
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
     }
 
     @Test

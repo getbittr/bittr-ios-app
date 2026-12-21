@@ -173,6 +173,9 @@ class SendController(
     private val _effects = Channel<SendEffect>(Channel.BUFFERED)
     val effects: Flow<SendEffect> = _effects.receiveAsFlow()
 
+    // Told while a payment runs, also when the screen is out of composition.
+    var onSendingChange: (Boolean) -> Unit = {}
+
     private var maxSendableOnchainSats: Long? = null
     private var didTapAvailable = false
 
@@ -352,11 +355,19 @@ class SendController(
         handleLnurl(raw, null, origin)
     }
 
+    /** `checkForPendingURI`: a link from another app only fills in Send, so an LNURL waits for Next. */
+    fun onPaymentLink(link: String) = onDestination(DestinationParser.parse(link, source.network), link.trim(), fromOtherApp = true)
+
     /**
      * `handleScannedOrPastedString`, fed by the scanner or by [onPaste]. An LNURL is handled
      * straight away, as iOS calls `handleLNURL` from here.
      */
-    fun onDestination(destination: Destination, raw: String = "", lnurlSource: LnurlSource = LnurlSource.QrScan) {
+    fun onDestination(
+        destination: Destination,
+        raw: String = "",
+        lnurlSource: LnurlSource = LnurlSource.QrScan,
+        fromOtherApp: Boolean = false,
+    ) {
         val tappedAvailable = didTapAvailable
         val earlierAmount = _state.value.amountText
         forgetEarlierCode()
@@ -364,7 +375,7 @@ class SendController(
             is Destination.Lnurl -> {
                 _state.update { it.copy(toText = destination.raw, mode = SendMode.Lightning) }
                 refreshAvailable()
-                handleLnurl(destination.raw, destination, lnurlSource)
+                if (!fromOtherApp) handleLnurl(destination.raw, destination, lnurlSource)
                 return
             }
             is Destination.Lightning -> {
@@ -848,6 +859,7 @@ class SendController(
     private fun performOnchain() {
         val confirm = _state.value.confirm ?: return
         if (confirm.sending) return
+        onSendingChange(true)
         setSending(true)
         scope.launch {
             val result = source.sendOnchain(
@@ -869,11 +881,12 @@ class SendController(
                 return@launch
             }
             finishSend(txId)
-        }
+        }.invokeOnCompletion { onSendingChange(false) }
     }
 
     /** `performLightningPayment`. */
     private fun payLightning(confirm: ConfirmState) {
+        onSendingChange(true)
         setSending(true)
         scope.launch {
             val result = source.payInvoice(confirm.addressOrInvoice, if (confirm.invoiceHasAmount) null else confirm.amountSats)
@@ -891,7 +904,7 @@ class SendController(
                 return@launch
             }
             finishSend(paymentId, note)
-        }
+        }.invokeOnCompletion { onSendingChange(false) }
     }
 
     /**

@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -125,6 +126,8 @@ fun SendRoute(
     onSwapAndPayInvoice: (invoice: String, amountSats: Long) -> Unit = { _, _ -> },
     onSwapAndPayAddress: (address: String, amountSats: Long) -> Unit = { _, _ -> },
     lnurlRequest: SendLnurlRequest? = null,
+    paymentLink: String? = null,
+    onSendingChange: (Boolean) -> Unit = {},
 ) {
     // Kept on the sheet's back-stack entry, not this composition — see [rememberRetained].
     val controller = rememberRetained("send") { scope -> SendController(source, scope) }
@@ -153,8 +156,12 @@ fun SendRoute(
     LaunchedEffect(lnurlRequest) {
         if (lnurlRequest != null) controller.onLnurl(lnurlRequest.raw, lnurlRequest.source)
     }
+    LaunchedEffect(paymentLink) {
+        if (paymentLink != null) controller.onPaymentLink(paymentLink)
+    }
 
     val state by controller.state.collectAsState()
+    SideEffect { controller.onSendingChange = onSendingChange }
     SendScreen(state, controller, onDown, onOpenScanner, modifier)
 }
 
