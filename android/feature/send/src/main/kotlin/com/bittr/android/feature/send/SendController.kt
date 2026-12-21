@@ -875,14 +875,15 @@ class SendController(
     private suspend fun finishSend(id: String, note: String? = null, isLightning: Boolean = false) {
         val historyId = source.settledTransactionId(id)
         if (note != null) source.storeTransactionNote(historyId ?: id, note)
+        // Also for a closed Send, whose sheet can be rebuilt open after sliding away.
+        resetFields()
+        _state.update { it.copy(confirm = null) }
         if (sendIsClosed) {
             // A payment that is still pending is reported by the node once it ends.
             if (isLightning && source.lightningPaymentIsPending(id)) return
             if (historyId != null) source.openTransactionOutsideSend(historyId) else source.alertOutsideSend(SendStrings.SUCCESS, SendStrings.TRANSACTION_SUCCESS)
             return
         }
-        resetFields()
-        _state.update { it.copy(confirm = null) }
         balancesMovedWhileConfirming = false
         refreshAvailable(quiet = true)
         if (historyId != null) {

@@ -804,6 +804,8 @@ class SendControllerTest {
         advanceUntilIdle()
 
         assertEquals(listOf("txid"), source.openedOutsideSend)
+        assertNull("a sheet rebuilt open isn't left on a confirm page that is sending", controller.state.value.confirm)
+        assertEquals("", controller.state.value.toText)
     }
 
     @Test
