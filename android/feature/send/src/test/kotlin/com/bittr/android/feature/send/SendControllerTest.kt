@@ -110,6 +110,8 @@ class SendControllerTest {
         override var paymentScope: CoroutineScope? = null
         val openedOutsideSend = mutableListOf<String>()
         val alertsOutsideSend = mutableListOf<String>()
+        var paymentIsPending = false
+        override suspend fun lightningPaymentIsPending(id: String) = paymentIsPending
         override fun openTransactionOutsideSend(id: String) {
             openedOutsideSend += id
         }
@@ -846,10 +848,11 @@ class SendControllerTest {
         assertEquals(listOf("hash"), source.openedOutsideSend)
     }
 
-    private suspend fun TestScope.payInvoiceAndCloseSend(result: Result<String>): FakeSource {
+    private suspend fun TestScope.payInvoiceAndCloseSend(result: Result<String>, pending: Boolean = false): FakeSource {
         val source = FakeSource(lightningBalance = 10_000).apply {
             paymentScope = this@payInvoiceAndCloseSend
             payment = result
+            paymentIsPending = pending
         }
         val sendScope = CoroutineScope(coroutineContext + Job())
         val controller = SendController(source, sendScope)
@@ -867,6 +870,14 @@ class SendControllerTest {
         val source = payInvoiceAndCloseSend(Result.failure(IllegalStateException("route not found")))
 
         assertEquals(listOf(SendStrings.UNEXPECTED_ERROR), source.alertsOutsideSend)
+    }
+
+    @Test
+    fun `a lightning payment still pending after the wait leaves its result to the node`() = runTest {
+        val source = payInvoiceAndCloseSend(Result.success("hash"), pending = true)
+
+        assertTrue(source.alertsOutsideSend.isEmpty())
+        assertTrue(source.openedOutsideSend.isEmpty())
     }
 
     @Test

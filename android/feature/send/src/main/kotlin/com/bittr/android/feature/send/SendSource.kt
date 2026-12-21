@@ -86,6 +86,9 @@ interface SendSource {
     // Send can be closed while a payment is being sent, so the payment runs here and its result shows outside Send.
     val paymentScope: CoroutineScope? get() = null
 
+    // The wait for a Lightning payment ran out before the payment ended.
+    suspend fun lightningPaymentIsPending(id: String): Boolean = false
+
     fun openTransactionOutsideSend(id: String) = Unit
 
     fun alertOutsideSend(title: String, message: String) = Unit

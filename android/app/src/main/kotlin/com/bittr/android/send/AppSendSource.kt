@@ -138,6 +138,10 @@ class AppSendSource(
         }
     }
 
+    override suspend fun lightningPaymentIsPending(id: String): Boolean = io {
+        runCatching { lightning.payment(id)?.status == PaymentStatusView.Pending }.getOrDefault(false)
+    }
+
     override suspend fun settledTransactionId(id: String): String? = io {
         runCatching { lightning.syncWallets() }
         refresh()

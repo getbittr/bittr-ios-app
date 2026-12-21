@@ -862,7 +862,7 @@ class SendController(
                 }
                 return@launch
             }
-            finishSend(paymentId, note)
+            finishSend(paymentId, note, isLightning = true)
         }
     }
 
@@ -872,10 +872,12 @@ class SendController(
      * @param note an LNURL description, stored against the history row's id as iOS stores it
      *   against `kind.transactionID ?? id`.
      */
-    private suspend fun finishSend(id: String, note: String? = null) {
+    private suspend fun finishSend(id: String, note: String? = null, isLightning: Boolean = false) {
         val historyId = source.settledTransactionId(id)
         if (note != null) source.storeTransactionNote(historyId ?: id, note)
         if (sendIsClosed) {
+            // A payment that is still pending is reported by the node once it ends.
+            if (isLightning && source.lightningPaymentIsPending(id)) return
             if (historyId != null) source.openTransactionOutsideSend(historyId) else source.alertOutsideSend(SendStrings.SUCCESS, SendStrings.TRANSACTION_SUCCESS)
             return
         }
