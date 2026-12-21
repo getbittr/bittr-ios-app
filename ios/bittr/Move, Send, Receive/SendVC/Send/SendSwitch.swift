@@ -17,6 +17,7 @@ extension SendViewController {
         self.pendingOnchainAddress = ""
         self.pendingOnchainAmount = 0
         self.clearPendingLnurlState()
+        self.bitcoinQR = ""
     }
     
     func updateLabels() {

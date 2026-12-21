@@ -65,4 +65,13 @@ class SendMathTest {
     fun `the available label groups the amount`() {
         assertEquals("You can send 290 000 satoshis.", SendMath.availableLabel(290_000))
     }
+
+    @Test
+    fun `the inserted text is what replaced the selection`() {
+        assertEquals("c", SendMath.insertedText("ab", 2, 2, "abc", 3))
+        assertEquals("XY", SendMath.insertedText("abcd", 1, 3, "aXYd", 3))
+        assertEquals("bc1qB", SendMath.insertedText("bc1qA", 0, 0, "bc1qBbc1qA", 5))
+        assertEquals("", SendMath.insertedText("abc", 3, 3, "ab", 2))
+        assertEquals("a keyboard that rewrites the word did more than insert", "", SendMath.insertedText("teh", 3, 3, "the ", 4))
+    }
 }

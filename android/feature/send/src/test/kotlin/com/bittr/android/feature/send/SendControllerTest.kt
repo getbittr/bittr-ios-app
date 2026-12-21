@@ -27,6 +27,9 @@ class SendControllerTest {
 
     private val address = "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
 
+    // As a user types it: one character at a time, never a paste.
+    private fun SendController.type(text: String) = text.indices.forEach { onToChange(text.take(it + 1), text.substring(it, it + 1)) }
+
     private class FakeSource(
         private val lightningBalance: Long = 0L,
         private val responses: Map<String, String> = emptyMap(),
@@ -195,7 +198,7 @@ class SendControllerTest {
             ),
         )
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         val focusAmount = controller.onToReturn()
         advanceUntilIdle()
 
@@ -246,7 +249,7 @@ class SendControllerTest {
     fun `an amount outside the range says between what`() = runTest {
         val source = FakeSource(lightningBalance = 10_000, responses = mapOf(wellKnown to payRequest(min = 1_000_000, max = 2_000_000)))
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
         controller.onAmountChange("5")
@@ -267,7 +270,7 @@ class SendControllerTest {
             ),
         )
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
 
@@ -293,7 +296,7 @@ class SendControllerTest {
         val source = FakeSource(lightningBalance = 10_000, responses = mapOf(wellKnown to payRequest(min = 1_000, max = 1_000_000_000)))
         source.failOnce += wellKnown
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
         assertRetryAlert(controller.state.value.alert)
@@ -307,11 +310,30 @@ class SendControllerTest {
     }
 
     @Test
+    fun `Return requests an LNURL again after its request failed`() = runTest {
+        val source = FakeSource(lightningBalance = 10_000, responses = mapOf(wellKnown to payRequest(min = 1_000, max = 1_000_000_000)))
+        source.failOnce += wellKnown
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAlertButton(0)
+
+        assertEquals(false, controller.onToReturn())
+        advanceUntilIdle()
+        assertEquals(listOf(wellKnown, wellKnown), source.fetched)
+        assertEquals(1, controller.state.value.focusAmountRequests)
+
+        controller.onToReturn()
+        advanceUntilIdle()
+        assertEquals("a request waiting for its amount isn't fetched again", listOf(wellKnown, wellKnown), source.fetched)
+    }
+
+    @Test
     fun `a service that answers HTML offers try again, which fetches it again`() = runTest {
         val source = FakeSource(lightningBalance = 10_000, responses = mapOf(wellKnown to payRequest(min = 1_000, max = 1_000_000_000)))
         source.htmlOnce += wellKnown
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
         assertRetryAlert(controller.state.value.alert)
@@ -329,7 +351,7 @@ class SendControllerTest {
         val source = FakeSource()
         source.notFound += wellKnown
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
 
@@ -344,7 +366,7 @@ class SendControllerTest {
         val source = FakeSource(responses = mapOf(wellKnown to payRequest(min = 1_000, max = 1_000_000_000)))
         source.failOnce += wellKnown
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
 
@@ -367,7 +389,7 @@ class SendControllerTest {
         )
         source.htmlOnce += payCall
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
         controller.onAmountChange("150")
@@ -393,7 +415,7 @@ class SendControllerTest {
         )
         source.failOnce += payCall
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
         controller.onAmountChange("150")
@@ -470,7 +492,7 @@ class SendControllerTest {
     @Test
     fun `a pasted invoice is confirmed as exactly what is paid`() = runTest {
         val controller = SendController(FakeSource(lightningBalance = 10_000), this)
-        controller.onToChange(invoice150Sats)
+        controller.type(invoice150Sats)
         controller.onNext()
         advanceUntilIdle()
 
@@ -511,7 +533,7 @@ class SendControllerTest {
     fun `an unsupported tag and a private host are refused without paying`() = runTest {
         val source = FakeSource(responses = mapOf(wellKnown to """{"tag":"channelRequest"}"""))
         val controller = SendController(source, this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
         advanceUntilIdle()
         assertEquals("We currently only support lightning pay and withdraw requests.", controller.state.value.alert!!.message)
@@ -533,7 +555,7 @@ class SendControllerTest {
         val collecting = launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
 
         controller.onModeSelected(SendMode.Onchain)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("300000")
         controller.onNext()
         advanceUntilIdle()
@@ -562,7 +584,7 @@ class SendControllerTest {
     fun `a fiat amount to an address reaches the confirm page converted to sats`() = runTest {
         val controller = SendController(FakeSource(), this)
         controller.onModeSelected(SendMode.Onchain)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onCurrencyButton()
         controller.onAlertButton(3)
         controller.onAmountChange("5")
@@ -584,7 +606,7 @@ class SendControllerTest {
     fun `an amount at the drain sends the maximum`() = runTest {
         val controller = SendController(FakeSource(), this)
         controller.onModeSelected(SendMode.Onchain)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("290000")
         controller.onNext()
         advanceUntilIdle()
@@ -605,7 +627,7 @@ class SendControllerTest {
         controller.onModeSelected(SendMode.Onchain)
         advanceUntilIdle()
         assertEquals(SendMath.availableLabel(290_000), controller.state.value.available)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("5000")
         controller.onNext()
         advanceUntilIdle()
@@ -679,7 +701,7 @@ class SendControllerTest {
         // Confirmed, then the app goes to the background: Send leaves composition and with it the
         // screen's collector, and the payment finishes with no one listening.
         controller.onModeSelected(SendMode.Onchain)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("5000")
         controller.onNext()
         advanceUntilIdle()
@@ -703,7 +725,7 @@ class SendControllerTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.effects.toList(effects) }
 
         controller.onModeSelected(SendMode.Onchain)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("5000")
         controller.onNext()
         advanceUntilIdle()
@@ -742,7 +764,7 @@ class SendControllerTest {
         for (replace in listOf<() -> Unit>(
             { controller.onPaste(invoice150Sats) },
             { controller.onDestination(Destination.OnChain(address)) },
-            { controller.onModeSelected(SendMode.Lightning); controller.onToChange(invoice150Sats) },
+            { controller.onModeSelected(SendMode.Lightning); controller.type(invoice150Sats) },
         )) {
             controller.onPaste(lightningAddress)
             advanceUntilIdle()
@@ -761,7 +783,7 @@ class SendControllerTest {
     @Test
     fun `return puts the bare LNURL in the field, so next still pays it`() = runTest {
         val controller = SendController(rangeSource(), this)
-        controller.onToChange("lightning:$lightningAddress")
+        controller.type("lightning:$lightningAddress")
         controller.onToReturn()
         advanceUntilIdle()
         assertEquals(lightningAddress, controller.state.value.toText)
@@ -775,9 +797,9 @@ class SendControllerTest {
     @Test
     fun `an answer for an earlier recipient is dropped`() = runTest {
         val controller = SendController(rangeSource(), this)
-        controller.onToChange(lightningAddress)
+        controller.type(lightningAddress)
         controller.onToReturn()
-        controller.onToChange("someone else")
+        controller.onToChange("someone else", "e")
         advanceUntilIdle()
 
         assertEquals(0, controller.state.value.focusAmountRequests)
@@ -791,7 +813,7 @@ class SendControllerTest {
         controller.onPaste(lightningAddress)
         advanceUntilIdle()
         controller.onAmountChange("150")
-        source.during = "$callback?amount=150000" to { controller.onToChange("someone else") }
+        source.during = "$callback?amount=150000" to { controller.onToChange("someone else", "e") }
         controller.onNext()
         advanceUntilIdle()
 
@@ -1000,7 +1022,7 @@ class SendControllerTest {
     fun `an amount above the maximum says how much less to send`() = runTest {
         val controller = SendController(FakeSource(), this)
         controller.onModeSelected(SendMode.Onchain)
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("291500")
         controller.onNext()
         advanceUntilIdle()
@@ -1025,6 +1047,24 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a typed amount stays after the confirm page showed it`() = runTest {
+        val controller = SendController(rangeSource(), this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAmountChange("150")
+        controller.onNext()
+        advanceUntilIdle()
+        assertEquals(invoice150Sats, controller.state.value.confirm?.addressOrInvoice)
+        controller.onBack()
+
+        controller.onToChange("", "")
+        controller.type(address)
+        controller.onToReturn()
+        assertEquals("150", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `a combined QR that falls back to on-chain keeps the link's amount, else the invoice's`() = runTest {
         val controller = SendController(FakeSource(lightningBalance = 0), this)
         controller.onPaste("bitcoin:$address?amount=0.00002&lightning=$invoice150Sats")
@@ -1036,13 +1076,155 @@ class SendControllerTest {
     }
 
     @Test
+    fun `a combined QR's address is forgotten when the recipient changes`() = runTest {
+        val combined = "bitcoin:$address?lightning=$invoice150Sats"
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste(combined)
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+
+        for (change in listOf<() -> Unit>(
+            { controller.onPaste(invoice150Sats) },
+            { controller.type(invoice150Sats) },
+            {
+                controller.onNext()
+                advanceUntilIdle()
+                controller.onConfirm()
+                advanceUntilIdle()
+            },
+        )) {
+            controller.onModeSelected(SendMode.Lightning)
+            controller.onPaste(combined)
+            change()
+            controller.onModeSelected(SendMode.Onchain)
+            assertEquals("", controller.state.value.toText)
+        }
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a code pasted into the To field is handled as the Paste button does`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        assertTrue(controller.onToChange(address, address))
+        assertEquals(SendMode.Onchain, controller.state.value.mode)
+
+        controller.onModeSelected(SendMode.Lightning)
+        val combined = "bitcoin:$address?lightning=$invoice150Sats"
+        assertTrue(controller.onToChange(combined, combined))
+        assertEquals(invoice150Sats, controller.state.value.toText)
+        assertEquals("150", controller.state.value.amountText)
+
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+        controller.onModeSelected(SendMode.Lightning)
+        controller.type(address)
+        assertEquals(SendMode.Lightning, controller.state.value.mode)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a paste over a selection or after typed text is handled as the Paste button does`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
+        assertEquals("150", controller.state.value.amountText)
+
+        assertTrue(controller.onToChange(address, address))
+        assertEquals(SendMode.Onchain, controller.state.value.mode)
+        assertEquals(address, controller.state.value.toText)
+        assertEquals("", controller.state.value.amountText)
+
+        controller.onModeSelected(SendMode.Lightning)
+        controller.type("to ")
+        assertTrue(controller.onToChange("to $invoice150Sats", invoice150Sats))
+        assertEquals(invoice150Sats, controller.state.value.toText)
+        assertEquals("150", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a code pasted in front of one of the same kind replaces it`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        val earlier = address.dropLast(6)
+        controller.type(earlier)
+
+        assertTrue(controller.onToChange(address + earlier, address))
+        assertEquals(address, controller.state.value.toText)
+    }
+
+    @Test
+    fun `text that a keyboard completes in one go stays typed`() = runTest {
+        val source = rangeSource()
+        val controller = SendController(source, this)
+        controller.type(lightningAddress.removeSuffix(".com"))
+
+        assertEquals(false, controller.onToChange(lightningAddress, ".com"))
+        advanceUntilIdle()
+        assertEquals(lightningAddress, controller.state.value.toText)
+        assertEquals(emptyList<String>(), source.fetched)
+    }
+
+    @Test
+    fun `Return after a pasted combined QR keeps its address for Regular`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
+        controller.onToReturn()
+        advanceUntilIdle()
+        controller.onBack()
+
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+    }
+
+    @Test
+    fun `Return keeps the amount of a code that was already handled`() = runTest {
+        val controller = SendController(FakeSource(), this)
+        controller.onPaste("bitcoin:$address?amount=0.001")
+        assertEquals("100000", controller.state.value.amountText)
+
+        assertTrue(controller.onToReturn())
+        assertEquals(address, controller.state.value.toText)
+        assertEquals("100000", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a combined QR entered in the To field keeps its address for Regular`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.type("bitcoin:$address?lightning=$invoice150Sats")
+        controller.onToReturn()
+        advanceUntilIdle()
+        controller.onBack()
+        assertEquals(invoice150Sats, controller.state.value.toText)
+
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+    }
+
+    @Test
+    fun `tapping the type that's already selected keeps what was entered`() = runTest {
+        val controller = SendController(FakeSource(lightningBalance = 1_000), this)
+        controller.onPaste("bitcoin:$address?lightning=$invoice150Sats")
+
+        controller.onModeSelected(SendMode.Lightning)
+        assertEquals(invoice150Sats, controller.state.value.toText)
+        assertEquals("150", controller.state.value.amountText)
+
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+        controller.onModeSelected(SendMode.Onchain)
+        assertEquals(address, controller.state.value.toText)
+        assertEquals("150", controller.state.value.amountText)
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `a refused link clears the fields and says why`() = runTest {
         val controller = SendController(FakeSource(), this)
         for ((link, message) in mapOf(
             "bitcoin:$address?req-x=1" to SendStrings.UNSUPPORTED_PAYMENT_LINK,
             "bitcoin:$address?amount=50,000" to SendStrings.INVALID_PAYMENT_LINK,
         )) {
-            controller.onToChange(address)
+            controller.type(address)
             controller.onAmountChange("5")
             controller.onPaste(link)
             assertEquals(message, controller.state.value.alert?.message)
@@ -1066,7 +1248,7 @@ class SendControllerTest {
         controller.onAlertButton(3)
         advanceUntilIdle()
         source.price = null
-        controller.onToChange(address)
+        controller.type(address)
         controller.onAmountChange("5")
         controller.onNext()
         advanceUntilIdle()
