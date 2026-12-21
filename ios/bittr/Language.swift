@@ -451,8 +451,6 @@ class Language: NSObject {
             "paymentrequestfailed2": "We couldn't process this payment request. If this keeps happening, please contact support@getbittr.com.",
             "paymentrequest": "Payment Request",
             "paymentrequest2": "Someone wants to pay you <b><amount> satoshis</b>! Please sign in to accept the payment.",
-            "paymentrequest3": "Someone wants to pay you <b><amount> satoshis</b>! Accept now or try again later in Device Details.",
-            "handlenow": "Handle now",
             "notification": "Notification",
             "notificationhandlingfail": "We cannot handle the notification you've received, because it doesn't contain the data we expect.",
             "recipientRejected": "Recipient rejected",

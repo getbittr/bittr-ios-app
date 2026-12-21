@@ -24,6 +24,7 @@ class CoreViewController: UIViewController {
     var deferredPayoutChoice:(() -> Void)? // A channel-full choice made while the PIN was up.
     var resultAlertsInLine = [() -> Void]() // Payment results waiting for the one on screen to be closed.
     weak var resultAlertHost:UIViewController?
+    var paymentRequestBeingAnswered:String? // The Lightning address request whose invoice is being made.
     var loadingMessageAfterSignIn:String? // A loading card someone asked for while the PIN was up.
     var privacyCover:UIView? // Hides the wallet from the app switcher snapshot.
     var lockedDuringSignup = false
