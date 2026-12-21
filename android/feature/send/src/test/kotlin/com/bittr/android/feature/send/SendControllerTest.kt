@@ -676,6 +676,7 @@ class SendControllerTest {
 
         controller.onConfirm()
         sendScope.cancel()
+        advanceUntilIdle()
         assertEquals(listOf(true, false), reports)
     }
 
