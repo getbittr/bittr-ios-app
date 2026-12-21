@@ -3,6 +3,7 @@ package com.bittr.android.send
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import com.bittr.android.core.common.TestID
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletOverviewSource
 import com.bittr.android.core.wallet.WalletService
@@ -17,7 +18,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,7 +40,7 @@ class PaymentLinkRequest(val link: String, val receivedAt: Long)
 
 // A bitcoin: or lightning: link from another app, held until the PIN and the sync are done, as iOS's pendingPaymentURI.
 class PaymentLinks(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val walletState: StateFlow<WalletState>,
     private val overview: StateFlow<WalletOverview>,
     incomingPaymentUnderWay: Flow<Boolean> = flowOf(false),
@@ -63,17 +66,18 @@ class PaymentLinks(
 
     private var held: PaymentLinkRequest? = null
     private var toFill: String? = null
+    private var syncingExpiry: Job? = null
 
     init {
         scope.launch {
             var wasSignedIn = walletState.value == WalletState.Ready
             var wasSynced = overview.value.hasSynced
-            combine(walletState, overview) { state, wallet -> (state == WalletState.Ready) to wallet.hasSynced }
+            combine(walletState, overview) { state, wallet -> Triple(state == WalletState.Ready, wallet.hasSynced, wallet.nodeStart == SyncStep.Failed) }
                 .distinctUntilChanged()
-                .collect { (signedIn, synced) ->
+                .collect { (signedIn, synced, nodeFailed) ->
                     when {
                         !signedIn -> {
-                            _uiState.update { it.copy(syncing = false) }
+                            hideSyncing()
                             // A link still waiting to open waits for the PIN again.
                             ready.value?.let { waiting ->
                                 held = waiting
@@ -81,10 +85,12 @@ class PaymentLinks(
                             }
                         }
                         synced -> {
-                            _uiState.update { it.copy(syncing = false) }
+                            hideSyncing()
                             if (!(wasSignedIn && wasSynced)) heldLink()?.let(::openSend)
                         }
-                        !wasSignedIn && heldLink() != null -> _uiState.update { it.copy(syncing = true) }
+                        // Without a node there is no sync to wait for, and the card would block the app.
+                        nodeFailed -> hideSyncing()
+                        !_uiState.value.syncing -> heldLink()?.let(::showSyncing)
                     }
                     wasSignedIn = signedIn
                     wasSynced = synced
@@ -99,6 +105,7 @@ class PaymentLinks(
         if (signedIn && heldLink() == null) return openSend(request)
         held = request
         if (!signedIn) _uiState.update { it.copy(askToSignIn = true) }
+        if (_uiState.value.syncing) showSyncing(request)
     }
 
     fun onSignInAlertClosed() = _uiState.update { it.copy(askToSignIn = false) }
@@ -128,6 +135,22 @@ class PaymentLinks(
     }
 
     private fun isFresh(request: PaymentLinkRequest) = clockMillis() - request.receivedAt < HELD_LINK_LIFETIME_MS
+
+    // The card goes when the link it waits for expires, as it lets nothing else be tapped.
+    private fun showSyncing(request: PaymentLinkRequest) {
+        syncingExpiry?.cancel()
+        _uiState.update { it.copy(syncing = true) }
+        syncingExpiry = scope.launch {
+            delay(HELD_LINK_LIFETIME_MS - (clockMillis() - request.receivedAt))
+            held = null
+            _uiState.update { it.copy(syncing = false) }
+        }
+    }
+
+    private fun hideSyncing() {
+        syncingExpiry?.cancel()
+        _uiState.update { it.copy(syncing = false) }
+    }
 
     private fun openSend(request: PaymentLinkRequest) {
         held = null

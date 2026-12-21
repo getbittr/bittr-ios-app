@@ -1,9 +1,11 @@
 package com.bittr.android.send
 
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +20,8 @@ class PaymentLinksTest {
     private val overview = MutableStateFlow(WalletOverview(hasNode = true))
     private val receivingPayment = MutableStateFlow(false)
     private var now = 1_000_000L
-    private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher()), walletState, overview, receivingPayment) { now }
+    private val scheduler = TestCoroutineScheduler()
+    private val links = PaymentLinks(CoroutineScope(UnconfinedTestDispatcher(scheduler)), walletState, overview, receivingPayment) { now }
 
     init {
         links.setHomeShown(true)
@@ -67,6 +70,33 @@ class PaymentLinksTest {
 
         overview.value = overview.value.copy(hasSynced = true)
         assertEquals(second, openedLink())
+        assertNull(links.forSend.value)
+    }
+
+    @Test
+    fun `the syncing card goes when the node fails to start, and the link still opens if it recovers`() {
+        links.receive(link)
+        walletState.value = WalletState.Ready
+        assertTrue(links.uiState.value.syncing)
+
+        overview.value = overview.value.copy(nodeStart = SyncStep.Failed)
+        assertFalse(links.uiState.value.syncing)
+
+        overview.value = overview.value.copy(nodeStart = SyncStep.Done, hasSynced = true)
+        assertEquals(link, openedLink())
+    }
+
+    @Test
+    fun `the syncing card goes when the link it waits for expires`() {
+        links.receive(link)
+        walletState.value = WalletState.Ready
+        assertTrue(links.uiState.value.syncing)
+
+        now += PaymentLinks.HELD_LINK_LIFETIME_MS
+        scheduler.advanceTimeBy(PaymentLinks.HELD_LINK_LIFETIME_MS + 1)
+        assertFalse(links.uiState.value.syncing)
+
+        overview.value = overview.value.copy(hasSynced = true)
         assertNull(links.forSend.value)
     }
 
