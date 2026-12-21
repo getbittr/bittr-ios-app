@@ -7,12 +7,28 @@
 
 import UIKit
 
+class SendToTextField: UITextField {
+    // Handle pasting in the Address/Invoice text field similarly as the Paste/Scan buttons.
+    var onPaste: ((String) -> Void)?
+    override func paste(_ sender: Any?) {
+        if let onPaste, let pasted = UIPasteboard.general.string, pasted.parsedPaymentCode().isRecognized {
+            onPaste(pasted)
+        } else {
+            super.paste(sender)
+        }
+    }
+}
+
 extension SendViewController {
     
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
         // Reset didTapAvailable boolean upon manual changes.
         if textField == self.amountTextField { self.didTapAvailable = false }
-        if textField == self.toTextField { self.clearPendingLnurlState() }
+        if textField == self.toTextField {
+            self.clearPendingLnurlState()
+            self.bitcoinQR = ""
+            self.toTextIsTyped = true
+        }
         return true
     }
     
@@ -21,24 +37,36 @@ extension SendViewController {
         if textField == self.toTextField {
             let enteredText = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             
-            // Check whether this is an invoice or LNURL.
-            let lightningInvoice = enteredText.extractLightningInvoice()
-            let lnurl = enteredText.extractLNURL()
-            if lightningInvoice != nil || lnurl != nil {
+            // Check if we can parse entered text successfully.
+            let paymentCode = enteredText.parsedPaymentCode()
+            guard paymentCode.isRecognized else {
+                // Move to Amount field.
+                self.amountTextField.becomeFirstResponder()
+                return true
+            }
+            
+            if self.toTextIsTyped {
+                // Update switch and labels.
+                self.pasteCode(enteredText)
+            } else {
                 self.view.endEditing(true)
-                self.onchainOrLightning = .lightning
-                self.updateLabels()
-                if let lnurl {
+                // An LNURL from another app, or one whose request failed.
+                if let lnurl = paymentCode.lnurl, self.pendingLNURLCallback == nil, self.pendingWithdrawCallback == nil {
                     self.handleLNURL(code: lnurl)
-                    return true
-                } else if let lightningInvoice, lightningInvoice.bolt11Invoice()?.amountMilliSatoshis() != nil {
-                    self.checkSendLightning()
                     return true
                 }
             }
-            
-            // Otherwise, move to amount field
-            self.amountTextField.becomeFirstResponder()
+            let handledCode = self.toTextField.text ?? ""
+            let handledInvoice = handledCode.bolt11Invoice()
+            if handledInvoice?.amountMilliSatoshis() != nil {
+                // Invoice with amount. Proceed to Confirm page.
+                self.checkSendLightning()
+            } else if handledInvoice != nil || (self.onchainOrLightning == .onchain && !handledCode.isEmpty) {
+                // Invoice without amount, or onchain address.
+                self.amountTextField.becomeFirstResponder()
+            } else if handledCode.bolt12Offer() != nil {
+                self.checkSendLightning()
+            }
             return true
             
         } else if textField == self.amountTextField {

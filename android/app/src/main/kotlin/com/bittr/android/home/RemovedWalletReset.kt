@@ -10,7 +10,9 @@ import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.di.WalletComposition
 import com.bittr.android.events.TransactionConfirmations
-import com.bittr.android.push.BittrPayoutTracker
+import com.bittr.android.feature.send.SendSource
+import com.bittr.android.push.PushCoordinator
+import com.bittr.android.push.PushStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -20,6 +22,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -70,23 +73,28 @@ object RemovedWalletResetModule {
         profits: AppProfits,
         customers: BittrCustomerStore,
         confirmations: TransactionConfirmations,
-        payouts: BittrPayoutTracker,
+        payouts: PushStore,
+        push: PushCoordinator,
         homeCache: HomeCache,
         descriptions: TransactionDescriptionStore,
         notes: TransactionNoteStore,
         swaps: SwapStore,
+        send: SendSource,
     ): RemovedWalletReset = RemovedWalletReset(
         walletState = wallet.state,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        resets = listOf(
+        resets = listOf<() -> Unit>(
+            // A payment still being sent has no wallet left to report its result in.
+            { send.paymentScope?.coroutineContext?.cancelChildren() },
             // `bittrWallet = BittrWallet()`: balance, channels, transactions, height.
             composition.resetOverview,
             // `deleteClientInfo()`: `walletcache`, `device`; and the profit figures computed from them.
             homeCache::clear,
             customers::clearAccount,
             profits::reset,
-            // The payout iOS tracks as `lightningNotification`, and which rows were already opened.
+            // The waiting pushes, answered payouts and payout invoices, and the opened or waiting rows.
             payouts::clear,
+            push::reset,
             confirmations::reset,
             // Which transactions were swaps, and what each was called or noted as.
             descriptions::clear,

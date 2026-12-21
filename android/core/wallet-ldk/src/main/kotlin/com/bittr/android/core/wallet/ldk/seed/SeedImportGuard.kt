@@ -89,13 +89,9 @@ class SeedImportGuard(
      * Keeps it, quarantines it, or finds nothing, without asking the vault
      * first.
      *
-     * For a caller that has just *replaced* the seed on purpose — the app's
-     * create and restore, where `SeedWalletService` writes the phrase itself
-     * and the vault already answers `Present` for the new one. There
-     * [prepareForImport]'s early return would keep the previous wallet's state
-     * live under the new seed, which is exactly what this class exists to
-     * stop. The caller owns the ordering argument that [SeedImporter] makes
-     * here: see `NodeBackedWalletService.createWallet`.
+     * For the app's create and restore, where `SeedWalletService` writes the
+     * phrase itself, after this has run. The caller owns the ordering argument
+     * that [SeedImporter] makes here: see `NodeBackedWalletService.storeWallet`.
      */
     fun prepareStateFor(mnemonic: String): SeedImportDecision {
         val digest = SeedDiscriminator.compute(Bip84Account.accountXpub(mnemonic, mainnet))
@@ -107,8 +103,7 @@ class SeedImportGuard(
         }
 
         val recorded = discriminatorStore.read()
-        val ownState = recorded is DiscriminatorRecord.Present &&
-            SeedDiscriminator.matches(recorded.digest, digest)
+        val ownState = recorded is DiscriminatorRecord.Present && SeedDiscriminator.matches(recorded.digest, digest)
 
         if (ownState) {
             // The row that did not exist on iOS. This is what makes BIT-8
@@ -131,18 +126,22 @@ class SeedImportGuard(
     }
 
     /**
-     * Record the discriminator for the seed that was just imported.
+     * Record the discriminator for the seed being imported.
      *
-     * Called after the blob write, because until the blob is written there is
-     * no seed installed and a discriminator would be describing state that
-     * belongs to nobody. A failure here is *not* fatal: an unwritten
-     * discriminator reads as `absent`, which quarantines on the next import —
+     * [SeedImporter] calls it after the blob write, the app's create and restore before it.
+     * A seed write that then fails leaves this seed's discriminator behind.
+     *
+     * A failure here is *not* fatal: an unwritten discriminator reads as `absent`, which quarantines on the next import —
      * a denial of service, not a fund loss, because quarantine never deletes.
      * Returning the outcome rather than throwing lets the caller log it without
      * being tempted to fail a wallet creation that has already succeeded.
      */
     fun recordDiscriminator(digest: ByteArray): Boolean = try {
-        discriminatorStore.write(digest)
+        val recorded = discriminatorStore.read()
+        // A failed rewrite would lose a discriminator that already matches.
+        if (recorded !is DiscriminatorRecord.Present || !SeedDiscriminator.matches(recorded.digest, digest)) {
+            discriminatorStore.write(digest)
+        }
         true
     } catch (_: IOException) {
         false

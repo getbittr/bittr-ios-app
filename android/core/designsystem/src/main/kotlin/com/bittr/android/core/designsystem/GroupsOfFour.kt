@@ -69,7 +69,7 @@ internal fun shortenedInGroups(
 
     // As many groups as the first line holds, which every full line does: each group is as wide as the next.
     val groupsPerLine = text.substring(0, layout.getLineEnd(0)).trim().split(' ').size
-    val tailCount = (groupsPerLine - 1) / 2
+    val tailCount = maxOf(1, (groupsPerLine - 1) / 2).coerceAtMost(groupsPerLine * maxLines - 1)
     val groups = text.split(' ')
     val tail = if (tailCount == 0) emptyList() else inGroupsOfFour(text.replace(" ", "").takeLast(tailCount * 4)).split(' ')
 

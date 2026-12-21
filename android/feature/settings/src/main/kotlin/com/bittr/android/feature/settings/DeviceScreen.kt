@@ -113,7 +113,7 @@ fun DeviceScreen(
         onPublicKey = viewModel::publicKeyTapped,
         onBittrPeer = viewModel::bittrPeerTapped,
         onPendingPayout = viewModel::pendingPayoutTapped,
-        onOpenLightningQuestion = onOpenLightningQuestion,
+        onOpenLightningQuestion = { viewModel.lightningConnectionsTapped(onOpenLightningQuestion) },
         onAlertButton = { button ->
             (button.action as? DeviceAlertAction.Copy)?.let { copy ->
                 context.getSystemService(ClipboardManager::class.java)
@@ -154,6 +154,7 @@ internal fun DeviceScreen(
             messageIsValue = it.messageIsValue,
             valueWraps = true,
             identity = it,
+            modifier = it.testTag?.let { tag -> Modifier.testTag(tag) } ?: Modifier,
             buttons = it.buttons.map { button ->
                 BittrAlertButton(
                     label = button.label,

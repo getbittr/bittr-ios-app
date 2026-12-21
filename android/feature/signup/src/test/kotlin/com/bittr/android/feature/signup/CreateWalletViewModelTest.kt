@@ -1,7 +1,9 @@
 package com.bittr.android.feature.signup
 
 import com.bittr.android.core.common.TestID
+import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedChallenge
@@ -25,7 +27,11 @@ import org.junit.Test
 
 private class FakeStore(private val failWritesFor: Set<String> = emptySet()) : SecureStore {
     private val values = mutableMapOf<String, ByteArray>()
-    override fun read(key: String): ByteArray? = values[key]
+    var failReads = false
+    override fun read(key: String): ByteArray? {
+        if (failReads) throw WalletStorageException("Injected read failure for $key")
+        return values[key]
+    }
     override fun write(key: String, value: ByteArray) {
         if (key in failWritesFor) throw WalletStorageException("Injected failure for $key")
         values[key] = value
@@ -92,14 +98,58 @@ class CreateWalletViewModelTest {
     }
 
     @Test
-    fun `the whole arc reaches Ready and leaves a locked wallet behind`() = runTest {
+    fun `no phrase is generated after the consent step was cancelled`() = runTest {
+        val (vm, _) = viewModel()
+        vm.startCreate()
+        vm.backToStart()
+
+        vm.generatePhrase()
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
+        assertNull(vm.uiState.value.mnemonic)
+    }
+
+    @Test
+    fun `the consent step can't be left while a phrase is being generated`() = runTest {
+        val (vm, _) = viewModel()
+        vm.startCreate()
+
+        vm.generatePhrase()
+        vm.backToStart()
+
+        assertEquals(CreateWalletStep.Confirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
+    }
+
+    @Test
+    fun `generating a phrase stores nothing`() = runTest {
         val store = FakeStore()
         val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
         val vm = CreateWalletViewModel(wallet)
 
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
+        assertNotNull(vm.uiState.value.mnemonic)
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+        assertEquals(WalletState.Uninitialized, wallet.state.value)
+    }
+
+    @Test
+    fun `the whole arc reaches Ready and stores the phrase with its PIN`() = runTest {
+        val store = FakeStore()
+        val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
+        val vm = CreateWalletViewModel(wallet)
+
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
+        val mnemonic = requireNotNull(vm.uiState.value.mnemonic)
 
         vm.confirmPhraseSeen()
         assertEquals(CreateWalletStep.Verify, vm.uiState.value.step)
@@ -118,12 +168,16 @@ class CreateWalletViewModelTest {
 
         // The words are gone from the arc once they are no longer needed.
         assertNull(vm.uiState.value.mnemonic)
+        assertTrue(wallet.holdsSeed(mnemonic))
+        wallet.lock()
+        assertTrue(wallet.unlock("4821"))
     }
 
     @Test
     fun `a wrong word keeps the user on Verify and says so`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
 
@@ -138,7 +192,8 @@ class CreateWalletViewModelTest {
     @Test
     fun `a misspelling is reported as an invalid word, not a wrong one`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
 
@@ -153,7 +208,8 @@ class CreateWalletViewModelTest {
     @Test
     fun `a blank field is reported as missing`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
 
@@ -168,7 +224,8 @@ class CreateWalletViewModelTest {
     @Test
     fun `after a rejection the correct words still pass`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
 
@@ -187,7 +244,8 @@ class CreateWalletViewModelTest {
         val store = FakeStore()
         val wallet = SeedWalletService(store, derivation = Dispatchers.Unconfined)
         val vm = CreateWalletViewModel(wallet)
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
         vm.submitVerification(correctAnswers(vm.uiState.value))
@@ -205,7 +263,8 @@ class CreateWalletViewModelTest {
     @Test
     fun `a PIN shorter than four digits is refused`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
         vm.submitVerification(correctAnswers(vm.uiState.value))
@@ -216,27 +275,141 @@ class CreateWalletViewModelTest {
         assertNotNull(vm.uiState.value.alert)
     }
 
-    /**
-     * The iOS `Signup1` contract. If the seed cannot be stored the user must not be
-     * shown a phrase — they would write down a backup for a wallet that does not
-     * exist on the device.
-     */
     @Test
-    fun `a storage failure keeps the user on Start with the save-failed alert`() = runTest {
-        val (vm, _) = viewModel(FakeStore(failWritesFor = setOf(SeedWalletService.KEY_SEED)))
+    fun `an unreadable store keeps the user on consent, and dismissing the alert tries again`() = runTest {
+        val store = FakeStore().apply { failReads = true }
+        val (vm, _) = viewModel(store)
 
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Confirm, vm.uiState.value.step)
+        assertNull(vm.uiState.value.mnemonic)
+        assertEquals(SignupStrings.WALLET_UNREADABLE, vm.uiState.value.alert?.title)
+        assertEquals(SignupStrings.WALLET_UNREADABLE_2, vm.uiState.value.alert?.message)
+        assertNotNull(vm.uiState.value.alert?.retry)
+
+        store.failReads = false
+        vm.dismissAlert()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.alert)
+        assertEquals(CreateWalletStep.Phrase, vm.uiState.value.step)
+        assertNotNull(vm.uiState.value.mnemonic)
+    }
+
+    @Test
+    fun `a wallet already on the device is named, not a retry`() = runTest {
+        val store = FakeStore()
+        store.write(SeedWalletService.KEY_SEED, ByteArray(1))
+        val (vm, _) = viewModel(store)
+
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
 
         assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
-        assertNull(vm.uiState.value.mnemonic)
-        assertEquals(SignupStrings.MNEMONIC_SAVE_FAIL, vm.uiState.value.alert?.message)
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.WALLET_EXISTS).words(), vm.uiState.value.alert.words())
+    }
+
+    @Test
+    fun `taps on the Confirm page after the first do nothing`() = runTest {
+        var stores = 0
+        val seed = SeedWalletService(FakeStore(), derivation = dispatcher)
+        val wallet = object : WalletService by seed {
+            override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) {
+                stores++
+                seed.storeWallet(mnemonic, pin)
+            }
+        }
+        val vm = CreateWalletViewModel(wallet)
+        vm.startCreate()
+        vm.generatePhrase()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        vm.submitConfirmationPin("4821")
+        vm.submitConfirmationPin("4821")
+        vm.backToPinSet()
+        assertEquals(CreateWalletStep.PinConfirm, vm.uiState.value.step)
+        advanceUntilIdle()
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+
+        vm.submitConfirmationPin("4821")
+        vm.backToPinSet()
+        advanceUntilIdle()
+
+        assertEquals(1, stores)
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+    }
+
+    @Test
+    fun `a wallet that cannot be stored keeps the user on the confirm page and stores nothing`() = runTest {
+        val (vm, store) = viewModel(FakeStore(failWritesFor = setOf(SeedWalletService.KEY_PIN)))
+        vm.startCreate()
+        vm.generatePhrase()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        repeat(2) {
+            vm.submitConfirmationPin("4821")
+            advanceUntilIdle()
+            assertEquals(CreateWalletStep.PinConfirm, vm.uiState.value.step)
+            assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
+            assertFalse(vm.uiState.value.busy)
+            vm.dismissAlert()
+        }
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
+        assertFalse(store.contains(SeedWalletService.KEY_PIN))
+    }
+
+    @Test
+    fun `a stored wallet that cannot be unlocked still finishes setup`() = runTest {
+        val inner = FakeStore()
+        val store = object : SecureStore by inner {
+            override fun read(key: String): ByteArray? =
+                if (key == SeedWalletService.KEY_PIN) throw WalletStorageException("Injected read failure") else inner.read(key)
+        }
+        val (vm, _) = viewModel(store)
+        vm.startCreate()
+        vm.generatePhrase()
+        advanceUntilIdle()
+        vm.confirmPhraseSeen()
+        vm.submitVerification(correctAnswers(vm.uiState.value))
+        vm.submitFirstPin("4821")
+
+        vm.submitConfirmationPin("4821")
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Ready, vm.uiState.value.step)
+        assertNull(vm.uiState.value.alert)
+        assertTrue(inner.contains(SeedWalletService.KEY_SEED))
+    }
+
+    @Test
+    fun `a confirmed PIN without a phrase starts the creation over`() = runTest {
+        val (vm, store) = viewModel()
+        vm.startCreate()
+        vm.submitFirstPin("4821")
+
+        vm.submitConfirmationPin("4821")
+        advanceUntilIdle()
+
+        assertEquals(CreateWalletStep.Start, vm.uiState.value.step)
+        assertEquals(SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL).words(), vm.uiState.value.alert.words())
+        assertFalse(store.contains(SeedWalletService.KEY_SEED))
     }
 
     @Test
     fun `going back from Verify returns to the phrase`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
 
@@ -250,7 +423,8 @@ class CreateWalletViewModelTest {
     @Test
     fun `returning to Verify asks again`() = runTest {
         val (vm, _) = viewModel()
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
         val first = vm.uiState.value.challenge?.positions
@@ -271,9 +445,11 @@ class CreateWalletViewModelTest {
     @Test
     fun `Ready is reached before the node start finishes`() = runTest {
         val nodeUp = CompletableDeferred<Unit>()
-        val wallet = SlowStartWallet(SeedWalletService(FakeStore(), derivation = Dispatchers.Unconfined), nodeUp)
+        val seed = SeedWalletService(FakeStore(), derivation = Dispatchers.Unconfined)
+        val wallet = SlowStartWallet(seed, nodeUp)
         val vm = CreateWalletViewModel(wallet)
-        vm.createWallet()
+        vm.startCreate()
+        vm.generatePhrase()
         advanceUntilIdle()
         vm.confirmPhraseSeen()
         vm.submitVerification(correctAnswers(vm.uiState.value))

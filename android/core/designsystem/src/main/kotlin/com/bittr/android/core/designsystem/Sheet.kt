@@ -111,7 +111,10 @@ fun BittrSheet(
                     .statusBarsPadding()
                     .clip(SheetShape),
             ) {
-                CompositionLocalProvider(LocalSheetHasAppeared provides (visible.isIdle && visible.currentState)) {
+                CompositionLocalProvider(
+                    LocalSheetHasAppeared provides (visible.isIdle && visible.currentState),
+                    LocalSheetIsClosing provides !visible.targetState,
+                ) {
                     content(dismiss)
                 }
             }
@@ -121,6 +124,9 @@ fun BittrSheet(
 
 /** True once a [BittrSheet] has finished rising, iOS's `viewDidAppear`; always true outside one. */
 val LocalSheetHasAppeared = compositionLocalOf { true }
+
+/** True once a [BittrSheet] has started sliding away; always false outside one. */
+val LocalSheetIsClosing = compositionLocalOf { false }
 
 /** iOS's standard page-sheet corners. */
 private val SheetShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)

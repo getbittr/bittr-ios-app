@@ -12,20 +12,21 @@ extension CoreViewController {
     @IBAction func menuButtonTapped(_ sender: UIButton) {
         
         if sender.tag == 1 {
-            if self.infoContainerView.subviews.count > 0 {
+            if self.selectedMenuTag == 1 {
                 // Academy is already in view.
                 return
-            } else {
+            } else if self.infoContainerView.subviews.isEmpty {
                 // Load Academy.
                 self.loadInfoVC()
             }
         }
+        self.selectedMenuTag = sender.tag
         
         let menuViews:[UIView] = [self.walletView, self.academyView, self.settingsView]
         let menuConstraint = menuViews[sender.tag]
         let leadingConstant = CGFloat(sender.tag * -1) * self.view.safeAreaLayoutGuide.layoutFrame.size.width
         
-        UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseInOut) {
+        UIView.animate(withDuration: 0.6, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: .curveEaseInOut) {
             
             // Selected menu item.
             NSLayoutConstraint.deactivate([self.selectedViewLeading, self.selectedViewTrailing])
@@ -40,7 +41,8 @@ extension CoreViewController {
             self.view.layoutIfNeeded()
         } completion: { _ in
             NotificationCenter.default.post(NSNotification(name: NSNotification.Name(rawValue: "setupblur"), object: nil, userInfo: nil) as Notification)
-            if sender.tag != 1 {
+            // A tap on Academy during the slide keeps it.
+            if self.selectedMenuTag != 1 {
                 self.hideInfoVC()
             }
         }

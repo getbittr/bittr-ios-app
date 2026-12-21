@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bittr.android.core.common.TestID
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.seed.SeedChallenge
@@ -24,9 +25,9 @@ enum class CreateWalletStep {
     /**
      * `Signup2ViewController` — the two statements the user confirms.
      *
-     * Before this step nothing irreversible has happened; after it a seed exists. It
-     * is the last point at which "if you lose your backup your bitcoin is gone" can
-     * be told to someone who has not yet been given anything to lose.
+     * After this step the user is shown a phrase. It is the last point at which "if you
+     * lose your backup your bitcoin is gone" can be told to someone who has not yet been
+     * given anything to lose.
      */
     Confirm,
 
@@ -54,8 +55,15 @@ enum class CreateWalletStep {
  * apart by it, not by their wording — `seed_gate_rejects_wrong_words.yaml` asserts
  * `alert.incorrectPhrase` is visible, and an alert without it is invisible to that
  * assertion however right its copy is. Null where iOS shows the alert without an id.
+ * An alert with [retry] shows Try again instead of Okay, and runs it when dismissed.
  */
-data class SignupAlert(val title: String, val message: String, val tag: String? = null)
+// Not a data class: a repeated failure is a new alert, with its own card.
+class SignupAlert(
+    val title: String,
+    val message: String,
+    val tag: String? = null,
+    val retry: (() -> Unit)? = null,
+)
 
 data class CreateWalletUiState(
     val step: CreateWalletStep = CreateWalletStep.Start,
@@ -73,8 +81,8 @@ data class CreateWalletUiState(
  * system writes to disk when it stops the process — so routing the twelve words
  * between destinations would persist the seed in cleartext somewhere nobody chose.
  * Holding the arc in one destination, with the step in a ViewModel, keeps the phrase
- * in memory between the screen that shows it and the screen that checks it, which is
- * the whole window in which it exists outside the Keystore.
+ * in memory from the screen that shows it to the PIN confirmation, which stores the two
+ * together. A phrase is therefore never on the device without its PIN.
  *
  * That is also why [CreateWalletUiState] is cleared on [finish] rather than left for
  * the garbage collector to get to eventually.
@@ -104,36 +112,33 @@ class CreateWalletViewModel @Inject constructor(
 
     /** Back out of the consent step. Nothing to clear — nothing has been made yet. */
     fun backToStart() {
+        // Restore must stay out of reach while a seed is being created.
+        if (_uiState.value.busy) return
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.Start)
     }
 
-    /**
-     * Generate and persist the phrase, then show it.
-     *
-     * If it cannot be stored, stay on Start and say so — the iOS `Signup1` contract.
-     * Advancing here would walk the user through backing up a phrase that is not on
-     * the device.
-     */
-    fun createWallet() {
-        if (_uiState.value.busy) return
+    fun generatePhrase() {
+        // A tap may still land while the page slides away after Cancel.
+        if (_uiState.value.busy || _uiState.value.step != CreateWalletStep.Confirm) return
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
-                val mnemonic = wallet.createWallet()
+                val mnemonic = wallet.newMnemonic()
                 _uiState.value = _uiState.value.copy(
                     busy = false,
                     mnemonic = mnemonic,
                     step = CreateWalletStep.Phrase,
                 )
-            } catch (e: WalletStorageException) {
+            } catch (e: WalletExistsException) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
                     step = CreateWalletStep.Start,
-                    mnemonic = null,
-                    alert = SignupAlert(
-                        SignupStrings.ERROR,
-                        SignupStrings.MNEMONIC_SAVE_FAIL,
-                    ),
+                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.WALLET_EXISTS),
+                )
+            } catch (e: WalletStorageException) {
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
+                    alert = SignupAlert(SignupStrings.WALLET_UNREADABLE, SignupStrings.WALLET_UNREADABLE_2, retry = ::generatePhrase),
                 )
             }
         }
@@ -191,6 +196,7 @@ class CreateWalletViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = CreateWalletStep.PinSet)
     }
@@ -198,12 +204,12 @@ class CreateWalletViewModel @Inject constructor(
     /**
      * Confirm the PIN and complete setup.
      *
-     * This is the point at which the wallet becomes real: before [WalletService.setPin]
-     * succeeds the service still reports `Uninitialized`, so a user who quits mid-arc
-     * restarts signup rather than facing a PIN screen for a phrase they never
-     * finished writing down.
+     * This is the point at which the wallet becomes real: [WalletService.storeWallet] stores
+     * the phrase and the PIN together, so a user who quits mid-arc restarts signup rather
+     * than facing a PIN screen for a phrase they never finished writing down.
      */
     fun submitConfirmationPin(pin: String) {
+        if (_uiState.value.busy) return
         val expected = firstPin
         if (expected == null) {
             backToPinSet()
@@ -216,34 +222,44 @@ class CreateWalletViewModel @Inject constructor(
             )
             return
         }
+        val mnemonic = _uiState.value.mnemonic
+        if (mnemonic == null) {
+            // Without a mnemonic, wallet creation has to start over.
+            firstPin = null
+            _uiState.value = CreateWalletUiState(alert = SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL))
+            return
+        }
+        _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
-                wallet.setPin(pin)
-                // Signed in, as iOS is on Signup7: unlock with the PIN just confirmed, as
-                // `UnlockViewModel` does. `setPin` alone leaves it `Locked`, and the
-                // navigation graph follows that state to the PIN pad.
-                wallet.unlock(pin)
-                firstPin = null
-                _uiState.value = _uiState.value.copy(
-                    step = CreateWalletStep.Ready,
-                    // The words have served their purpose; drop the reference here
-                    // rather than carrying them into the Ready screen.
-                    mnemonic = null,
-                    challenge = null,
-                )
-                // Behind the Ready screen, not before it — `Signup6ViewController.swift:56`
-                // calls `startWallet()` and moves on. Awaiting it here held the PIN pad
-                // for as long as a node start takes. Cancelled when this ViewModel is
-                // cleared, which `WalletNodeHost.start` is built for: the start itself
-                // runs in the host's own scope and only the waiting stops.
-                launch { wallet.start() }
+                wallet.storeWallet(mnemonic, pin)
             } catch (e: WalletStorageException) {
-                firstPin = null
                 _uiState.value = _uiState.value.copy(
-                    step = CreateWalletStep.PinSet,
-                    alert = SignupAlert(SignupStrings.ERROR, SignupStrings.MNEMONIC_SAVE_FAIL),
+                    busy = false,
+                    alert = SignupAlert(
+                        SignupStrings.ERROR,
+                        if (e is WalletExistsException) SignupStrings.WALLET_EXISTS else SignupStrings.MNEMONIC_SAVE_FAIL,
+                    ),
                 )
+                return@launch
             }
+            // Signed in, as iOS is on Signup7. If this fails the wallet stays Locked, and the PIN pad opens it.
+            runCatching { wallet.unlock(pin) }
+            firstPin = null
+            // Still busy, so a tap on the Confirm page as it slides away does nothing.
+            _uiState.value = _uiState.value.copy(
+                step = CreateWalletStep.Ready,
+                // The words have served their purpose; drop the reference here
+                // rather than carrying them into the Ready screen.
+                mnemonic = null,
+                challenge = null,
+            )
+            // Behind the Ready screen, not before it — `Signup6ViewController.swift:56`
+            // calls `startWallet()` and moves on. Awaiting it here held the PIN pad
+            // for as long as a node start takes. Cancelled when this ViewModel is
+            // cleared, which `WalletNodeHost.start` is built for: the start itself
+            // runs in the host's own scope and only the waiting stops.
+            launch { wallet.start() }
         }
     }
 
@@ -254,6 +270,8 @@ class CreateWalletViewModel @Inject constructor(
     }
 
     fun dismissAlert() {
+        val retry = _uiState.value.alert?.retry
         _uiState.value = _uiState.value.copy(alert = null)
+        retry?.invoke()
     }
 }

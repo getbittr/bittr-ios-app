@@ -1,6 +1,7 @@
 package com.bittr.android
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.annotation.ChecksSdkIntAtLeast
@@ -43,6 +44,8 @@ import com.bittr.android.navigation.BittrNavHost
 import com.bittr.android.home.RemovedWalletReset
 import com.bittr.android.push.PushCoordinator
 import com.bittr.android.push.PushOverlayHost
+import com.bittr.android.send.PaymentLinkOverlay
+import com.bittr.android.send.PaymentLinks
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.launch
@@ -91,8 +94,8 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var wallet: WalletService
 
-    /** `elapsedRealtime` at the last [onStop], or 0 before the first one. */
-    private var backgroundedAt: Long = 0L
+    @Inject
+    lateinit var paymentLinks: PaymentLinks
 
     /** Android 13 and up let Recents take no picture of the app; below that, the [PrivacyCover] is up while paused. */
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
@@ -124,8 +127,13 @@ class MainActivity : ComponentActivity() {
         // every flow and half the screens do — comes back to where the user was, short enough
         // that a phone left on a table does not stay open. iOS gets this from the system
         // killing a backgrounded app; Android's foreground service means it never happens.
+        val backgroundedAt = appForeground.backgroundedAt
+        appForeground.backgroundedAt = 0L
         val away = SystemClock.elapsedRealtime() - backgroundedAt
-        if (backgroundedAt > 0L && away >= LOCK_AFTER_BACKGROUND_MS) wallet.lock()
+        if (backgroundedAt > 0L && away >= LOCK_AFTER_BACKGROUND_MS) {
+            wallet.lock()
+            appForeground.expireTimeAway()
+        }
         appForeground.setActive(true)
         deviceTokens.onAppForegrounded()
         lifecycleScope.launch { deviceTokens.syncOnAppStart() }
@@ -147,7 +155,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         appForeground.setActive(false)
-        backgroundedAt = SystemClock.elapsedRealtime()
+        appForeground.backgroundedAt = SystemClock.elapsedRealtime()
         super.onStop()
     }
 
@@ -176,6 +184,8 @@ class MainActivity : ComponentActivity() {
         // Recents takes no picture of the wallet, which iOS hides from its app switcher behind the privacy cover.
         if (recentsPictureCanBeTurnedOff) setRecentsScreenshotEnabled(false)
         removedWalletReset.start()
+        val relaunchedFromRecents = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !relaunchedFromRecents) receivePaymentLink(intent)
         setContent {
             val setting by preferences.darkMode.collectAsState()
             BittrTheme(darkTheme = setting.isDark()) {
@@ -184,10 +194,21 @@ class MainActivity : ComponentActivity() {
                     val recentsColor = BittrTheme.colors.primaryHigh.toArgb() or 0xFF000000.toInt()
                     SideEffect { setTaskDescription(ActivityManager.TaskDescription.Builder().setBackgroundColor(recentsColor).build()) }
                 }
-                BittrApp(pushCoordinator, transactionConfirmations.transactionScreenOpen)
+                BittrApp(pushCoordinator, paymentLinks, transactionConfirmations.transactionScreenOpen)
                 if (covered) PrivacyCover()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receivePaymentLink(intent)
+    }
+
+    private fun receivePaymentLink(intent: Intent) {
+        val link = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
+        if (link.substringBefore(':').lowercase() in PAYMENT_LINK_SCHEMES) paymentLinks.receive(link)
     }
 }
 
@@ -226,7 +247,11 @@ private fun DarkModeSetting.isDark(): Boolean = when (this) {
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun BittrApp(pushCoordinator: PushCoordinator, transactionScreenOpen: kotlinx.coroutines.flow.StateFlow<Boolean>) {
+private fun BittrApp(
+    pushCoordinator: PushCoordinator,
+    paymentLinks: PaymentLinks,
+    transactionScreenOpen: kotlinx.coroutines.flow.StateFlow<Boolean>,
+) {
     Surface(modifier = Modifier.fillMaxSize()) {
         var launched by rememberSaveable { mutableStateOf(false) }
         // The launch logo's rise, which the PIN or signup page rises with. Already up after a
@@ -245,6 +270,8 @@ private fun BittrApp(pushCoordinator: PushCoordinator, transactionScreenOpen: ko
             }
             // What a push shows, over every screen — see PushOverlayHost.
             PushOverlayHost(pushCoordinator, transactionScreenOpen)
+            val pushLoading by pushCoordinator.uiState.collectAsState()
+            PaymentLinkOverlay(paymentLinks, pushLoadingShown = pushLoading.loading != null)
             // Over everything until it is done, and only on a real launch: a rotation or any
             // other recreation keeps `launched`, so the animation does not replay mid-session.
             if (!launched) LaunchAnimation(rise = launchRise, onFinished = { launched = true })
@@ -254,3 +281,5 @@ private fun BittrApp(pushCoordinator: PushCoordinator, transactionScreenOpen: ko
 
 /** Two minutes away from the app and the PIN is asked for again. */
 private const val LOCK_AFTER_BACKGROUND_MS = 2 * 60 * 1000L
+
+private val PAYMENT_LINK_SCHEMES = setOf("bitcoin", "lightning")

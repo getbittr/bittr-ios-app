@@ -15,6 +15,10 @@ extension CoreViewController {
     
     @objc func appDidBecomeActive() {
         self.hidePrivacyCover()
+        
+        if self.incomingPaymentIsWaiting, self.userHasSignedIn, self.walletHasSynced {
+            self.handleHTLCNotification()
+        }
     }
     
     func showPrivacyCover() {
@@ -70,8 +74,8 @@ extension CoreViewController {
         // Make sure the cover is up for the app switcher snapshot.
         self.showPrivacyCover()
         
-        // Keep track of when the app was backgrounded.
-        self.backgroundedAt = self.userHasSignedIn ? Date() : nil
+        // Keep track of when the app was backgrounded, on a clock the device time can't move.
+        self.backgroundedAt = ContinuousClock.now
         // Interrupt BDK scan if ongoing.
         BitcoinManager.shared.markBdkScanInterrupted()
     }
@@ -83,8 +87,12 @@ extension CoreViewController {
         self.backgroundedAt = nil
         
         // If app was backgrounded for more than 120s, user needs to reauthenticate.
-        guard Date().timeIntervalSince(wentAway) >= 120 else { return }
-        self.lockForReauthentication()
+        guard ContinuousClock.now - wentAway >= .seconds(120) else { return }
+        if self.userHasSignedIn {
+            self.lockForReauthentication()
+        } else {
+            self.clearUnlockAfterTimeAway()
+        }
     }
     
     func retryOnchainScanIfNeeded() {
@@ -132,14 +140,37 @@ extension CoreViewController {
         if self.presentedViewController != nil { self.dismiss(animated: false) }
         self.hideSettings()
         
-        // Remove any loading overlay, because it would block the PIN pad.
-        self.hideLoading()
+        self.holdLoadingUntilSignIn()
+        self.hideAlertOnOwnView()
         
         // Prepare and show PinVC.
         self.pinVC?.clearPinField()
         self.userHasSignedIn = false
         self.lockedDuringSignup = self.currentPage == .signup
         UIView.performWithoutAnimation { self.showPin(keepingSignup: self.lockedDuringSignup) }
+    }
+    
+    func clearUnlockAfterTimeAway() {
+        guard !self.removingWalletForIncorrectPin, !self.isRemovalInFlight, !self.genericSpinner.isAnimating else { return }
+        
+        if self.currentPage == .signup, self.resettingPin || (self.signupViewController()?.currentPage ?? 3) <= 2 {
+            // A recovery phrase entered for a PIN reset or a restore doesn't outlast the time away.
+            Log.info("App was backgrounded for longer than 120s. Restarting the recovery phrase entry.")
+            self.view.endEditing(true)
+            self.hideAlertOnOwnView()
+            self.hideSignup()
+            self.launchSignup(onPage: 2, checkConnection: false)
+            self.signupContainerView.alpha = 1
+            if self.resettingPin {
+                // Bring back a removal or missing PIN alert that was closed.
+                self.checkWalletRemoval()
+            }
+        } else if self.currentPage == .pin {
+            // Try again would otherwise still use the PIN typed before.
+            self.hideAlertOnOwnView()
+            self.pinVC?.clearPinField()
+            self.checkWalletRemoval()
+        }
     }
     
     func showPin(keepingSignup:Bool = false, completion: (() -> Void)? = nil) {
@@ -201,7 +232,7 @@ extension CoreViewController {
         self.hidePinAndSignup {
             self.pinContainerView.alpha = 0
             
-            if !self.walletHasSynced, self.lightningNotification != nil || self.needsToHandleURI() {
+            if !self.walletHasSynced, self.lightningNotification != nil || self.incomingPaymentIsWaiting || self.needsToHandleURI() {
                 // A notification will be handled after syncing the wallet.
                 self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
             }
@@ -252,6 +283,8 @@ extension CoreViewController {
                 self.pinBottom = NSLayoutConstraint(item: self.pinContainerView, attribute: .bottom, relatedBy: .equal, toItem: self.view, attribute: .bottom, multiplier: 1, constant: 0)
                 NSLayoutConstraint.activate([self.pinBottom])
                 self.view.layoutIfNeeded()
+                
+                self.bringBackHeldLoading()
             }
             self.currentPage = .signup
         }
@@ -292,6 +325,7 @@ extension CoreViewController {
             NSLayoutConstraint.activate([self.signupBottom, self.pinBottom, self.homeContainerTop, self.menuBarBottom])
             self.view.layoutIfNeeded()
         } completion: { finished in
+            self.bringBackHeldLoading()
             completion?()
             
             if walletHadSynced, self.userHasSignedIn {

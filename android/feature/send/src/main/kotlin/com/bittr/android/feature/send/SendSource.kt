@@ -1,6 +1,7 @@
 package com.bittr.android.feature.send
 
 import com.bittr.android.core.common.destination.BitcoinNetwork
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -29,6 +30,9 @@ interface SendSource {
 
     /** Whether the wallet has a Lightning channel at all; without one Send opens on Regular. */
     fun hasLightningChannel(): Boolean = true
+
+    /** `getActiveChannel() != nil`: a channel ready to pay. */
+    fun hasActiveChannel(): Boolean = true
 
     suspend fun feeEstimates(): FeeEstimates?
 
@@ -62,6 +66,9 @@ interface SendSource {
     /** A GET to an LNURL service or callback: the body of a 2xx or of any JSON answer, a failure otherwise. */
     suspend fun lnurlGet(url: String): Result<String> = Result.failure(UnsupportedOperationException("No LNURL client"))
 
+    /** What a pay request's [invoice] commits to; null when it can't be read, so it isn't paid. */
+    suspend fun decodeInvoice(invoice: String): InvoiceFacts? = null
+
     /** A BOLT11 invoice for an LNURL withdraw — `getInvoice(amountMsat:description:expirySecs: 3600)`. */
     suspend fun createInvoice(amountMsat: Long, description: String): Result<String> =
         Result.failure(UnsupportedOperationException("No node"))
@@ -75,7 +82,21 @@ interface SendSource {
 
     /** `CacheManager.storeTransactionNote` — an LNURL pay request's description, once paid. */
     fun storeTransactionNote(transactionId: String, note: String) = Unit
+
+    // Send can be closed while a payment is being sent, so the payment runs here and its result shows outside Send.
+    val paymentScope: CoroutineScope? get() = null
+
+    // The wait for a Lightning payment ran out before the payment ended.
+    suspend fun lightningPaymentIsPending(id: String): Boolean = false
+
+    // The alert shows in its place when another screen is open over Home.
+    fun openTransactionOutsideSend(id: String, alertTitle: String, alertMessage: String) = Unit
+
+    fun alertOutsideSend(title: String, message: String) = Unit
 }
+
+/** A BOLT11 invoice's exact amount and description hash, each null when it has none. */
+data class InvoiceFacts(val amountMsat: Long?, val descriptionHashHex: String?)
 
 /** An LNURL service answered with an HTTP error status and no JSON body. */
 class LnurlHttpException(val code: Int) : Exception("HTTP $code") {

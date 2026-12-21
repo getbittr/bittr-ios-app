@@ -43,17 +43,18 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
 
 5c. **Decided — the transaction screen opens when a payment or swap completes**, as iOS does: a received or sent
     Lightning payment (found by payment hash, retrying while the wallet catches up; Receive closes first) and a
-    completed swap (once both legs are in history). Nothing opens while locked or during the 10-wrong-PIN removal.
+    completed swap (once both legs are in history). Nothing opens while locked or during the 10-wrong-PIN removal
+    (since section 62, what comes in while locked opens after the PIN).
     This also fixes Send falling back to a plain "success" alert after a Lightning payment (it looked the row up
     by payment id instead of payment hash).
 
 5d. **Decided — bittr payouts and purchases open the celebration version of the transaction screen** (iOS
-    `checkPaymentWithBittr` → `showConfetti`): a Lightning payment that arrives while a payout is expected, or a new
-    channel's funding transaction, is checked with bittr's `/transaction_info`; if bittr confirms it, the screen
+    `checkPaymentWithBittr` → `showConfetti`): a Lightning payment to a payout's invoice, or a new
+    channel's funding transaction, is checked with bittr's `/transaction_info` (a payment counts as a payout only when
+    it pays one of that payout's invoices, as on iOS); if bittr confirms it, the screen
     opens with the piggy header, "Good job", the reminder card and hearts, plus the purchase breakdown (surcharge,
     bittr fee, transfer fee, purchase value, rate, current value, profit). Also ported: the "Payment failed" alert
     (Send no longer shows a second one) and the internet check before pull-to-refresh. Differences from iOS:
-    - A payment only counts as the expected payout within 10 minutes of the payout request (iOS has no limit).
     - A funding purchase's screen is built from bittr's record, since that transaction isn't in the wallet history.
     - After a failed Lightning payment Send keeps the form filled in (iOS clears it).
     - The hearts are a hand-made animation (iOS uses SPConfetti) and need a visual check.
@@ -67,7 +68,8 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
 
 5f. **Decided — removing a wallet clears the old wallet's figures from memory too**, so a new or restored wallet
     never briefly shows them: the overview (and its refresh snapshot), profits, the saved bittr accounts and
-    purchases, the expected payout and the confirmations' opened ids. The sent-to-bittr ids and swap files are kept,
+    purchases, the waiting pushes, answered payouts and payout invoices, and the confirmations' opened ids. The
+    sent-to-bittr ids and swap files are kept,
     as on iOS (`deleteClientInfo`).
 
 ## Scanner and alerts
@@ -101,8 +103,9 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
 8b. **Decided — the pending-payout check skips payouts that are already finished.** bittr's `GET /notifications`
     kept listing a payout that `POST /payout/lightning` then answered "This payment has already been processed.",
     so the same payout was offered forever. Android now remembers payouts that paid out or got that answer
-    (`processedPayouts` in the customer store), skips notifications bittr marks `acknowledged` (paid), and offers the
-    newest remaining one; each listed notification's id and status is logged (`DeviceNode` tag). Reported with the
+    (`processedPayouts` in the customer store) as well as payouts the app answered itself (69), offers only a `payout`
+    notification bittr still marks `sent`, as iOS does, and of those the one attempted last; each listed
+    notification's id and status is logged (`PushCoordinator` tag). Reported with the
     observed statuses on issue #96. iOS has the same problem; **Question:** should the backend
     drop processed notifications from the list, and keep `status` in sync (one processed payout stayed `sent`)?
 
@@ -118,6 +121,8 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
     removal force-closes straight away, as iOS does** ("if the peer is not reachable something must be wrong").
     A close call that fails with the peer connected still asks via `closechannel6`/`closechannel7`, also as iOS.
     The 10-wrong-PIN lockout never force-closes.
+    **Superseded by iOS PR #143 (2026-12-04):** an unreachable bittr node now asks via `closechannel6`/`closechannel7`
+    too, as iOS does; see 63.
 
 13. **Decided — the lockout shows `pinlock` first and works behind it (iOS order),** and never force-closes:
     locked out, an open channel is closed cooperatively and the only button is "Try again" until the funds
@@ -131,9 +136,9 @@ Status key: **Decided** (done, reversible) · **Question** (needs your answer) �
     backup doesn't offer to remove a wallet it never started removing. The launch prompt (`removalinprogress`)
     matches iOS.
 
-16. **Decided — removing a wallet still leaves the LDK state directory on the device** (as before). It is only
-    ever reached once channels are closed and swept, and a later wallet with a different seed quarantines it
-    (`SeedImportGuard`) rather than deleting it. iOS deletes its documents directory.
+16. **Decided — removing a wallet keeps its LDK state on the device.** It is only ever reached once channels are
+    closed and swept. Since `4a69d49e` the removal itself quarantines it rather than deleting it. iOS deletes its
+    documents directory.
 
 17. **Decided — the "lightning connection closed" Question card** (`question.yellowCard` after a close, which the
     channel branch of `remove_wallet.yaml` / `forgot_pin_remove_wallet.yaml` dismisses) opens from LDK's
@@ -147,10 +152,10 @@ Full log: `android/docs/port-specs/notifications-decisions.md`. The two that nee
     the suggested amount**, as iOS's `handleNotificationSwap`. The "Swapping isn't available…" copy is only left
     as a fallback for tests.
 
-19. **Decided (Ruben, 2026-09-15) — "arrived while locked": pay out silently, as on iOS.** Once a payout,
-    incoming-payment or Lightning-address push has arrived while the app was locked, later payment pushes in the
-    same session also go ahead without the "You're receiving a payment, tap Okay" alert. The flag is never
-    cleared (Android used to clear it after each payout).
+19. **Replaced by section 69 — payouts and Lightning address requests ask first, as on iOS.** Only a payout
+    confirmed in a pending-payout alert skips the "You're receiving a payment, tap Okay" alert, and only for its
+    first attempt. Arriving while locked no longer pays out or answers silently (decided with Ruben on 2026-09-15,
+    changed by iOS in the keep-pushes PR).
 
 20. **Decided — pushes are tested on Android through a debug-only broadcast receiver.** Start
     `BITTR_PUSH_PLATFORM=android node shared/flows/scripts/push_server.js` and the flows run unchanged.
@@ -203,7 +208,8 @@ bitcoin-kmp, with every iOS check on Boltz's answers and the evil-Boltz cases as
     boots `aosp_atd` (lightest, fastest); flows that need a real token (swaps, the signup's token step) need a
     `google_apis` leg there too.
 
-30. **Decided (Ruben, 2026-09-15) — swap pushes behave as on iOS:** ignored while a swap screen is open;
+30. **Decided (Ruben, 2026-09-15) — swap pushes behave as on iOS:** while a swap screen is open, an alert about
+    another swap and nothing else (section 67, iOS #148);
     locked → "Your swap status has been updated / please sign in" and the push is kept; syncing → loading card;
     synced → open the latest swap's status, only while the app is on screen. A push never claims or refunds.
 
@@ -220,11 +226,12 @@ bitcoin-kmp, with every iOS check on Boltz's answers and the evil-Boltz cases as
 
 Full log: `android/docs/port-specs/lnurl-decisions.md`.
 
-32. **Decided (Ruben, 2026-09-15) — the new copy is fine:** "The invoice we received doesn't match the requested
-    amount." Android refuses an LNURL-pay invoice for a different amount than was asked; iOS pays it.
+32. **Superseded by iOS PR #137 — an LNURL-pay invoice must be for the exact amount and the service's metadata.**
+    Both apps now refuse any other invoice, with iOS's copy. Section 60 has the differences left.
 
 33. **Decided — LNURL service URLs, callbacks and the Lightning-address push endpoint must be public https.**
-    iOS fetches or posts to any URL. `notification_lnurl.yaml` still ends on `alert.paymentRequestFailed`.
+    Since PR #137, iOS's LNURL services need https too, but may be private hosts. `notification_lnurl.yaml` still
+    ends on `alert.paymentRequestFailed`.
 
 34. **Decided — LNURL-auth uses iOS's own key derivation** (HMAC of the mnemonic, not LUD-05), so an account on a
     site carries over from iOS. Not tested against a live site.
@@ -328,10 +335,19 @@ for the next seed? Both touch material that a force-close needs, so this is not 
 `restoreWallet` now take the node down, write the seed, and run `SeedImportGuard.prepareStateFor` on the new
 phrase: state that is this seed's is kept, anything else (a mismatched or missing discriminator) is moved to
 `no_backup/wallet/foreign_ldk_state/<n>-<random>/`, and the new seed's discriminator is recorded. Nothing is
-deleted, and removal itself still leaves the state where it is. The guard runs after the seed write rather
-than before (the reverse of `SeedImporter`) because a seed with no PIN is not a wallet and starts no node,
-so a crash between the two only means doing the signup again. A quarantine is logged (`WalletModule` tag) and not
+deleted, and removal itself still leaves the state where it is. The guard ran after the seed write, because
+a seed with no PIN was not a wallet. A quarantine is logged (`WalletModule` tag) and not
 yet shown to the user; iOS's `didQuarantineForeignState` isn't read by any screen either.
+
+**Changed 2026-12-03, with iOS PR #129's counterpart.** A seed without a PIN is now kept
+(`WalletState.PinMissing`), so old state has to be out of the way before the seed is written. `restoreWallet`
+runs the guard first. `createWallet` quarantines any Lightning state first, since a new seed never owns it, and
+runs the guard afterwards to record the discriminator. Since `4a69d49e`, removal quarantines the state too.
+
+**Changed 2026-12-09, with the iOS change that keeps a new mnemonic in memory until its PIN is set.** No seed is
+written before its PIN, so `createWallet` and `restoreWallet` are replaced by `storeWallet`, which stores both
+together. `NodeBackedWalletService.storeWallet` takes the node down, runs the guard on the phrase, and then writes
+the seed: state that is this seed's is kept, anything else is quarantined, for a new phrase as for a restored one.
 
 ## 38. Design review, pass 1 — where the build departs from the review
 
@@ -757,3 +773,174 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   dialogs while they are open.
 - **Raising the minimum to Android 13 instead** was considered and declined (Tom): in October 2026 about a
   third of active Android devices ran something older.
+
+## 58. A wallet without its PIN, where Android differs from iOS PRs #129 and #134
+
+**2026-12-03.**
+
+- **The "PIN missing" alert shows again when the app is reopened** while its process is still alive, because
+  Android keeps the process running behind a closed app. A rotation doesn't repeat it.
+- **The signup pages are blocked for such a wallet**, also when Android restores an old back stack, because
+  signup could replace its seed.
+
+## 59. The wallet's start, where Android differs from iOS PR #135
+
+**2026-12-03.**
+
+- **No reading clears the funding outpoint before a successful on-chain scan.** The first reading follows the node
+  sync, as on iOS, where it can clear the outpoint before the scan has used it. That can lose the label on a
+  channel-closing transaction.
+- **On a pull to refresh, the reading follows the on-chain rebuild**, so Home spins until that ends or times out.
+- **A failed on-chain open or scan is tried again** on each return to the foreground, on a pull to refresh, or when
+  Send or Swap needs it.
+- **A scan isn't given up when the app returns from the background**, only after 180 seconds. A foreground service
+  keeps the process running, so a scan usually carries on, and giving up would restart it on every app switch.
+- **A node that fails to start has no retry alert**, and no 15-second limit. Its row on the sync status card turns red.
+  The alert is still to be ported.
+
+## 63. Wallet removal, where Android differs from iOS PR #143
+
+**2026-12-04.** Decision 12 is superseded: an unreachable bittr node asks before a force close, as iOS does.
+
+- **The last check reads the stopped node before it is released.** iOS keeps its stopped `Node` object and reads it
+  afterwards. Android's lifecycle closes a node as it drops it, so the check runs between the stop and the close, under
+  the lock that every node start takes. No node can start between the check and the erase, as with iOS's
+  `claimWalletRemoval`.
+- **A start already in flight is waited for, not refused.** iOS's claim fails while a start is running and the removal
+  counts as blocked. Android's lock makes the removal wait for that start and then stop the node it brought up.
+- **LDK state is quarantined, not deleted.** iOS deletes its documents but keeps `foreign_ldk_state`. Android already
+  moved the Lightning state into quarantine on erase, so nothing changed there.
+
+## 62. Payouts and transaction screens, where Android differs from iOS PR #140
+
+**2026-12-04.**
+
+- **A transaction screen asked for while locked opens right after the PIN**, over whatever screen is showing. iOS waits
+  until Home is in view. Android already opened transactions from any screen (5c).
+- **A payment received while a transaction screen is open opens on top of it**, and Back returns to the first. iOS
+  waits until the first closes. This was already so on Android.
+- **No check that a held loading card would cover an alert.** Android always draws push alerts above the loading card.
+- **A wallet reset also drops an incoming payment that waited for the unlock**, and a payment check that finishes after
+  the reset. Alerts stay up, as on iOS; their buttons do nothing once their payout is gone, including the channel-full
+  alert's Receive on-chain and Swap.
+- **A loading card held at the lock comes back as soon as the PIN is accepted**, while the PIN pad slides away. iOS
+  waits until Home is in view.
+
+## 64. Incoming payments, where Android differs from iOS PR #145
+
+**2026-12-04.**
+
+- **bittr is told in the background too.** iOS tells bittr only while the app is in front, after the user has tapped
+  the push's banner. Android shows no notification for this push, so waiting would let the payment expire unnoticed,
+  and its foreground service keeps the node connected while the unlocked app is in the background. So Android tells
+  bittr at once, as long as it is signed in, synced and connected to bittr's node.
+- **Already on Android before this PR:** the waiting payment's own flag, telling bittr at once with no alert, the wait
+  for unlock and sync, and clearing the flag on an expired push and on a wallet reset.
+
+## 65. Payout retries, where Android differs from iOS PR #146
+
+**2026-12-04.**
+
+- **No pending-payout check to hold off during a removal.** Android checked only from Device details. Since section
+  69 it also checks after every sync, as iOS does, and skips the check during a removal.
+- **No crashes to fix.** iOS's payout node calls force-unwrapped the node. Android's already return nothing, or throw
+  an error the payout handles, when there is no node.
+
+## 66. Alerts at the lock, where Android differs from iOS PR #147
+
+**2026-12-04.**
+
+- **The removal alerts close at the lock too.** iOS draws them on the main screen with the push alerts, so one call
+  closes both. Android draws them separately, so each coordinator closes its own. A lockout or Forgot PIN alert, which
+  belongs on the PIN screen, stays.
+- **The transfer pages needed nothing.** On iOS their alerts could open Home past the PIN. On Android the lock puts
+  the PIN screen over the signup page, which then isn't drawn, so its buttons can't be reached.
+- **The swap screen waits too.** Android opened the payout swap screen over the PIN screen, as iOS did; both choices on
+  the channel-full alert now wait until the user is signed in and synced, as on iOS.
+
+## 69. Waiting pushes, where Android differs from the iOS keep-pushes PR
+
+**2026-12-10.**
+
+- **No banner to open.** Android shows no notification for bittr's pushes, so only a payout confirmed in a
+  pending-payout alert skips the "You're receiving a payment" alert, and a Lightning address request always asks. On
+  iOS, a push opened from its banner skips them too.
+- **The pending-payout check after a sync is new on Android**, as iOS has it (65): once signed in and synced, with a
+  bittr account, no payout under way and no removal, the app asks bittr for a payout it still holds and offers it.
+  A payout given up with Close or Swap comes back this way. Android also drops the offer when, by the time bittr
+  answers, the wallet has locked, another alert is up, a payout or removal has started, or the payout was answered.
+- **A wider removal guard.** Nothing starts during a committed removal, a PIN reset's removal or a lockout removal, not
+  only during the erase, and waiting pushes are handled again as soon as none is under way. A forgot-PIN removal
+  that stops short ends once the PIN reset is left, by Back or an unlock, as on iOS.
+- **No single-push record to move over.** iOS moves an unhandled push from its old single-push key into the list.
+  Android never stored one.
+- **No count of alerts on their way.** iOS counts an alert or loading card from the moment it is asked for, since it
+  appears a moment later, and handles the next push a moment after a push is released. Android handles the next push
+  at once, so a place that releases its push shows its own alert or screen first.
+- **An information, expired or unknown push stays stored until its card closes.** Android can handle a push before any
+  screen exists, and shows no notification for it, so it is not forgotten when the card is only waiting to be drawn.
+  One card shows at a time, and the lock hides it until the next sync. iOS forgets it when it opens.
+- **Unknown pushes are told apart by why they were unknown.** Android's carry no title or body.
+- **Already on Android:** an alert's x and Back run its closing button's action, and a Lightning address request's
+  Cancel clears it.
+- **Incoming payments are still told to bittr in the background (64)**, and a stored one older than an hour is dropped,
+  as on iOS.
+
+## 61. On-chain rebuilds and light syncs, where Android differs from iOS PR #139
+
+**2026-12-03.**
+
+- **A light sync at the start is waited on for two minutes**, and then the next one takes it over on a new connection.
+  A slow one that still succeeds counts. After three attempts at most, the wallet is scanned in full. iOS waits for a
+  return to the foreground.
+- **A loaded wallet isn't checked against the current seed.** The sync loop opens and closes the wallet, and a stop waits
+  for the loop to end, so a removed seed's wallet can't stay open.
+- **Send and Swap needed no change.** They wait for the attempt that is running, and only start one after a failed one.
+
+## 67. Swap screens, where Android differs from iOS PR #148
+
+**2026-12-04.**
+
+- **Proceed already paid the right swap.** Android's fees alert carries the swap it priced, and the payment and the lockup
+  go to that swap. A push never changed the swap on a screen: its handler ignored the push while a swap screen was up.
+  The unused path that would have changed it is gone. What's new is iOS's alert about another swap.
+- **A completed swap already updated Home and Move.** Android refreshes the wallet before it looks up the completed
+  swap's transaction, so both legs are matched before the transaction screen opens.
+- **The fee estimate.** A lightning-to-onchain swap's file already held it. An onchain-to-lightning swap's file got it
+  only once its payment was sent; it's now saved at the fee step, as on iOS. The status screen opened from a transaction
+  already showed the file's figures.
+- **A claim on a confirmed lockup, or one in the mempool,** is skipped once a claim for that swap has been broadcast,
+  remembered across restarts, where iOS remembers it per status screen.
+- **A waiting push is cleared only if it is this swap push.** iOS clears whatever push was waiting when a swap screen
+  is up, a payout's too; Android keeps that payout waiting.
+- **No fallback to the real fees.** iOS's status screen shows the real fees for a swap file without an estimate.
+  Android's swap files always hold one before a transaction can lead to them: a lightning-to-onchain swap's from its
+  creation, an onchain-to-lightning swap's from the fee step.
+
+## 60. Sending, where Android differs from iOS PR #137
+
+**2026-12-03.**
+
+- **A payment link from another app** (`bitcoin:` or `lightning:`) that arrives before sign-in is held in memory
+  only, as the in-app browser's LNURL is, so it's gone if the app is swiped away first. iOS keeps it in
+  UserDefaults. Both forget it after 10 minutes.
+- **Only lower-case `bitcoin:` and `lightning:` links open bittr.** Android matches intent-filter schemes
+  case-sensitively, and lint refuses upper-case ones. iOS accepts any case.
+- **The app runs as `singleTask`**, so a link opens the one bittr task, as iOS does, instead of a second copy of
+  the app inside the app that sent it.
+- **An LNURL service on a `.onion` address over http is refused.** iOS accepts it. The manifest blocks plain
+  http for the whole app, and the HTTP client never follows a redirect between https and http.
+- **A private or malformed host is refused** with the general LNURL error, as before.
+- **A login link behind `lightning:` and an LNURL behind `lnurl:` are still read**, because the in-app browser hands
+  these over. A login always asks first and never pays.
+- **Choosing the fiat currency without a conversion rate** selects it and then takes it back with iOS's explanation,
+  because Android may have to fetch the rate first.
+- **An invoice with its own amount can be paid without a conversion rate**, also when the fiat currency is selected.
+
+## 68. Send, where Android differs from iOS PR #150
+
+**2026-12-04.**
+
+- **"You can send" was never refreshed too early.** Android refreshes it from the stored balances, so iOS's ordering
+  bug didn't exist. It did skip the refresh while the confirm page was up and never caught up after Back; now it does.
+  iOS refreshes the hidden label at once, Android at Back, which looks the same.

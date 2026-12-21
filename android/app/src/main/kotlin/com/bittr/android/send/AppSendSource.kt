@@ -7,6 +7,7 @@ import com.bittr.android.core.network.HttpClient
 import com.bittr.android.core.network.HttpMethod
 import com.bittr.android.core.network.HttpRequest
 import com.bittr.android.core.wallet.TransactionNoteStore
+import com.bittr.android.core.wallet.ldk.adapter.Bolt11Decoder
 import com.bittr.android.core.wallet.ldk.bip.LnurlAuthSigner
 import com.bittr.android.core.wallet.ldk.lightning.Bolt11DescriptionView
 import com.bittr.android.core.preferences.AppPreferences
@@ -19,10 +20,13 @@ import com.bittr.android.core.wallet.ldk.onchain.OnchainSendSupport
 import com.bittr.android.feature.send.DrainQuote
 import com.bittr.android.feature.send.FeeEstimates
 import com.bittr.android.feature.send.FiatCurrency
+import com.bittr.android.feature.send.InvoiceFacts
 import com.bittr.android.feature.send.LnurlHttpException
 import com.bittr.android.feature.send.SendSource
 import com.bittr.android.receive.BitcoinPriceSource
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -55,14 +59,25 @@ class AppSendSource(
      * the send: a payment that still can't route fails with the existing alert.
      */
     private val ensureBittrPeer: suspend () -> Boolean = { true },
+    private val openTransaction: (id: String, alertTitle: String, alertMessage: String) -> Unit = { _, _, _ -> },
+    private val alert: (title: String, message: String) -> Unit = { _, _ -> },
 ) : SendSource {
+
+    override val paymentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun openTransactionOutsideSend(id: String, alertTitle: String, alertMessage: String) = openTransaction(id, alertTitle, alertMessage)
+
+    override fun alertOutsideSend(title: String, message: String) = alert(title, message)
 
     override val walletUpdates: Flow<Any> = overview.overview
 
     override fun onchainReady(): Boolean = onchainSend?.isReady == true
 
     override suspend fun awaitOnchainReady(): Boolean = withTimeoutOrNull(SCAN_WAIT_MS) {
-        while (!onchainReady()) delay(POLL_MS)
+        while (!onchainReady()) {
+            if (onchainSend?.awaitScan() == false) return@withTimeoutOrNull false
+            delay(POLL_MS)
+        }
         true
     } ?: false
 
@@ -71,6 +86,8 @@ class AppSendSource(
     override fun lightningSendableSats(): Long = overview.overview.value.lightningSendableSats
 
     override fun hasLightningChannel(): Boolean = overview.overview.value.channelCount > 0
+
+    override fun hasActiveChannel(): Boolean = overview.overview.value.activeChannel != null
 
     override suspend fun feeEstimates(): FeeEstimates? = fees.fetch()
 
@@ -121,6 +138,10 @@ class AppSendSource(
         }
     }
 
+    override suspend fun lightningPaymentIsPending(id: String): Boolean = io {
+        runCatching { lightning.payment(id)?.status == PaymentStatusView.Pending }.getOrDefault(false)
+    }
+
     override suspend fun settledTransactionId(id: String): String? = io {
         runCatching { lightning.syncWallets() }
         refresh()
@@ -141,6 +162,10 @@ class AppSendSource(
             if (!response.isSuccessful && runCatching { JSONObject(response.body) }.isFailure) throw LnurlHttpException(response.code)
             response.body
         }
+    }
+
+    override suspend fun decodeInvoice(invoice: String): InvoiceFacts? = io {
+        Bolt11Decoder.decode(invoice)?.let { InvoiceFacts(it.amountMsat, it.descriptionHashHex) }
     }
 
     override suspend fun createInvoice(amountMsat: Long, description: String): Result<String> = io {

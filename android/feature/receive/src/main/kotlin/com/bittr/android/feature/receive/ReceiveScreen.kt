@@ -415,17 +415,17 @@ private fun AddressBox(state: ReceiveUiState, onQuestion: () -> Unit) {
                 .padding(top = 10.dp)
                 .testTag(TestID.Receive.addressLabel)
             when (state.type) {
-                // An invoice is shortened between whole groups, as iOS shortens only invoices.
-                ReceiveType.Lightning -> GroupsOfFourText(
+                // An address is never shortened, an invoice is, between whole groups.
+                ReceiveType.Onchain, ReceiveType.Lightning -> GroupsOfFourText(
                     text = label,
                     readAs = readAs,
                     style = labelStyle,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 3,
+                    maxLines = if (state.type == ReceiveType.Onchain) Int.MAX_VALUE else 3,
                     modifier = labelModifier,
                 )
                 // `lowerAddressLabel`: three lines, truncated in the middle only when they are not enough.
-                ReceiveType.Onchain, ReceiveType.BitcoinQr -> MiddleEllipsisText(
+                ReceiveType.BitcoinQr -> MiddleEllipsisText(
                     text = label,
                     readAs = readAs,
                     style = labelStyle,

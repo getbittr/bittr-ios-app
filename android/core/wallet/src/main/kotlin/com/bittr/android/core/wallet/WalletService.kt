@@ -25,62 +25,48 @@ interface WalletService {
     /** Current wallet state. Cold consumers can read [StateFlow.value] for a snapshot. */
     val state: StateFlow<WalletState>
 
-    /**
-     * Generate a new 12-word BIP-39 mnemonic from `SecureRandom` entropy and persist
-     * it before returning.
-     *
-     * Persisting first is the contract, not an implementation detail. iOS aborts the
-     * signup arc when the seed cannot be stored (`Signup1ViewController`, the
-     * `getNewMnemonic()` catch) rather than walking the user through a backup of a
-     * seed that is not on the device — a wallet they then fund would be
-     * unrecoverable. Callers must treat [WalletStorageException] the same way.
-     *
-     * Setup is not complete until [setPin] has also succeeded; see [WalletState].
-     * Calling this again before then replaces the unfinished seed.
-     *
-     * @throws WalletStorageException if the seed cannot be written to secure storage.
-     */
-    suspend fun createWallet(): Mnemonic
+    // Throws [WalletExistsException] when a seed is stored, and [WalletStorageException] when that can't be read.
+    suspend fun ensureNoWalletExists()
 
     /**
-     * Adopt an existing phrase the user typed in, persisting it before returning.
+     * Generate a new 12-word BIP-39 mnemonic from `SecureRandom` entropy, without storing it.
      *
-     * The same contract as [createWallet] on every point that matters — persist or
-     * throw, and setup is not complete until [setPin] has also succeeded — and one
-     * that differs: **this does not generate anything, and it must not validate
-     * anything either.** By the time a caller reaches here the phrase has already
-     * been through `SeedPhraseEntry.check`, which is where a mistyped word is caught
-     * and told to the user in words they can act on. An implementation that silently
-     * re-checked and threw would turn that into a storage error.
+     * The signup arc keeps it in memory while the user writes it down and chooses a PIN,
+     * and [storeWallet] stores the two together. A stored mnemonic therefore always has its PIN.
      *
-     * Restoring replaces whatever unfinished seed is on the device, matching
-     * [createWallet]. It does not replace a *finished* wallet: the arc is only
-     * reachable from signup, so there is nothing to overwrite. Wiping a funded wallet
-     * is `removeWalletButton`'s job and it asks first — see BIT-7.
-     *
-     * @throws WalletStorageException if the seed cannot be written to secure storage.
+     * @throws WalletExistsException if a wallet is already stored.
+     * @throws WalletStorageException if secure storage cannot be read.
      */
-    suspend fun restoreWallet(mnemonic: Mnemonic)
+    suspend fun newMnemonic(): Mnemonic
 
     /**
-     * Set the PIN that gates this wallet, completing setup.
+     * Store a new or restored wallet's mnemonic together with its PIN, completing setup.
+     *
+     * **This must not validate the phrase.** By the time a caller reaches here a restored
+     * phrase has already been through `SeedPhraseEntry.check`, which is where a mistyped
+     * word is caught and told to the user in words they can act on. An implementation that
+     * silently re-checked and threw would turn that into a storage error.
      *
      * The PIN is an app-level gate, not the thing that protects the seed at rest —
      * that is the platform's job, and on Android it is an Android Keystore key. The
      * implementation stores a verifier it can check [unlock] against, never the PIN.
      *
+     * If the PIN can't be stored, the mnemonic is removed again. Wiping a funded wallet is
+     * `removeWalletButton`'s job and it asks first — see BIT-7.
+     *
      * @throws IllegalArgumentException if [pin] is not 4–8 digits, matching the iOS
      *   `pinshouldbe4to8` rule.
-     * @throws WalletStorageException if the verifier cannot be written.
+     * @throws WalletExistsException if another wallet is already stored.
+     * @throws WalletStorageException if the mnemonic or the verifier cannot be written.
      */
-    suspend fun setPin(pin: String)
+    suspend fun storeWallet(mnemonic: Mnemonic, pin: String)
 
     /**
      * Check [pin] against the stored verifier and, on a match, move to
      * [WalletState.Ready].
      *
-     * **This counts.** A wrong PIN increments [failedUnlockAttempts] and a correct one
-     * resets it to zero, in the same call that does the check — the count is what
+     * **This counts.** Every attempt increments [failedUnlockAttempts] before the PIN is
+     * checked, and a correct one resets it to zero, in the same call — the count is what
      * [PinLockout] turns into the warning and the wipe, and a caller that had to
      * remember to increment it separately would eventually forget on one branch and
      * hand an attacker unlimited guesses.
@@ -93,7 +79,11 @@ interface WalletService {
      *
      * @return true when the PIN was correct. A wrong PIN returns false and leaves the
      *   state untouched; it is not an exception, because the user getting it wrong is
-     *   the expected case.
+     *   the expected case. A locked wallet whose PIN is gone returns false as well, and
+     *   becomes [WalletState.PinMissing].
+     * @throws WalletStorageException if the PIN, or the count, can't be read, or the
+     *   count can't be saved. The PIN is then not checked: an attempt that can't be
+     *   counted must not be a free guess.
      */
     suspend fun unlock(pin: String): Boolean
 
@@ -121,8 +111,12 @@ interface WalletService {
      *
      * @return false when there is no wallet, rather than throwing — a caller asking
      *   this question on a device with no wallet has the same answer either way.
+     * @throws WalletStorageException if the stored seed cannot be read.
      */
     suspend fun holdsSeed(mnemonic: Mnemonic): Boolean
+
+    // Tells a wrong phrase from a seed that is gone. Throws [WalletStorageException] if it can't be read.
+    suspend fun hasSeed(): Boolean
 
     /**
      * Set a new PIN on the existing wallet and unlock it. **Non-destructive.**
@@ -154,7 +148,7 @@ interface WalletService {
      *
      * **Order matters, and it is the implementation's contract.** The counter and the
      * PIN go first and the seed goes last, so a failure part-way through leaves a
-     * wallet that can still be unlocked rather than a seed with no way in. iOS makes
+     * wallet that its PIN or its recovery phrase still opens. iOS makes
      * the same choice — `CacheManager.deleteClientInfo()` runs only after the node has
      * stopped and the files are gone.
      *
@@ -163,8 +157,8 @@ interface WalletService {
      *
      * @throws WalletStorageException if key material could not be removed. The caller
      *   must not tell the user the wallet is gone when it is not.
-     * @throws IllegalStateException if a node-backed wallet still has a channel open or
-     *   settling, with nothing erased.
+     * @throws WalletRemovalBlockedException if a node-backed wallet's stopped node still has a
+     *   channel open or settling, with nothing erased. The node is left down.
      */
     suspend fun removeWallet()
 
@@ -197,15 +191,18 @@ interface WalletService {
 
 /**
  * Coarse wallet lifecycle. Mirrors the states the iOS app's entry point branches on:
- * no wallet yet (→ signup), wallet present but locked (→ PIN), wallet usable (→ home).
+ * no wallet yet (→ signup), wallet present but locked (→ PIN), wallet present without its PIN
+ * (→ recovery phrase, then a new PIN), wallet usable (→ home).
  */
 enum class WalletState {
     /**
      * No usable key material on the device. The user has not created or restored a
-     * wallet — or started the arc and abandoned it before setting a PIN, which counts
-     * as not having one.
+     * wallet — or is still in the arc, or abandoned a creation before setting a PIN.
      */
     Uninitialized,
+
+    // Its PIN was gone at launch, or when one was entered.
+    PinMissing,
 
     /** Key material exists but is not unlocked for use. */
     Locked,
@@ -243,11 +240,17 @@ interface SecureStore {
 /**
  * Secure storage failed.
  *
- * Signup surfaces this as the iOS `mnemonicsavefail` alert and refuses to advance.
+ * Signup surfaces this as the iOS `mnemonicsavefail` alert, a PIN reset as `pinsavefail`, and neither advances.
  * The message is for logs; it must never carry key material.
  */
-class WalletStorageException(message: String, cause: Throwable? = null) :
+open class WalletStorageException(message: String, cause: Throwable? = null, val damaged: Boolean = false) :
     Exception(message, cause)
+
+// The stopped node still had a channel or channel funds, so nothing was erased and the node is down.
+class WalletRemovalBlockedException : IllegalStateException("A Lightning channel is open or its funds are still settling")
+
+// iOS's `walletexists`: trying again can't help.
+class WalletExistsException : WalletStorageException("A wallet is already on this device")
 
 /**
  * The phrase offered on the forgot-PIN path is not this wallet's.

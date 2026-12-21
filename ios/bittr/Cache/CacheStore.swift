@@ -202,6 +202,7 @@ enum CacheKeys {
     static let channelClosureTxIDs = CacheKey<[String]>("channelclosuretxids")
     static let onchainAddresses = CacheKey<[OnchainAddress]>("onchainaddresses")
     static let lastBdkFullScan = CacheKey<Int>("lastbdkfullscan")
+    static let lastBdkFullScanDatabase = CacheKey<Int>("lastbdkfullscandatabase")
     static let bdkRebuildRequested = CacheKey<Bool>("bdkrebuildrequested")
     
     // MARK: Swaps
@@ -218,6 +219,11 @@ enum CacheKeys {
     static let handledEvents = CacheKey<[String]>("handledevents", environmentScoped: false)
     static let completedLessons = CacheKey<[String]>("completedlessons", environmentScoped: false)
     static let notificationsToken = CacheKey<String>("notificationstoken", environmentScoped: false)
+    static let waitingPushes = CacheKey<[NSDictionary]>("waitingpushes")
+    static let seenPushIDs = CacheKey<[String]>("seenpushids")
+    static let answeredPayouts = CacheKey<[String]>("answeredpayouts")
+    // Payout invoice payment hash -> its payout's notification ID.
+    static let payoutInvoices = CacheKey<[String:String]>("payoutinvoices")
 
     /// The server-signed Boltz webhook URL (carries the HMAC `token`), and the
     /// APNS device token the server hashed to mint it. Environment-scoped: the

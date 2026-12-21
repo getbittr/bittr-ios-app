@@ -1,8 +1,11 @@
 package com.bittr.android.core.wallet.ldk.host
 
 import com.bittr.android.core.wallet.Mnemonic
+import com.bittr.android.core.wallet.WalletExistsException
+import com.bittr.android.core.wallet.WalletRemovalBlockedException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -12,7 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
  * Everything about the *seed* — the BIP-39 phrase, the PIN verifier, the failed
  * attempt counter, the state machine — stays with [seed], which is
  * `:core:wallet-seed`'s `SeedWalletService` in production and a fake in tests.
- * This class adds five overrides and delegates the other seven, because five
+ * This class adds five overrides and delegates the rest, because five
  * is how many of `WalletService`'s methods have anything to do with a node.
  *
  * ## Why a decorator and not a second implementation
@@ -33,9 +36,9 @@ import kotlinx.coroutines.flow.StateFlow
  * ## The five overrides
  *
  * [start] and [stop] are the issue. [removeWallet] is the ordering the issue
- * asks about, and it is the one with a rule worth stating. [createWallet] and
- * [restoreWallet] put a new seed on the device, and the node state already
- * there may belong to the one before it.
+ * asks about, and it is the one with a rule worth stating. [storeWallet] puts
+ * a new seed on the device, and the node state already there may belong to the
+ * one before it. [newMnemonic] refuses while a wallet is stored.
  *
  * Proved by `NodeBackedWalletServiceTest`.
  */
@@ -54,7 +57,7 @@ class NodeBackedWalletService(
      */
     private val wipeNodeState: suspend () -> Unit = {},
     /**
-     * Make the node state on disk fit the seed that was just written: keep it
+     * Make the node state on disk fit the seed being put on the device: keep it
      * if it is that seed's, quarantine it if it is not, and record whose it is
      * now — `SeedImportGuard.prepareStateFor` in production. Throws
      * [com.bittr.android.core.wallet.WalletStorageException] when state that had
@@ -64,52 +67,57 @@ class NodeBackedWalletService(
     private val prepareNodeState: suspend (Mnemonic) -> Unit = {},
     /**
      * Whether erasing now could cost channel funds — `WipeSafety.channelsFullyClosedAndSwept`
-     * over a fresh reading in production. Defaulted to yes for the same reason [wipeNodeState]
-     * is a no-op.
+     * over a reading of the stopped node (null when none was running) in production. Defaulted
+     * to yes for the same reason [wipeNodeState] is a no-op.
      */
-    private val wipeIsSafe: suspend () -> Boolean = { true },
+    private val wipeIsSafe: suspend (stopped: ManagedNode?) -> Boolean = { true },
 ) : WalletService {
 
     override val state: StateFlow<WalletState> get() = seed.state
 
+    override suspend fun newMnemonic(): Mnemonic {
+        requireNoWallet()
+        return seed.newMnemonic()
+    }
+
     /**
-     * A new seed, and the node state made to fit it before any node can start.
+     * A new or restored seed, and the node state made to fit it before any node can start.
      *
-     * Removal erases the seed and deliberately leaves ldk-node's state
-     * directory, because it is the only thing that can sweep a force-closed
-     * channel. Without this step the next wallet builds a node over the last
-     * one's on-chain store, and ldk-node refuses it ("Failed to setup onchain
-     * wallet") — decision 37 in the port log.
-     *
-     * **After the seed write, not before it**, which is the reverse of
-     * `SeedImporter` and is sound here for a reason `SeedImporter` cannot lean
-     * on: a seed without a PIN is not a wallet. `SeedWalletService` keeps the
-     * state `Uninitialized` until `setPin`, nothing starts a node for an
-     * uninitialized wallet, and running the arc again writes a fresh seed and
-     * comes back through here. So a crash between the write and the quarantine
-     * leaves no node running over foreign state, only a signup to do again.
-     * The phrase `createWallet` generates is also not known until it returns.
+     * State can outlive its seed, and is kept because it is the only thing that
+     * can sweep a force-closed channel. Without this step the next wallet builds
+     * a node over the last one's on-chain store, and ldk-node refuses it ("Failed
+     * to setup onchain wallet") — decision 37 in the port log. A restored phrase's
+     * own state is kept, anything else quarantined.
      *
      * Held down by [WalletNodeHost.withWalletDown] like [removeWallet], because
      * a quarantine moves the directory a running node has open.
      */
-    override suspend fun createWallet(): Mnemonic = host.withWalletDown {
-        seed.createWallet().also { prepareNodeState(it) }
-    }
-
-    /** As [createWallet]: the restored phrase's own state is kept, anything else quarantined. */
-    override suspend fun restoreWallet(mnemonic: Mnemonic) = host.withWalletDown {
-        seed.restoreWallet(mnemonic)
+    override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) = host.withWalletDown(
+        beforeStop = {
+            requireNoWallet()
+            seed.ensureNoWalletExists()
+        },
+    ) {
         prepareNodeState(mnemonic)
+        seed.storeWallet(mnemonic, pin)
     }
 
-    override suspend fun setPin(pin: String) = seed.setPin(pin)
+    // Moving the node state aside would cut a finished wallet off from its channels.
+    private suspend fun requireNoWallet() {
+        if (seed.state.value != WalletState.Uninitialized) {
+            throw WalletExistsException()
+        }
+    }
+
+    override suspend fun ensureNoWalletExists() = seed.ensureNoWalletExists()
 
     override suspend fun unlock(pin: String): Boolean = seed.unlock(pin)
 
     override suspend fun failedUnlockAttempts(): Int = seed.failedUnlockAttempts()
 
     override suspend fun holdsSeed(mnemonic: Mnemonic): Boolean = seed.holdsSeed(mnemonic)
+
+    override suspend fun hasSeed(): Boolean = seed.hasSeed()
 
     override suspend fun resetPin(mnemonic: Mnemonic, pin: String) = seed.resetPin(mnemonic, pin)
 
@@ -149,8 +157,8 @@ class NodeBackedWalletService(
      *   a second start.
      * - **`WalletService.removeWallet`'s own ordering survives.** The counter
      *   and the PIN go before the seed, so a failure part-way leaves a wallet
-     *   that can still be unlocked. That rule is [seed]'s and is not restated
-     *   here; what is added is only that all of it happens after the node is
+     *   that its PIN or its recovery phrase still opens. That rule is [seed]'s
+     *   and is not restated here; what is added is only that all of it happens after the node is
      *   down, which is iOS's ordering too — `CacheManager.deleteClientInfo()`
      *   runs only once the node has stopped and the files are gone.
      *
@@ -165,12 +173,13 @@ class NodeBackedWalletService(
      *
      * **It refuses rather than closes.** Closing channels is the removal
      * coordinator's, which asks the user. Here [wipeIsSafe] is asked under the
-     * host's lock with the node still up, immediately before it stops, and an
-     * unsafe answer throws with nothing erased: a payout channel opened after
-     * the coordinator's own check still stops the erase.
+     * host's lock once the node has stopped, as iOS's `performWalletReset` does,
+     * and an unsafe answer throws [WalletRemovalBlockedException] with nothing
+     * erased and the node left down: a payout channel opened after the
+     * coordinator's own check still stops the erase, and none can open after it.
      */
     override suspend fun removeWallet() = host.withWalletDown(
-        beforeStop = { check(wipeIsSafe()) { "A Lightning channel is open or its funds are still settling" } },
+        whileStopped = { stopped -> if (!wipeIsSafe(stopped)) throw WalletRemovalBlockedException() },
     ) {
         wipeNodeState()
         seed.removeWallet()

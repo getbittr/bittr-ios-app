@@ -48,7 +48,8 @@ import com.bittr.android.core.wallet.ldk.onchain.ChannelClosureCache
  *    erase the other's closure; an empty list from here would wipe the recorder's
  *    find. Under union semantics neither can, which is why it is written
  *    unconditionally rather than guarded on `isNotEmpty()`.
- * 3. **The clear, when a closure is pending.** iOS's
+ * 3. **The clear, when a closure is pending and the chain has been scanned** ([hasBeenScanned]):
+ *    before that, the closure scan still needs the outpoint. iOS's
  *    `if pendingBalancesFromChannelClosures > 0 { removeChannelFundingOutpoint() }`.
  *    A force-close has happened, so there is no live funding outpoint to watch,
  *    and dropping it is what stops the scan running after every sync for the rest
@@ -87,6 +88,7 @@ class WalletBalanceReader(
      * published from (`updateTransactionHistory()` follows `loadWalletData()` on iOS).
      */
     private val onReading: (WalletNodeReading, WalletBalanceSnapshot) -> Unit = { _, _ -> },
+    private val hasBeenScanned: () -> Boolean = { true },
 ) {
 
     // One reading at a time, as iOS's loadWalletData on the main queue, since callers overlap.
@@ -127,7 +129,7 @@ class WalletBalanceReader(
 
         // 3. Last, which is iOS's order and is the direction that fails towards
         //    an absent label rather than a wrong one.
-        if (snapshot.clearChannelFundingOutpoint) {
+        if (snapshot.clearChannelFundingOutpoint && hasBeenScanned()) {
             closures.removeChannelFundingOutpoint()
         }
 

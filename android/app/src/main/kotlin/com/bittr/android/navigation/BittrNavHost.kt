@@ -1,5 +1,7 @@
 package com.bittr.android.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import com.bittr.android.core.designsystem.BittrPopup
 import com.bittr.android.core.designsystem.BittrSheet
 import com.bittr.android.home.HomeValueViewModel
@@ -24,6 +26,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph
 import com.bittr.android.core.designsystem.BittrAppBarLogoOverlay
 import com.bittr.android.core.designsystem.LocalAppBarBackgroundVisible
@@ -59,6 +62,7 @@ import com.bittr.android.receive.ReceiveViewModel
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.feature.send.SendLnurlRequest
 import com.bittr.android.feature.send.SendRoute
+import com.bittr.android.send.PaymentLinksViewModel
 import com.bittr.android.send.SendViewModel
 import com.bittr.android.buy.BuyViewModel
 import com.bittr.android.buy.ProfitsViewModel
@@ -92,6 +96,7 @@ import com.bittr.android.feature.website.WebsiteScreen
 import com.bittr.android.feature.signup.CreateWalletScreen
 import com.bittr.android.feature.signup.RestoreWalletScreen
 import com.bittr.android.removal.RemovalOrigin
+import com.bittr.android.removal.WalletLaunchCheck
 import com.bittr.android.removal.WalletRemovalHost
 import com.bittr.android.removal.WalletRemovalViewModel
 
@@ -221,9 +226,12 @@ fun BittrNavHost(
     launchRise: () -> Float = { 1f },
 ) {
     val walletState by viewModel.walletState.collectAsState()
+    val timeAwayExpiries by viewModel.timeAwayExpiries.collectAsState()
     val removal = hiltViewModel<WalletRemovalViewModel>().coordinator
     // A first-party page's Lightning link, on its way to Send.
     val webLnurl = hiltViewModel<WebLnurlViewModel>().handoff
+    val paymentLinks = hiltViewModel<PaymentLinksViewModel>().links
+    val paymentLinkForSend by paymentLinks.forSend.collectAsState()
 
     // The node's `channelClosed` event opens the "closed lightning connection" card over
     // whatever is on screen, as iOS's `launchQuestion` does.
@@ -257,19 +265,27 @@ fun BittrNavHost(
     // A completed payment or swap opens its transaction over whatever is showing, as iOS's
     // `launchTransactionVC`, `addNewPaymentToTable` and `openCompletedSwapTransaction` do.
     val confirmations = hiltViewModel<com.bittr.android.events.TransactionConfirmationsViewModel>().confirmations
-    // `.paymentFailed`: iOS's `paymentfailed` alert, over whatever is on screen.
-    val paymentFailure by confirmations.paymentFailure.collectAsState()
-    paymentFailure?.let { failure ->
+    // `.paymentFailed`, or a closed Send's result: iOS's alert over whatever is on screen.
+    val paymentAlert by confirmations.paymentAlert.collectAsState()
+    paymentAlert?.takeIf { walletState == WalletState.Ready }?.let { alert ->
         BittrAlertDialog(
-            title = failure.title,
-            message = failure.message,
+            title = alert.title,
+            message = alert.message,
             confirmLabel = "Okay",
-            onConfirm = confirmations::dismissPaymentFailure,
+            onConfirm = { confirmations.dismissPaymentAlert(alert) },
             confirmTestTag = TestID.Alert.buttonAt(0),
+            identity = alert,
         )
     }
     LaunchedEffect(confirmations) {
-        confirmations.requests.collect { request -> navController.openTransaction(request.id, request.confetti) }
+        confirmations.requests.collect { request ->
+            val alert = request.alertOverOtherScreens
+            if (alert != null && navController.currentBackStackEntry?.destination?.route != Routes.HOME) {
+                confirmations.showAlert(alert.title, alert.message)
+            } else {
+                navController.openTransaction(request.id, request.confetti)
+            }
+        }
     }
     LaunchedEffect(navController) {
         navController.currentBackStackEntryFlow.collect { entry ->
@@ -283,8 +299,7 @@ fun BittrNavHost(
     var notPorted by remember { mutableStateOf<String?>(null) }
     notPorted?.let { NotPortedDialog(screen = it, onDismiss = { notPorted = null }) }
 
-    // `checkWalletRemoval`: a lockout to resume, or a removal left half-done.
-    LaunchedEffect(Unit) { removal.checkOnLaunch() }
+    WalletLaunchCheck(removal)
 
     WalletRemovalHost(
         coordinator = removal,
@@ -301,8 +316,8 @@ fun BittrNavHost(
     // on every change and pop the back stack with it — creating a wallet unlocks it on the
     // Ready page, which would throw the user out of onboarding before the bittr signup. Every
     // later transition navigates explicitly: unlock, the end of onboarding or restore, removal.
-    // The screen lock, from anywhere. A Locked wallet shows only the screens a locked wallet may:
-    // the PIN pad, the signup pages and an article over either ([LockedRoutes]). Anything else on
+    // The screen lock, from anywhere. A Locked wallet shows only the PIN pad and an article over it,
+    // and during onboarding the signup pages ([OnboardingRoutes]). Anything else on
     // the back stack — Home, a sheet over it, an article opened from it — and the user lands on the
     // PIN screen with the back stack cleared rather than inside a wallet that is locked.
     //
@@ -310,9 +325,12 @@ fun BittrNavHost(
     // long enough in the background. And a process Android killed in the background comes back
     // Locked with its back stack restored — Home, say — and no transition to see: a rule keyed on
     // Ready → Locked missed that one and showed the wallet without its PIN. Hence the back stack,
-    // not the transition. The signup pages are exempt because finishing signup or restore passes
-    // through Locked — `setPin` stores the PIN, then `unlock` with it takes a key derivation's
-    // time — and following that threw the user out of onboarding before the Ready page.
+    // not the transition. The signup pages are exempt during onboarding because finishing signup or
+    // restore passes through Locked — `storeWallet` stores the PIN, then `unlock` with it takes a key
+    // derivation's time — and following that threw the user out of onboarding before the Ready page.
+    //
+    // Once signed in there, a lock asks for the PIN too, with the signup page kept underneath it
+    // ([signupToKeep]) to return to.
     //
     // The jump itself is instant, as iOS's `lockForReauthentication` shows the PIN inside
     // `performWithoutAnimation`: the lock mostly lands while the app is in the background, and a
@@ -326,21 +344,27 @@ fun BittrNavHost(
         // Decided on the live values, not this composition's: unlocking sets Ready and then pushes
         // Home, and a frame that saw the new back stack before the new state must not send the
         // user back to the pad they have just passed.
-        @SuppressLint("RestrictedApi")
-        val routes = navController.currentBackStack.value.map { it.destination }.filter { it !is NavGraph }.map { it.route }
-        if (needsPin(viewModel.walletState.value, routes)) {
+        if (needsPin(viewModel.walletState.value, navController.screenRoutes(), viewModel.stateBeforeLock)) {
             lockJump = true
-            navController.navigate(Routes.PIN_UNLOCK) {
-                popUpTo(navController.graph.id) { inclusive = true }
-                launchSingleTop = true
-            }
+            navController.showPin(viewModel.stateBeforeLock)
         }
+    }
+
+    // A payment link from another app opens a new Send over Home, as iOS's navigateToSendScreen does.
+    LaunchedEffect(backStack) {
+        @SuppressLint("RestrictedApi")
+        val routes = navController.currentBackStack.value.map { it.destination.route }
+        paymentLinks.setHomeShown(Routes.HOME in routes)
+    }
+    LaunchedEffect(paymentLinkForSend) {
+        val request = paymentLinkForSend ?: return@LaunchedEffect
+        if (paymentLinks.open(request)) navController.navigate(Routes.SEND) { popUpTo(Routes.HOME) }
     }
 
     val startDestination = remember {
         when (walletState) {
             WalletState.Uninitialized -> Routes.SIGNUP_START
-            WalletState.Locked -> Routes.PIN_UNLOCK
+            WalletState.Locked, WalletState.PinMissing -> Routes.PIN_UNLOCK
             WalletState.Ready -> Routes.HOME
         }
     }
@@ -451,8 +475,9 @@ fun BittrNavHost(
                                 popUpTo(Routes.SIGNUP_START) { inclusive = true }
                             }
                         },
-                        onCancelled = { navController.popBackStack() },
+                        onCancelled = { navController.popBackStack(Routes.SIGNUP_RESTORE, inclusive = true) },
                         onOpenArticle = { slug -> navController.navigate(Routes.article(slug)) },
+                        timeAwayExpiries = timeAwayExpiries,
                     )
                 }
 
@@ -463,12 +488,10 @@ fun BittrNavHost(
                     popEnterTransition = { if (lockJump) EnterTransition.None else coreSlideIn() },
                     popExitTransition = { if (lockJump) ExitTransition.None else coreSlideOut() },
                 ) {
+                    KeptSignupBackHandler(navController)
                     UnlockScreen(
-                        onUnlocked = {
-                            navController.navigate(Routes.HOME) {
-                                popUpTo(Routes.PIN_UNLOCK) { inclusive = true }
-                            }
-                        },
+                        onUnlocked = navController::leavePin,
+                        onPinReset = navController::leavePinForHome,
                         onOpenArticle = { slug -> navController.navigate(Routes.article(slug)) },
                     )
                 }
@@ -581,6 +604,7 @@ fun BittrNavHost(
                     val send: SendViewModel = hiltViewModel()
                     // Taken once, when Send opens: reopening Send must not replay a page's LNURL.
                     val lnurlRequest = remember { webLnurl.take() }
+                    val paymentLink = remember { paymentLinks.takeToFill() }
                     // What the scanner put on this entry's saved state on its way out.
                     val scanned by entry.savedStateHandle.getStateFlow<Destination?>(ScannerResult.KEY, null).collectAsState()
                     SendRoute(
@@ -598,6 +622,8 @@ fun BittrNavHost(
                         scanned = scanned,
                         onScannedConsumed = { ScannerResult.consume(entry.savedStateHandle) },
                         lnurlRequest = lnurlRequest,
+                        paymentLink = paymentLink,
+                        onSendingChange = paymentLinks::setSendInFlight,
                     )
                 }
 
@@ -662,10 +688,6 @@ fun BittrNavHost(
                     // control will feed — one parser for both, as on iOS
                     // (`AddressParsing.swift:15`) — and handed back to whoever opened the
                     // scanner via `ScannerResult`.
-                    //
-                    // Nothing opens the scanner yet: Send arrives with the engine (BIT-6).
-                    // But the result no longer evaporates on the way out, which is the half
-                    // of the seam BIT-72 deliberately left for BIT-100.
                     ScannerScreen(
                         onScanned = { scanned -> ScannerResult.handleScan(navController, scanned, network) },
                         onClose = dismiss,
@@ -703,19 +725,73 @@ private fun signupPage(route: String?): Int? = when (route) {
 }
 
 /**
- * What a Locked wallet may show: the PIN pad, the signup pages — onboarding passes through Locked
- * on its way to Ready — and an article opened from either. See the screen lock in [BittrNavHost].
+ * What a wallet that onboarding has just locked may show: onboarding passes through Locked on its
+ * way to Ready. See the screen lock in [BittrNavHost].
  */
-private val LockedRoutes = setOf(
+private val OnboardingRoutes = setOf(
     Routes.PIN_UNLOCK,
     Routes.SIGNUP_START,
     Routes.SIGNUP_RESTORE,
     Routes.ARTICLE,
 )
 
-/** Whether a wallet in [walletState] with [backStackRoutes] on screen has to go to the PIN pad. */
-internal fun needsPin(walletState: WalletState, backStackRoutes: List<String?>): Boolean =
-    walletState == WalletState.Locked && backStackRoutes.any { it !in LockedRoutes }
+// Without the signup pages, which could replace the seed.
+private val PinRoutes = setOf(Routes.PIN_UNLOCK, Routes.ARTICLE)
+
+/** Whether a wallet in [walletState] with [backStackRoutes] on screen has to go to the PIN gate. */
+internal fun needsPin(walletState: WalletState, backStackRoutes: List<String?>, stateBeforeLock: WalletState?): Boolean {
+    if (walletState == WalletState.Uninitialized || walletState == WalletState.Ready) return false
+    if (walletState == WalletState.Locked && stateBeforeLock == WalletState.Uninitialized) {
+        return backStackRoutes.any { it !in OnboardingRoutes }
+    }
+    if (signupToKeep(backStackRoutes, stateBeforeLock) != null) {
+        val abovePage = backStackRoutes.drop(1)
+        return abovePage.firstOrNull() != Routes.PIN_UNLOCK || abovePage.any { it !in PinRoutes }
+    }
+    return backStackRoutes.any { it !in PinRoutes }
+}
+
+// The signup page a re-lock interrupted. One restored after process death has lost its state and isn't kept.
+internal fun signupToKeep(backStackRoutes: List<String?>, stateBeforeLock: WalletState?): String? =
+    backStackRoutes.firstOrNull()?.takeIf {
+        stateBeforeLock == WalletState.Ready && it in KeptSignupRoutes && Routes.SIGNUP_RESTORE !in backStackRoutes
+    }
+
+private val KeptSignupRoutes = setOf(Routes.SIGNUP_START, Routes.SIGNUP_BITTR)
+
+@SuppressLint("RestrictedApi")
+internal fun NavController.screenRoutes(): List<String?> =
+    currentBackStack.value.map { it.destination }.filter { it !is NavGraph }.map { it.route }
+
+internal fun NavController.holdsSignup(): Boolean = screenRoutes().any { it in KeptSignupRoutes }
+
+// Back must not reach the signup page under the PIN.
+@Composable
+internal fun KeptSignupBackHandler(navController: NavController) {
+    val activity = LocalActivity.current
+    val keepsSignup = remember { navController.holdsSignup() }
+    BackHandler(enabled = keepsSignup) { activity?.moveTaskToBack(true) }
+}
+
+internal fun NavController.showPin(stateBeforeLock: WalletState?) {
+    val keptSignup = signupToKeep(screenRoutes(), stateBeforeLock)
+    navigate(Routes.PIN_UNLOCK) {
+        if (keptSignup != null) {
+            popUpTo(keptSignup)
+        } else {
+            popUpTo(graph.id) { inclusive = true }
+        }
+        launchSingleTop = true
+    }
+}
+
+internal fun NavController.leavePin() {
+    if (holdsSignup()) popBackStack(Routes.PIN_UNLOCK, inclusive = true) else leavePinForHome()
+}
+
+internal fun NavController.leavePinForHome() {
+    navigate(Routes.HOME) { popUpTo(graph.id) { inclusive = true } }
+}
 
 /**
  * The destinations whose logo sits where the app bar's does: the signup pages, the bittr signup

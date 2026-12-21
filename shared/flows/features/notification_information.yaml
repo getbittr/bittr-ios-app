@@ -13,11 +13,11 @@
 #                     fallback "Oops!" / bittrnotificationfail strings.
 # Each is pushed and asserted in turn, then closed back to Home.
 #
-# handleNotification ignores a new push within 10s of the previous one (its
-# dedup guard). Maestro has no native sleep, so instead of waiting a fixed >10s
-# between the notifications, each is re-pushed until its QuestionViewController
-# opens: the early re-pushes fall inside the dedup window and are swallowed, then
-# once it clears one gets through. See the per-notification blocks below.
+# handleNotification ignores a push with the same content as one received in the
+# last 10s (its dedup guard). Each notification here has its own content, so they
+# don't block each other; each is still re-pushed until its QuestionViewController
+# opens, so a repeat swallowed by the guard (e.g. from an earlier flow in a suite
+# run) can't fail the flow. See the per-notification blocks below.
 #
 # Real APNS pushes don't reach the iOS Simulator, so — exactly like the buy
 # flows — we build the payload in-flow and deliver it via scripts/
@@ -89,8 +89,8 @@ appId: ${APP_ID}
 
 # handleBittrNotification opens the QuestionViewController (~1s after the push is
 # cached, see handleNotification). Re-push until the card opens — like the later
-# blocks — so a notification handled by an earlier flow in a suite run (< 10s
-# ago, still inside handleNotification's dedup window) can't swallow a single
+# blocks — so the same notification handled by an earlier flow in a suite run
+# (< 10s ago, inside handleNotification's dedup window) can't swallow a single
 # push and fail the flow. Then verify the header title (lowercased by addHeader)
 # and the body text landed from the payload.
 - repeat:
@@ -138,11 +138,10 @@ appId: ${APP_ID}
 # path as .information (handleHTLCExpiredNotification → launchQuestion) with the
 # payload's header/body.
 #
-# This push lands within 10s of the previous one, so handleNotification's dedup
-# would swallow a single push. Re-push until the card opens: the loop body has no
-# failing assertion (a re-push is idempotent, waitForAnimationToEnd doesn't fail),
-# so it keeps pushing — the push latency paces it — until the dedup window clears
-# and one gets through.
+# Re-push until the card opens, in case a repeat of this push is swallowed by
+# handleNotification's dedup: the loop body has no failing assertion (a re-push is
+# idempotent, waitForAnimationToEnd doesn't fail), so it keeps pushing — the push
+# latency paces it — until one gets through.
 - evalScript: |
     ${output.notificationPayload = JSON.stringify({
       aps: { alert: { title: "Payment expired", body: "A Lightning payment expired." }, sound: "default" },

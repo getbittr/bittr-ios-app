@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlin.math.abs
+import kotlin.math.ceil
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,7 +66,7 @@ class GroupsOfFourTextTest {
             assertTrue("Shortened at $width px", ellipsis > 0)
             assertTrue("The start is the invoice's start at $width px", invoice.startsWith(text.substring(0, ellipsis).filter(Char::isLetterOrDigit)))
             val end = text.substring(ellipsis).filter(Char::isLetterOrDigit)
-            assertTrue("The end is the invoice's end at $width px", end.isEmpty() || invoice.endsWith(end))
+            assertTrue("The end is the invoice's end at $width px", end.length >= 4 && invoice.endsWith(end))
 
             val last = layout.lineCount - 1
             assertTrue("The ellipsis line is no wider than a full line at $width px", layout.getLineRight(last) <= layout.getLineRight(0) + 0.5f)
@@ -77,6 +78,17 @@ class GroupsOfFourTextTest {
             val box = layout.getBoundingBox(ellipsis)
             assertEquals("The ellipsis sits in the middle of its slot at $width px", slotStart + 2 * characterWidth, (box.left + box.right) / 2, 0.5f)
         }
+    }
+
+    @Test
+    fun `with room for one group per line, the invoice's last group still shows`() {
+        val width = ceil(6 * characterWidth).toInt()
+        fun shown(maxLines: Int) = shortenedInGroups(measurer, inGroupsOfFour(invoice), style, density, maxLines, width)
+
+        val text = shown(maxLines = 3)
+        assertEquals(3, measurer.measure(text, style, constraints = Constraints(maxWidth = width)).lineCount)
+        assertEquals(invoice.take(4) + invoice.takeLast(4), text.text.filter(Char::isLetterOrDigit))
+        assertEquals("One line only has room for the ellipsis", "", shown(maxLines = 1).text.filter(Char::isLetterOrDigit))
     }
 
     private fun groupStarts(layout: TextLayoutResult, text: String, line: Int) =
@@ -101,6 +113,14 @@ class GroupsOfFourTextTest {
     fun `text that fits is left as it is`() {
         val address = inGroupsOfFour("bcrt1ql0pkt3du7900avnxcjusmcjgm3fvvtkzm2u6nw")
         assertEquals(address, shortenedInGroups(measurer, address, style, density, maxLines = 3, width = 300).text)
+    }
+
+    @Test
+    fun `without a line limit, an address with its amount below it is shown whole at every width`() {
+        val label = inGroupsOfFour("bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297") + "\n?amount=0.00005"
+        for (width in 100..420 step 3) {
+            assertEquals("At $width px", label, shortenedInGroups(measurer, label, style, density, Int.MAX_VALUE, width).text)
+        }
     }
 
     @Test

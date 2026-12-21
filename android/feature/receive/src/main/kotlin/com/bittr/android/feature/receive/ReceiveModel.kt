@@ -65,7 +65,7 @@ data class ReceiveCards(
  *
  * @property label `receive.addressLabel`, under the title for every type.
  * @property monospaced [label] is an address or invoice in groups of four, shown monospaced so they line up.
- * @property qrPayload null when there is nothing to encode — data that is missing, or an amount that can't be read.
+ * @property qrPayload null when there is nothing to encode — data that is missing, or an invalid amount.
  * @property copyText null when there is nothing to copy or share, for the same reasons.
  * @property showBolt the lightning bolt before the title.
  */
@@ -82,13 +82,14 @@ data class ReceiveDisplay(
  * `setLabels`, as a pure function of what it gathered.
  *
  * The Bitcoin QR's parameters follow a single `?`, with or without an amount. Older versions of
- * the iOS app handed out `bitcoin:<address>&lightning=<invoice>` when there was no amount, so the
- * Send parser on both platforms still accepts that.
+ * the iOS app handed out `bitcoin:<address>&lightning=<invoice>` when there was no amount, which
+ * the Send parser on both platforms no longer reads.
  *
  * @param onchainAddress null when there is none to show; nothing stands in for it in a code.
  * @param invoice null when none could be created, likewise.
  * @param amountSats null when no amount was entered.
- * @param amountInvalid an amount was entered but can't be read, so no code is shown rather than one without it.
+ * @param amountInvalid an amount was entered but can't be read or comes to 0 satoshis, so no code is shown rather than one without it.
+ * @param rateMissing a fiat amount was entered without a conversion rate, which also makes it invalid.
  */
 fun receiveDisplay(
     type: ReceiveType,
@@ -98,6 +99,7 @@ fun receiveDisplay(
     amountSats: Long?,
     description: String,
     amountInvalid: Boolean = false,
+    rateMissing: Boolean = false,
 ): ReceiveDisplay {
     val amount = amountSats?.let(::bitcoinAmount)
     val amountText = amount?.let { "?amount=$it" }.orEmpty()
@@ -119,7 +121,11 @@ fun receiveDisplay(
             ReceiveType.BitcoinQr -> ReceiveStrings.BITCOIN_QR
         },
         showBolt = type == ReceiveType.Lightning || type == ReceiveType.Lnurl,
-        label = if (amountInvalid) ReceiveStrings.INVALID_AMOUNT else ReceiveStrings.UNAVAILABLE,
+        label = when {
+            rateMissing -> ReceiveStrings.NO_RATE
+            amountInvalid -> ReceiveStrings.INVALID_AMOUNT
+            else -> ReceiveStrings.UNAVAILABLE
+        },
         monospaced = false,
         qrPayload = null,
         copyText = null,
@@ -128,7 +134,7 @@ fun receiveDisplay(
 
     return when (type) {
         ReceiveType.Onchain -> if (onchainAddress == null) missing else missing.copy(
-            label = inGroupsOfFour(onchainAddress) + amountText,
+            label = inGroupsOfFour(onchainAddress) + if (amountText.isEmpty()) "" else "\n$amountText",
             monospaced = true,
             qrPayload = "bitcoin:$onchainAddress$amountText".uppercase(),
             copyText = if (amountText.isEmpty()) onchainAddress else "bitcoin:$onchainAddress$amountText",

@@ -5,7 +5,8 @@
 # clearState, so the channel survives across runs.
 #
 # Flow:
-#   1. Launch (preserve state). Unlock if locked.
+#   1. helpers/start_on_home.yaml: reuse the running app if it already shows
+#      Home, otherwise launch (preserve state) and unlock if locked.
 #   2. Once synced, open the Profit screen and remember the starting profit.
 #   3. Tap Buy on Home → BuyVC.
 #   4. Copy the deposit code.
@@ -20,19 +21,9 @@
 
 appId: ${APP_ID}
 ---
-- launchApp
-- runFlow: ../helpers/wait_for_launch.yaml
-
-- runFlow:
-    when:
-      visible:
-        id: "unlock.topLabel"
-    file: ../helpers/unlock.yaml
-
 # Sanity: must be on Home with the channel already open. If on Signup, the
-# user hasn't run buy_incoming yet — fail loudly.
-- assertVisible:
-    id: "home.headerLabel"
+# user hasn't run buy_incoming yet, and the helper's Home check fails loudly.
+- runFlow: ../helpers/start_on_home.yaml
 - takeScreenshot: shared/docs/screenshots/buy_more/01_home
 
 # Wait for the post-sign-in wallet sync to finish — the header spinner stops
@@ -69,9 +60,9 @@ appId: ${APP_ID}
     id: "buy.yourCode"
 - evalScript: ${output.depositCode = maestro.copiedText}
 
-# Dismiss BuyVC. The incoming-payment alert is added as a subview of
-# CoreVC.view (in AlertManager.showAlert), so it'd be hidden behind the
-# BuyVC modal if we left it open — Maestro would never find it.
+# Dismiss BuyVC. The payout alert is added as a subview of CoreVC.view (in
+# AlertManager.showAlert), so it'd be hidden behind the BuyVC modal if we left
+# it open — Maestro would never find it.
 - swipe:
     direction: DOWN
     duration: 800
@@ -89,15 +80,37 @@ appId: ${APP_ID}
 - runScript: ../scripts/build_payout_push.js
 - runScript: ../scripts/push_notification.js
 
-# bittr's HandlePaymentNotification shows an in-app "bittr payout" alert
-# with a single OK button. Tap it to start the HTLC processing.
-- extendedWaitUntil:
-    visible:
-      id: "alert.button.0"
-    timeout: 30000
-- takeScreenshot: shared/docs/screenshots/buy_more/04_payout_alert
-- tapOn:
-    id: "alert.button.0"
+# A lightningPayout push shows the "bittr payout" alert; Okay starts the
+# payout. An htlcIncoming push shows no alert and tells bittr straight away.
+- runFlow:
+    when:
+      true: ${output.notificationId != null}
+    commands:
+      # The automatic pending-payout check can ask first; confirming it hands over the same payout.
+      - extendedWaitUntil:
+          visible:
+            id: "alert.button.0"
+          timeout: 30000
+      - runFlow:
+          when:
+            visible:
+              id: "alert.pendingPayout"
+          commands:
+            - tapOn:
+                id: "alert.button.1"
+      - extendedWaitUntil:
+          visible:
+            id: "alert.payout"
+          timeout: 10000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: "alert.payout"
+          commands:
+            - takeScreenshot: shared/docs/screenshots/buy_more/04_payout_alert
+            - tapOn:
+                id: "alert.button.0"
 
 # Lightning payment — settles instantly via the existing channel, no
 # block mining required.
@@ -215,3 +228,9 @@ appId: ${APP_ID}
     id: "transaction.labelNote"
     text: "buy_more test"
 - takeScreenshot: shared/docs/screenshots/buy_more/13_note_saved
+
+# Close the TransactionViewController, so the flow ends on Home.
+- tapOn:
+    id: "header.downButton"
+- assertVisible:
+    id: "home.headerLabel"

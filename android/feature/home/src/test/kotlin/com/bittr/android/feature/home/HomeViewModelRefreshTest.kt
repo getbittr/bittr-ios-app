@@ -47,12 +47,13 @@ class HomeViewModelRefreshTest {
         override val state: StateFlow<WalletState> = MutableStateFlow(WalletState.Ready)
         override fun lock() = Unit
 
-        override suspend fun createWallet(): Mnemonic = error("unused")
-        override suspend fun restoreWallet(mnemonic: Mnemonic) = Unit
-        override suspend fun setPin(pin: String) = Unit
+        override suspend fun ensureNoWalletExists() = Unit
+        override suspend fun newMnemonic(): Mnemonic = error("unused")
+        override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) = Unit
         override suspend fun unlock(pin: String) = true
         override suspend fun failedUnlockAttempts() = 0
         override suspend fun holdsSeed(mnemonic: Mnemonic) = true
+        override suspend fun hasSeed() = true
         override suspend fun resetPin(mnemonic: Mnemonic, pin: String) = Unit
         override suspend fun removeWallet() = Unit
         override suspend fun start() = Unit

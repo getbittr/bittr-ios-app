@@ -170,6 +170,16 @@ class BackgroundWakeTest {
         }
 
     @Test
+    fun `a wallet without its PIN is woken too`() = runTest(UnconfinedTestDispatcher()) {
+        val starts = AtomicInteger()
+        val subject = wake(this, state = WalletState.PinMissing, start = { starts.incrementAndGet() })
+
+        subject.onDataMessage(mapOf(BackgroundWake.WAKE_KEY to "payment"))
+
+        assertEquals(1, starts.get())
+    }
+
+    @Test
     fun `a start that throws releases the process`() = runTest(UnconfinedTestDispatcher()) {
         // WalletNodeHost demotes on its own definite failures, so on that path
         // this is a second stopService on a stopped service. The path this is

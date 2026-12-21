@@ -51,15 +51,15 @@ shared/flows/
                           (unrecognised payload → fallback "Oops!") — back-to-back
                           via scripts/push_notification.js, asserting each opens
                           with the expected header + body, then closing it. Each
-                          is re-pushed until it clears the app's 10s
-                          notification-dedup window. Independent of wallet state
+                          is re-pushed until the app's 10s dedup of
+                          identical pushes lets it through. Independent of wallet state
                           (auto-provisions if needed); needs
                           scripts/push_server.js.
     notification_lnurl.yaml  Fires a `.lnUrl`
                           (`lightning_address_notification`) push on the PIN
                           screen → the "Payment Request — please sign in" alert,
-                          unlocks, and asserts the deferred processing re-runs on
-                          sign-in (generate invoice → POST) and fails gracefully
+                          unlocks, taps Handle now when the request asks again,
+                          and asserts it is processed (generate invoice → POST) and fails gracefully
                           ("Payment Request Failed") since no e2e endpoint accepts
                           the invoice. Metadata is gathered from the e2e Lightning
                           Address via scripts/resolve_lnurl.js. Auto-provisions a
@@ -224,7 +224,8 @@ shared/flows/
                           Device-details row: dark-mode toggle, language,
                           currency (EUR↔CHF, verified on Home), device token,
                           public key, Bittr peer / pending payout, and
-                          Lightning connections (QuestionViewController).
+                          Lightning connections (an alert without a ready
+                          connection, else QuestionViewController).
     inactivity_lock.yaml  Inactivity lockout — unlock, wait for the sync to
                           finish, background the app with pressKey: Home, wait
                           out the two-minute window (scripts/sleep.js), then tap
@@ -252,6 +253,22 @@ shared/flows/
                           Needs an existing wallet (PIN 1234). Not yet run on iOS.
   helpers/         Reusable subflows invoked via runFlow.
     unlock.yaml           Enters PIN 1234 on the unlock screen.
+    start_on_home.yaml    Gets the app onto a clear Home: reuses the running
+                          app when it already shows a clear Home (checked
+                          within about a second), and relaunches it
+                          otherwise. Replaces
+                          launchApp + wait_for_launch + unlock; never clears
+                          state. Honours output.APP_ID. ONBOARDING (env)
+                          set to create or restore provisions a wallet on
+                          the relaunch path when there is none. Used by
+                          most feature flows.
+    paste_into_send.yaml  Taps Paste on Send, and allows the paste when iOS asks
+                          (a clipboard set from outside the app). Used by every
+                          flow that pastes.
+    register_iban.yaml    Registers the e2e IBAN and email with bittr, from
+                          Transfer1 to Done on "Open your banking app", tapping
+                          Try again if notification registration fails. Used by
+                          happy_path_signup.yaml and buy_signup.yaml.
     wrong_pin_until_lockout.yaml  Enters the wrong PIN ten times on the unlock
                           screen to trigger the lockout + background wipe; stops
                           at the 10th confirm so the caller can handle the
@@ -498,6 +515,8 @@ maestro test --env APP_ID=com.bittr.bittr-regtest shared/flows/features/send_lig
 ```
 
 The flow sets `output.clipboardText` before each paste; `set_clipboard.js` POSTs it to the helper, which copies it on the Mac and on the booted simulator, then checks that the simulator holds it. During a run, the Mac clipboard holds the pasted text; the helper puts back its earlier text when it stops. iOS may show a one-off "Allow Paste" prompt — the flow accepts it automatically.
+
+If a paste step fails with the helper's `verify` error (the simulator's clipboard still holds older text, often something the app copied itself), the simulator's clipboard has stopped taking text from the Mac. Restart the simulator (Device → Restart, or `xcrun simctl shutdown booted && xcrun simctl boot <UDID>`) and run the flow again. The restart keeps the wallet; only the app stops.
 
 ## CI
 

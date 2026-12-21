@@ -39,31 +39,23 @@ class StubWalletService : WalletService {
     /** Wrong [unlock] entries since the last success — the lockout counter, in RAM. */
     private var failures: Int = 0
 
-    /** The phrase the last [restoreWallet] was given, or null on the create path. */
-    var restored: Mnemonic? = null
-        private set
-
-    override suspend fun createWallet(): Mnemonic {
-        pin = null
-        _state.value = WalletState.Uninitialized
-        return PHRASE
-    }
-
     /**
-     * Accept whatever phrase the flow typed in, and remember it.
+     * The phrase the last [storeWallet] was given, unless it was [PHRASE].
      *
-     * [restored] is what makes the restore flow assertable: a stub that dropped the
+     * This is what makes the restore flow assertable: a stub that dropped the
      * phrase on the floor would let a build that restores the *wrong* wallet pass, so
      * the one thing this has to prove — that the words the user typed are the words
      * that got stored — would go untested.
      */
-    override suspend fun restoreWallet(mnemonic: Mnemonic) {
-        restored = mnemonic
-        pin = null
-        _state.value = WalletState.Uninitialized
-    }
+    var restored: Mnemonic? = null
+        private set
 
-    override suspend fun setPin(pin: String) {
+    override suspend fun ensureNoWalletExists() = Unit
+
+    override suspend fun newMnemonic(): Mnemonic = PHRASE
+
+    override suspend fun storeWallet(mnemonic: Mnemonic, pin: String) {
+        restored = mnemonic.takeIf { it != PHRASE }
         this.pin = pin
         failures = 0
         _state.value = WalletState.Locked
@@ -84,10 +76,12 @@ class StubWalletService : WalletService {
 
     /**
      * The seed this stub "holds" is whatever was last restored, falling back to
-     * [PHRASE] for the create path — which is what [createWallet] hands out.
+     * [PHRASE] for the create path — which is what [newMnemonic] hands out.
      */
     override suspend fun holdsSeed(mnemonic: Mnemonic): Boolean =
         pin != null && mnemonic == (restored ?: PHRASE)
+
+    override suspend fun hasSeed(): Boolean = pin != null
 
     override suspend fun resetPin(mnemonic: Mnemonic, pin: String) {
         if (!holdsSeed(mnemonic)) {

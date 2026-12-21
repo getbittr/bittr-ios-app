@@ -354,6 +354,8 @@
     "onlyIban": null,
     "paymentRequest": null,
     "paymentRequestFailed": null,
+    "payout": null,
+    "pendingPayout": null,
     "pinLength": null,
     "pinRequired": null,
     "receiveNotificationsDenied": null,
@@ -361,6 +363,7 @@
     "resendCode": null,
     "swapValidationFailed": null,
     "syncingWallet": null,
+    "tokenRegistrationFailed": null,
     "transactionError": null,
     "withdrawRequest": null
   },

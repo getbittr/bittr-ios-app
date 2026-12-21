@@ -2,9 +2,11 @@ package com.bittr.android.navigation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.AppForeground
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.WalletService
+import com.bittr.android.core.wallet.WalletState
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.WrongSeedException
 import com.bittr.android.core.wallet.seed.PhraseEntry
@@ -12,12 +14,14 @@ import com.bittr.android.core.wallet.seed.SeedPhraseEntry
 import com.bittr.android.core.wallet.seed.SeedWalletService
 import com.bittr.android.feature.signup.SignupStrings
 import com.bittr.android.removal.RemovalOrigin
+import com.bittr.android.removal.RemovalStrings
 import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** Where the user is on the PIN gate. One entry per iOS screen. */
@@ -64,8 +68,8 @@ sealed interface UnlockAlert {
     }
 
     /**
-     * `pinwarning` — the third wrong entry, and the only alert on this screen with a
-     * way out of it. Confirm is "Forgot PIN".
+     * `pinwarning` — the third wrong entry, with a way to the recovery phrase.
+     * Confirm is "Forgot PIN".
      */
     data class Warning(private val failures: Int) : UnlockAlert {
         override val title = UnlockStrings.PIN_WARNING
@@ -83,6 +87,19 @@ sealed interface UnlockAlert {
         override val confirmLabel = UnlockStrings.RESET
     }
 
+    // Not an object: a retry that fails again needs a new card.
+    class WalletUnreadable : UnlockAlert {
+        override val title = UnlockStrings.WALLET_UNREADABLE
+        override val message = UnlockStrings.WALLET_UNREADABLE_2
+        override val confirmLabel = UnlockStrings.TRY_AGAIN
+    }
+
+    data object PinMissing : UnlockAlert {
+        override val title = RemovalStrings.PIN_MISSING
+        override val message = RemovalStrings.PIN_MISSING_2
+        override val confirmLabel = UnlockStrings.OKAY
+    }
+
     /** Anything that is just something to read: a wrong phrase, a failed write. */
     data class Message(override val title: String, override val message: String) : UnlockAlert {
         override val confirmLabel = UnlockStrings.OKAY
@@ -93,15 +110,17 @@ data class UnlockUiState(
     val step: UnlockStep = UnlockStep.Pin,
     val alert: UnlockAlert? = null,
     val busy: Boolean = false,
-    /** Confirms that did not unlock — the pad empties each time this goes up. */
+    /** Confirms that were refused — the pad empties each time this goes up. */
     val rejections: Int = 0,
+    // The phrase fields are rebuilt empty each time this goes up.
+    val restarts: Int = 0,
 )
 
 /**
  * The PIN gate — `PinViewController` in its `.core` embedding, plus the two paths out
  * of it that are not "the PIN was right".
  *
- * ### The three-way branch, in iOS's order
+ * ### What a confirm can lead to, in iOS's order
  *
  * `confirmPinButtonTapped` checks the stored failure count *before* it checks the PIN,
  * and [submitPin] keeps that order, because the two are not interchangeable:
@@ -112,14 +131,16 @@ data class UnlockUiState(
  *  - Otherwise the PIN is checked, and a **correct tenth entry still unlocks** — the
  *    guard is above the wrong-PIN branch, not above the whole method. Someone who has
  *    got it wrong nine times and then remembers is not who the lockout is for.
+ *  - A PIN that cannot be read is tried again, and one that is gone leads to the
+ *    recovery phrase. Neither counts as a wrong entry.
  *  - A wrong entry increments first and decides afterwards, so the tenth wrong entry
  *    wipes rather than showing "you have 0 attempts left".
  *
  * ### The reset path is non-destructive, and that is the point
  *
- * Both routes into [UnlockStep.ResetPhrase] — the Forgot PIN button and the warning's
- * second button — lead to typing the recovery phrase, not to erasing anything. The
- * phrase is checked against the one already on the device
+ * Every route into [UnlockStep.ResetPhrase] — the Forgot PIN button, the warning's
+ * second button and a missing PIN — leads to typing the recovery phrase, not to
+ * erasing anything. The phrase is checked against the one already on the device
  * ([WalletService.holdsSeed]); a match buys a new PIN on the *same* wallet, with the
  * funds still in it. That is the outcome the warning copy is steering people towards,
  * and it is why the warning fires at three rather than at nine.
@@ -131,13 +152,58 @@ data class UnlockUiState(
 class UnlockViewModel @Inject constructor(
     private val wallet: WalletService,
     private val removal: WalletRemovalCoordinator,
+    appForeground: AppForeground,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(UnlockUiState())
+    var pinIsMissing: Boolean = wallet.state.value == WalletState.PinMissing
+        private set
+
+    private val _uiState = MutableStateFlow(
+        UnlockUiState(step = if (pinIsMissing) UnlockStep.ResetPhrase else UnlockStep.Pin),
+    )
     val uiState: StateFlow<UnlockUiState> = _uiState.asStateFlow()
 
     private var provenSeed: Mnemonic? = null
     private var firstPin: String? = null
+    // What Try again on [UnlockAlert.WalletUnreadable] runs.
+    private var retryUnread: ((onUnlocked: () -> Unit) -> Unit)? = null
+    private var discardOwed = false
+
+    init {
+        viewModelScope.launch {
+            appForeground.timeAwayExpiries.drop(1).collect { discardUnfinishedUnlock() }
+        }
+        viewModelScope.launch {
+            _uiState.collect {
+                if (!it.busy && discardOwed) {
+                    discardOwed = false
+                    discardUnfinishedUnlock()
+                }
+            }
+        }
+    }
+
+    // iOS's `clearUnlockAfterTimeAway`: a proven phrase, or a PIN typed for Try again, doesn't outlast two minutes away.
+    private fun discardUnfinishedUnlock() {
+        val state = _uiState.value
+        if (removal.uiState.value.busy || removal.isLockoutRemoval) return
+        // A check still running would otherwise finish as if no time had passed.
+        if (state.busy) {
+            discardOwed = true
+            return
+        }
+        retryUnread = null
+        if (state.step == UnlockStep.Pin) {
+            _uiState.value = state.copy(
+                alert = state.alert.takeIf { it == UnlockAlert.PinMissing },
+                rejections = state.rejections + 1,
+            )
+        } else {
+            provenSeed = null
+            firstPin = null
+            _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = state.restarts + 1)
+        }
+    }
 
     /**
      * `CoreViewController.checkWalletRemoval` — run when the gate appears.
@@ -177,13 +243,32 @@ class UnlockViewModel @Inject constructor(
                 return@launch
             }
 
-            if (wallet.unlock(pin)) {
+            val accepted = try {
+                wallet.unlock(pin)
+            } catch (e: WalletStorageException) {
+                // A PIN that can't be read is not a wrong PIN.
+                retryUnread = { submitPin(pin, it) }
+                _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
+                return@launch
+            }
+
+            if (accepted) {
                 // Still busy: the accepted PIN stays on the pad while it slides away to Home, so
                 // Confirm stays live, and a second tap would unlock again behind the slide — a
                 // second Home on the back stack and a second node start. The pad's ViewModel is
                 // cleared with its screen; a later lock builds a new one.
                 onUnlocked()
                 startWalletBehindHome()
+                return@launch
+            }
+
+            if (wallet.state.value == WalletState.PinMissing) {
+                pinIsMissing = true
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
+                    alert = UnlockAlert.PinMissing,
+                    rejections = _uiState.value.rejections + 1,
+                )
                 return@launch
             }
 
@@ -202,6 +287,13 @@ class UnlockViewModel @Inject constructor(
                 rejections = _uiState.value.rejections + 1,
             )
         }
+    }
+
+    fun retry(onUnlocked: () -> Unit) {
+        val retry = retryUnread ?: return
+        retryUnread = null
+        dismissAlert()
+        retry(onUnlocked)
     }
 
     /**
@@ -225,31 +317,30 @@ class UnlockViewModel @Inject constructor(
     /**
      * `startPinReset` — open the phrase fields.
      *
-     * Reached two ways, and the difference is which alert was on screen: the Forgot
-     * PIN button asks [UnlockAlert.ConfirmReset] first, the warning's second button
-     * does not. That asymmetry is iOS's and `pin_warning.yaml` asserts it — someone
+     * Reached three ways: the Forgot PIN button asks [UnlockAlert.ConfirmReset] first,
+     * [UnlockAlert.PinMissing] has no other way on, and the warning's second button
+     * does not ask. That last asymmetry is iOS's and `pin_warning.yaml` asserts it — someone
      * who has just been told they are three wrong entries from losing their wallet
      * should not have to get past another confirmation to save it.
      */
     fun startPinReset() {
-        _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase)
+        _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = _uiState.value.restarts)
     }
 
     /** Back out of the reset without having changed anything. */
     fun cancelPinReset() {
+        removal.pinResetLeft()
         provenSeed = null
         firstPin = null
-        _uiState.value = UnlockUiState(step = UnlockStep.Pin)
+        _uiState.value = UnlockUiState(step = UnlockStep.Pin, restarts = _uiState.value.restarts)
     }
 
     /**
      * Check the twelve typed words against the phrase on the device.
      *
-     * Two gates, and they say different things. [SeedPhraseEntry] decides whether this
-     * is a phrase at all — the same verdicts and the same copy the restore arc shows,
-     * because a mistyped word is a mistyped word on either screen. Only then is it
-     * compared against the stored seed, which is the question this screen actually
-     * asks, and a valid phrase that is not *this wallet's* gets `forgotpin3`.
+     * A blank field gets the restore arc's copy. Anything else that is not *this wallet's*
+     * phrase, a mistyped word included, gets `forgotpin3`, as on iOS: the restore arc's
+     * advice to take a fresh backup is no use to someone who is locked out.
      */
     fun submitResetPhrase(words: List<String>) {
         if (_uiState.value.busy) return
@@ -257,24 +348,25 @@ class UnlockViewModel @Inject constructor(
         val mnemonic = when (val entry = SeedPhraseEntry.check(words)) {
             is PhraseEntry.Accepted -> entry.mnemonic
             PhraseEntry.Incomplete -> {
-                showAlert(SignupStrings.INCOMPLETE_PHRASE, SignupStrings.INCOMPLETE_PHRASE_2)
+                showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
                 return
             }
-            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> {
-                showAlert(SignupStrings.INVALID_PHRASE, SignupStrings.INVALID_PHRASE_2)
-                return
-            }
+            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> null
         }
 
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
-            if (!wallet.holdsSeed(mnemonic)) {
+            val error = try {
+                phraseError(mnemonic)
+            } catch (e: WalletStorageException) {
+                retryUnread = { submitResetPhrase(words) }
+                _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
+                return@launch
+            }
+            if (error != null) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
-                    alert = UnlockAlert.Message(
-                        UnlockStrings.FORGOT_PIN,
-                        UnlockStrings.FORGOT_PIN_3,
-                    ),
+                    alert = UnlockAlert.Message(SignupStrings.OOPS, error),
                 )
                 return@launch
             }
@@ -283,7 +375,15 @@ class UnlockViewModel @Inject constructor(
         }
     }
 
+    private suspend fun phraseError(mnemonic: Mnemonic?): String? = when {
+        mnemonic != null && wallet.holdsSeed(mnemonic) -> null
+        wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
+        else -> UnlockStrings.NO_WALLET_ON_DEVICE
+    }
+
+    // Without a proven phrase, a tap on the page sliding away after a discard doesn't move between the PIN pages.
     fun submitFirstPin(pin: String) {
+        if (_uiState.value.busy || provenSeed == null) return
         if (!SeedWalletService.isValidPin(pin)) {
             showAlert(SignupStrings.INCORRECT_PIN, SignupStrings.PIN_SHOULD_BE_4_TO_8)
             return
@@ -293,6 +393,7 @@ class UnlockViewModel @Inject constructor(
     }
 
     fun backToPinSet() {
+        if (_uiState.value.busy || provenSeed == null) return
         firstPin = null
         _uiState.value = _uiState.value.copy(step = UnlockStep.ResetPinSet)
     }
@@ -307,9 +408,13 @@ class UnlockViewModel @Inject constructor(
         if (_uiState.value.busy) return
         val expected = firstPin
         val mnemonic = provenSeed
-        if (expected == null || mnemonic == null) {
-            // Lost the arc's state — send the user back a step rather than reset a PIN
-            // against a phrase nobody proved.
+        if (mnemonic == null) {
+            // Never reset a PIN against a phrase nobody proved.
+            firstPin = null
+            _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = _uiState.value.restarts + 1)
+            return
+        }
+        if (expected == null) {
             backToPinSet()
             return
         }
@@ -328,6 +433,7 @@ class UnlockViewModel @Inject constructor(
                 // slide down to it against the slide up to Home, which then sits there already. Still
                 // busy, so a second Confirm during the slide does nothing.
                 onDone()
+                startWalletBehindHome()
             } catch (e: WrongSeedException) {
                 // Belt and braces: holdsSeed already said yes. Reaching here means the
                 // stored seed changed under us, so start the proof again.
@@ -335,18 +441,19 @@ class UnlockViewModel @Inject constructor(
                 firstPin = null
                 _uiState.value = UnlockUiState(
                     step = UnlockStep.ResetPhrase,
+                    restarts = _uiState.value.restarts,
                     alert = UnlockAlert.Message(
-                        UnlockStrings.FORGOT_PIN,
-                        UnlockStrings.FORGOT_PIN_3,
+                        SignupStrings.OOPS,
+                        runCatching { phraseError(mnemonic) }.getOrElse { UnlockStrings.WALLET_UNREADABLE_2 }
+                            ?: UnlockStrings.FORGOT_PIN_3,
                     ),
                 )
             } catch (e: WalletStorageException) {
-                firstPin = null
-                _uiState.value = UnlockUiState(
-                    step = UnlockStep.ResetPinSet,
+                _uiState.value = _uiState.value.copy(
+                    busy = false,
                     alert = UnlockAlert.Message(
                         SignupStrings.ERROR,
-                        SignupStrings.MNEMONIC_SAVE_FAIL,
+                        SignupStrings.PIN_SAVE_FAIL,
                     ),
                 )
             }

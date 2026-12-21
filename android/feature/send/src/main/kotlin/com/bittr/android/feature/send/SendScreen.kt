@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -56,13 +57,16 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.bittr.android.core.common.TestID
 import com.bittr.android.core.designsystem.BittrLoadingCard
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.designsystem.BittrAlert
+import com.bittr.android.core.designsystem.LocalSheetIsClosing
 import com.bittr.android.core.designsystem.dismissOnPullDown
 import com.bittr.android.core.designsystem.BittrAlertButton
 import com.bittr.android.core.designsystem.BittrIconPaths
@@ -123,6 +127,8 @@ fun SendRoute(
     onSwapAndPayInvoice: (invoice: String, amountSats: Long) -> Unit = { _, _ -> },
     onSwapAndPayAddress: (address: String, amountSats: Long) -> Unit = { _, _ -> },
     lnurlRequest: SendLnurlRequest? = null,
+    paymentLink: String? = null,
+    onSendingChange: (Boolean) -> Unit = {},
 ) {
     // Kept on the sheet's back-stack entry, not this composition — see [rememberRetained].
     val controller = rememberRetained("send") { scope -> SendController(source, scope) }
@@ -151,8 +157,17 @@ fun SendRoute(
     LaunchedEffect(lnurlRequest) {
         if (lnurlRequest != null) controller.onLnurl(lnurlRequest.raw, lnurlRequest.source)
     }
+    LaunchedEffect(paymentLink) {
+        if (paymentLink != null) controller.onPaymentLink(paymentLink)
+    }
+
+    val closing = LocalSheetIsClosing.current
+    LaunchedEffect(closing) {
+        controller.onClosingChange(closing)
+    }
 
     val state by controller.state.collectAsState()
+    SideEffect { controller.onSendingChange = onSendingChange }
     SendScreen(state, controller, onDown, onOpenScanner, modifier)
 }
 
@@ -391,7 +406,7 @@ private fun ColumnScope.SendPage(
     Entry(
         value = state.toText,
         placeholder = state.toPlaceholder,
-        onValueChange = controller::onToChange,
+        onValueChange = { text, inserted -> if (controller.onToChange(text, inserted)) clearFocus() },
         keyboardType = KeyboardType.Uri,
         imeAction = ImeAction.Next,
         onIme = { if (controller.onToReturn()) amountFocus.requestFocus() else clearFocus() },
@@ -405,9 +420,7 @@ private fun ColumnScope.SendPage(
         Entry(
             value = state.amountText,
             placeholder = SendStrings.ENTER_AMOUNT,
-            onValueChange = { text ->
-                controller.onAmountChange(if (state.currency == AmountCurrency.Satoshis) text.filter(Char::isDigit) else text)
-            },
+            onValueChange = { text, _ -> controller.onAmountChange(text) },
             keyboardType = if (state.currency == AmountCurrency.Satoshis) KeyboardType.Number else KeyboardType.Decimal,
             imeAction = ImeAction.Done,
             onIme = {
@@ -507,9 +520,9 @@ private fun ColumnScope.SendPage(
 /**
  * `ConfirmSendViewController`'s card, as its scene is: the heading in Gilroy-Regular 16 30 from the
  * top and 40 in; 15 under it and 20 in, the address and amount rows (`whiteorblue3`, 8 corners), 10
- * apart — the title in yellow Gilroy-Bold 16 and the value against the trailing edge in Bold 16,
- * the address or invoice monospaced in left-aligned groups of four, the amount's fiat under it in
- * Regular 15. Then Lightning's estimated-fees row, or 30 under the rows the fee rate's line and its
+ * apart — the title in yellow Gilroy-Bold 16; the address or invoice 10 below its title, monospaced
+ * in left-aligned groups of four, as on Receive; the amount against the trailing edge in Bold 16,
+ * its fiat under it in Regular 15. Then Lightning's estimated-fees row, or 30 under the rows the fee rate's line and its
  * three tiles; the back and Send buttons 35 under those, centred, 20 from the bottom.
  */
 @Composable
@@ -525,7 +538,7 @@ private fun ColumnScope.ConfirmPage(confirm: ConfirmState, controller: SendContr
             .padding(horizontal = 20.dp),
     )
     Gap(15.dp)
-    ConfirmRow(if (confirm.mode == SendMode.Onchain) SendStrings.ADDRESS else SendStrings.INVOICE) {
+    ConfirmAddressRow(if (confirm.mode == SendMode.Onchain) SendStrings.ADDRESS else SendStrings.INVOICE) {
         val addressLabel = Modifier.testTag(TestID.Send.Confirm.addressLabel)
         if (confirm.displayedAddress == confirm.addressOrInvoice) {
             // An address is shown whole, so it can be checked before sending, and an invoice is shortened to three lines.
@@ -543,7 +556,6 @@ private fun ColumnScope.ConfirmPage(confirm: ConfirmState, controller: SendContr
                 confirm.displayedAddress,
                 style = ConfirmValue,
                 color = ink,
-                textAlign = TextAlign.End,
                 maxLines = 4,
                 modifier = addressLabel,
             )
@@ -725,6 +737,20 @@ private fun ConfirmRow(title: String, value: @Composable () -> Unit) {
     }
 }
 
+@Composable
+private fun ConfirmAddressRow(title: String, value: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, PlateShape)
+            .padding(start = 15.dp, end = 15.dp, top = 16.dp, bottom = 13.dp),
+    ) {
+        Text(title, style = ConfirmValue, color = BittrTheme.colors.brandFixed)
+        Gap(10.dp)
+        value()
+    }
+}
+
 /** The confirm rows' titles and values: Gilroy-Bold 16. */
 private val ConfirmValue: TextStyle
     @Composable get() = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp)
@@ -827,7 +853,7 @@ private fun NextButton(loading: Boolean, onClick: () -> Unit) {
 private fun Entry(
     value: String,
     placeholder: String,
-    onValueChange: (String) -> Unit,
+    onValueChange: (text: String, inserted: String) -> Unit,
     keyboardType: KeyboardType,
     imeAction: ImeAction,
     onIme: () -> Unit,
@@ -837,6 +863,8 @@ private fun Entry(
 ) {
     val colors = BittrTheme.colors
     var focused by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     // Not being edited, a long address or invoice shows its two ends on one line rather than
     // clipping mid-string at the field's edge (review, pass 3). The field underneath keeps the
     // whole value, and its test id, for editing and for the flows.
@@ -873,8 +901,13 @@ private fun Entry(
             )
         }
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = shown,
+            onValueChange = { changed ->
+                field = changed
+                if (changed.text != shown.text) {
+                    onValueChange(changed.text, SendMath.insertedText(shown.text, shown.selection.min, shown.selection.max, changed.text, changed.selection.min))
+                }
+            },
             singleLine = true,
             textStyle = style.copy(
                 color = if (idleText) Color.Transparent else MaterialTheme.colorScheme.onSurface,

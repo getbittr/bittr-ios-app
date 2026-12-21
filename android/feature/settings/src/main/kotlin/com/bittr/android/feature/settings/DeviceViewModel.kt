@@ -2,6 +2,7 @@ package com.bittr.android.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bittr.android.core.common.TestID
 import com.bittr.android.core.preferences.AppPreferences
 import com.bittr.android.core.preferences.Currency
 import com.bittr.android.core.preferences.DarkModeSetting
@@ -57,6 +58,7 @@ data class DeviceAlert(
     val buttons: List<DeviceAlertButton> = listOf(DeviceAlertButton(SettingsStrings.OKAY)),
     /** The message is a key or token to check character by character, not a sentence. */
     val messageIsValue: Boolean = false,
+    val testTag: String? = null,
 )
 
 @HiltViewModel
@@ -80,9 +82,12 @@ class DeviceViewModel @Inject constructor(
     val openPicker: StateFlow<DevicePicker?> = picker.asStateFlow()
     val currentAlert: StateFlow<DeviceAlert?> = alert.asStateFlow()
 
+    private var hasActiveChannel = overview.overview.value.activeChannel != null
+
     init {
         viewModelScope.launch {
             overview.overview.collect { wallet ->
+                hasActiveChannel = wallet.activeChannel != null
                 _uiState.update {
                     it.copy(
                         channelCount = if (wallet.hasSynced) wallet.channelCount.toString() else SettingsStrings.SYNCING,
@@ -122,6 +127,15 @@ class DeviceViewModel @Inject constructor(
      */
     fun selectEnglish() {
         picker.value = null
+    }
+
+    /** `lightningChannelsTapped`: without a ready connection, the explanation as an alert. */
+    fun lightningConnectionsTapped(openQuestion: () -> Unit) {
+        if (hasActiveChannel) {
+            openQuestion()
+        } else {
+            alert.value = DeviceAlert(SettingsStrings.LIGHTNING_CONNECTIONS_TITLE, SettingsStrings.LIGHTNING_EXPLANATION)
+        }
     }
 
     /** `getPublicKey()`: the key with [Copy, Close], or `syncingwallet2` while there is no node. */
@@ -209,6 +223,7 @@ class DeviceViewModel @Inject constructor(
                         DeviceAlertButton(SettingsStrings.CANCEL),
                         DeviceAlertButton(SettingsStrings.CONFIRM, DeviceAlertAction.HandlePendingPayout(check)),
                     ),
+                    testTag = TestID.Alert.pendingPayout,
                 )
             }
         }

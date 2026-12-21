@@ -50,9 +50,9 @@
 #   5. Unlock again, to prove the re-unlock path works and to leave the wallet
 #      as the flow found it — the suite shares wallet state between flows.
 #
-# Run: maestro test shared/flows/features/inactivity_lock.yaml
+# Run: maestro test --env APP_ID=com.bittr.bittr-regtest shared/flows/features/inactivity_lock.yaml
 
-appId: com.bittr.bittr-regtest
+appId: ${APP_ID}
 ---
 - launchApp
 - runFlow: ../helpers/wait_for_launch.yaml

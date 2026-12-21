@@ -40,7 +40,7 @@ class ReceiveModelTest {
     fun `an on-chain address with an amount becomes a BIP-21 URI`() {
         val display = receiveDisplay(ReceiveType.Onchain, address, null, null, amountSats = 5_000, description = "")
 
-        assertEquals("bcrt 1qyr wfhw sea2 pexm p8qe g3y7 03kn 4ky4 xxk5 e50e?amount=0.00005", display.label)
+        assertEquals("bcrt 1qyr wfhw sea2 pexm p8qe g3y7 03kn 4ky4 xxk5 e50e\n?amount=0.00005", display.label)
         assertEquals("bitcoin:$address?amount=0.00005", display.copyText)
     }
 

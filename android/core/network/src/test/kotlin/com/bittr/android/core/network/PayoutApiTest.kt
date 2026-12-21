@@ -53,7 +53,9 @@ class PayoutApiTest {
     fun `lightning payout outcomes key off error_code`() {
         assertEquals(LightningPayout.Outcome.Paid("pre"), LightningPayout.parse(HttpResponse(200, """{"success":true,"pre_image":"pre"}""")))
         assertEquals(LightningPayout.Outcome.Error(LightningPayout.NO_DATA), LightningPayout.parse(HttpResponse(200, """{"success":true}""")))
-        assertEquals(LightningPayout.Outcome.Error(LightningPayout.COULD_NOT_CONNECT), LightningPayout.parse(HttpResponse(500, "")))
+        assertEquals(LightningPayout.Outcome.Unclear, LightningPayout.parse(HttpResponse(500, "")))
+        assertEquals(LightningPayout.Outcome.Unclear, LightningPayout.parse(HttpResponse(200, "<html>")))
+        assertEquals(LightningPayout.Outcome.Unclear, LightningPayout.parse(HttpResponse(200, "{}")))
         assertEquals(
             LightningPayout.Outcome.ChannelFull("full", "50000"),
             LightningPayout.parse(HttpResponse(200, """{"success":false,"error":"full","error_code":"CHANNEL_FULL","suggested_swap_amount":"50000"}""")),

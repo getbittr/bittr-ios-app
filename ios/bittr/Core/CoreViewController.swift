@@ -19,8 +19,12 @@ class CoreViewController: UIViewController {
     var walletHasSynced = false
     
     // Backgrounded app
-    var backgroundedAt:Date?
+    var backgroundedAt:ContinuousClock.Instant?
     var deferredPresentation:(() -> Void)? // A screen someone asked for while the PIN was up.
+    var deferredPayoutChoice:(() -> Void)? // A channel-full choice made while the PIN was up.
+    var resultAlertsInLine = [() -> Void]() // Payment results waiting for the one on screen to be closed.
+    weak var resultAlertHost:UIViewController?
+    var loadingMessageAfterSignIn:String? // A loading card someone asked for while the PIN was up.
     var privacyCover:UIView? // Hides the wallet from the app switcher snapshot.
     var lockedDuringSignup = false
     
@@ -28,20 +32,30 @@ class CoreViewController: UIViewController {
     var resettingPin = false
     var removingWalletForIncorrectPin = false
     var isRemovalInFlight = false
-    
-    // True while continueStartWallet's post-start work is running. Several
-    // startWallet callers can be attached to a single node start, and they all
-    // get told when it finishes — but that work is global, not per-caller.
+    var removalCarriedOnAfterBlock = false
+    var walletIsBeingRemoved = false
     var isContinuingStartWallet = false
     
     // Client details (bittrWallet now lives on BitcoinManager.shared)
     var walletSync:BackgroundSync?
     
     // Pending notifications
-    var wasNotified = false
-    var lightningNotification:BittrNotification?
+    var lightningNotification:BittrNotification? {
+        didSet {
+            // A push leaving its slot has been acted on.
+            if let pushId = oldValue?.id, pushId != self.lightningNotification?.id {
+                CacheManager.didHandlePush(pushId)
+            }
+            if self.lightningNotification == nil {
+                DispatchQueue.main.async { self.handleWaitingPushes() }
+            }
+        }
+    }
     var isHandlingIncomingHTLC = false
+    var incomingPaymentIsWaiting = false
+    var isHandlingPayout = false
     var receivedBittrTransaction:Transaction?
+    var transactionScreensWaiting = [() -> Void]()
     var pendingNotificationId:String?
     var pendingSuggestedSwapAmount:Int = 0
     var pendingPayout:BittrPendingPayout?
@@ -121,6 +135,7 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var walletView: UIView!
     @IBOutlet weak var walletLabel: UILabel!
     @IBOutlet weak var academyLabel: UILabel!
+    var selectedMenuTag = 0
     
     // Container views for PinVC and SignupVC
     @IBOutlet weak var pinContainerView: UIView!

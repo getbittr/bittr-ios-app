@@ -35,6 +35,8 @@ object TestID {
         const val onlyIban = "alert.onlyIban"
         const val paymentRequest = "alert.paymentRequest"
         const val paymentRequestFailed = "alert.paymentRequestFailed"
+        const val payout = "alert.payout"
+        const val pendingPayout = "alert.pendingPayout"
         const val pinLength = "alert.pinLength"
         const val pinRequired = "alert.pinRequired"
         const val receiveNotificationsDenied = "alert.receiveNotificationsDenied"
@@ -43,6 +45,7 @@ object TestID {
         const val swapValidationFailed = "alert.swapValidationFailed"
         const val syncingWallet = "alert.syncingWallet"
         const val textField = "alert.textField"
+        const val tokenRegistrationFailed = "alert.tokenRegistrationFailed"
         const val transactionError = "alert.transactionError"
         const val withdrawRequest = "alert.withdrawRequest"
     }

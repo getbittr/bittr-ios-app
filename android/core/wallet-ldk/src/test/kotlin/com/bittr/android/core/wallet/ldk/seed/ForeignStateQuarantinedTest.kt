@@ -103,8 +103,7 @@ class ForeignStateQuarantinedTest {
     }
 
     /**
-     * The app's create and restore write the phrase themselves and then ask,
-     * so the vault already holds the new seed. `prepareForImport` would stop
+     * The vault may already hold the new seed. `prepareForImport` would stop
      * at `AlreadyProvisioned` and leave the removed wallet's state live under
      * it — the "Failed to setup onchain wallet" of decision 37.
      */

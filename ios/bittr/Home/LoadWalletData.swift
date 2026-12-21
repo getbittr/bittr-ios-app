@@ -344,6 +344,21 @@ extension CoreViewController {
         }
     }
     
+    // Work asked for while the PIN is up runs after it, in the order it was asked.
+    func deferUntilSignIn(_ work: @escaping () -> Void) {
+        let earlier = self.deferredPresentation
+        self.deferredPresentation = {
+            earlier?()
+            work()
+        }
+    }
+    
+    // A payment result shows once the one before it has been closed, or its screen has gone.
+    func showNextResultAlert() {
+        guard self.resultAlertHost?.view.window == nil, !self.resultAlertsInLine.isEmpty else { return }
+        self.resultAlertsInLine.removeFirst()()
+    }
+    
     func handlePendingWork() {
         
         // Pending work waits until the PIN has been entered.
@@ -354,27 +369,35 @@ extension CoreViewController {
             self.deferredPresentation = nil
             deferred()
         }
+        var choiceWasForWaitingPayout = false
+        if let choice = self.deferredPayoutChoice {
+            self.deferredPayoutChoice = nil
+            choiceWasForWaitingPayout = self.lightningNotification?.type == .lightningPayout && self.lightningNotification?.notificationID == self.pendingNotificationId
+            choice()
+        }
+        self.presentWaitingTransactionScreen()
+        
+        if self.incomingPaymentIsWaiting {
+            self.handleHTLCNotification()
+            
+            // Leave the rest for the next pass, so nothing runs over the incoming payment.
+            if self.isHandlingIncomingHTLC { return }
+        }
         
         if self.needsToHandleURI() {
             Log.info("Needs to handle URI.")
             self.hideLoading()
             self.checkForPendingURIs()
-        } else if let actualNotification = self.lightningNotification {
-            Log.info("Needs to handle push notification.")
-            // Check if it's a swap notification or payment notification.
-            if actualNotification.type == .swap {
-                // It's a swap notification.
-                self.handleSwapNotificationFromBackground(actualNotification)
-            } else if actualNotification.type == .lightningPayout {
-                // It's a payout notification.
-                self.handlePayoutNotification(actualNotification)
-            } else if actualNotification.type == .htlcIncoming {
-                self.handleHTLCNotification(actualNotification)
-            } else if actualNotification.type == .lnUrl {
-                // It's an LNURL notification.
-                self.handleLightningAddressNotification(actualNotification)
-            }
-        } else if UserDefaults.standard.bool(forKey: "pendingSwapResume") {
+            return
+        }
+        
+        // A push held for the sync is handled now, even with the syncing card up, unless a channel-full choice just carried it out.
+        if let heldPush = self.lightningNotification, !choiceWasForWaitingPayout, !CacheManager.walletRemovalIsInProgress() {
+            self.handlePush(heldPush)
+        }
+        self.handleWaitingPushes()
+        
+        if UserDefaults.standard.bool(forKey: "pendingSwapResume") {
             Log.info("Resuming swap payment from Live Activity tap.")
             self.resumeSwapPayment()
         } else {
@@ -382,10 +405,9 @@ extension CoreViewController {
             for eachIbanEntity in BitcoinManager.shared.bittrWallet.ibanEntities where eachIbanEntity.yourUniqueCode != "" {
                 userHasBittrAccount = true
             }
-            // Skip the payout check when a wipe / PIN reset is in progress: the
-            // node is about to be torn down, so signing a message against it
-            // would race the teardown (force-unwrap of a nil ldkNode).
-            if userHasBittrAccount, !self.resettingPin, !self.removingWalletForIncorrectPin {
+            // Not while a payout push is under way, nor during a wipe or PIN reset.
+            let payoutIsUnderWay = self.lightningNotification != nil || CacheManager.waitingPushes().contains { $0.type == .lightningPayout }
+            if userHasBittrAccount, !payoutIsUnderWay, !self.resettingPin, !self.removingWalletForIncorrectPin, !self.walletIsBeingRemoved, !CacheManager.walletRemovalIsInProgress() {
                 Log.info("Check for pending payout.")
                 self.checkPendingPayout()
             }

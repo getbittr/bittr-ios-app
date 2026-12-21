@@ -141,7 +141,8 @@ class ReceiveController(
         val description = inputs.description
         val price = if (inputs.currency == ReceiveCurrency.Fiat) source.fiatPricePerBitcoin() else null
         val amountSats = inputs.currency?.let { parseAmountSats(inputs.amount, it, price) }
-        val amountInvalid = inputs.currency != null && amountSats == null
+        val amountInvalid = inputs.currency != null && (amountSats ?: 0L) == 0L
+        val rateMissing = inputs.currency == ReceiveCurrency.Fiat && !(price != null && price > 0)
 
         val invoice = when {
             !type.usesInvoice || amountInvalid -> null
@@ -157,6 +158,7 @@ class ReceiveController(
             amountSats = amountSats,
             description = description,
             amountInvalid = amountInvalid,
+            rateMissing = rateMissing,
         )
 
         _state.update {

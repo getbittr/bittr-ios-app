@@ -44,24 +44,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bittr.android.core.common.TestID
+import com.bittr.android.core.designsystem.BittrIconPaths
 import com.bittr.android.core.designsystem.BittrSpinner
 import com.bittr.android.core.designsystem.BittrTheme
+import com.bittr.android.core.designsystem.rememberStrokeIcon
+import com.bittr.android.core.wallet.SyncStep
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The three rows of `CoreViewController`'s sync view, and whether each is done.
- *
- * iOS completes "Start lightning node" when the node has started (`completeSync(.ldk)`) and runs
- * the wallets' sync and `loadWalletData()` under "Final calculations", which completes with the
- * first wallet reading.
+ * The four rows of `CoreViewController`'s sync view. "Final calculations" starts once the node sync
+ * has ended, failed or not, and completes with the first wallet reading. On a pull to refresh the
+ * on-chain rebuild runs under it too.
  */
-internal data class SyncProgress(val conversion: Boolean, val node: Boolean, val final: Boolean)
+internal data class SyncProgress(
+    val conversion: SyncStep,
+    val node: SyncStep,
+    val wallet: SyncStep,
+    val final: SyncStep,
+)
 
 internal fun syncProgress(state: HomeUiState) = SyncProgress(
-    conversion = state.conversionFetched,
-    node = state.nodeStarted || state.walletHasSynced,
-    final = state.walletHasSynced,
+    conversion = state.conversionFetch,
+    node = if (state.walletHasSynced) SyncStep.Done else state.nodeStart,
+    wallet = state.walletSync,
+    final = when {
+        state.walletHasSynced -> SyncStep.Done
+        state.walletSync == SyncStep.Done || state.walletSync == SyncStep.Failed -> SyncStep.Running
+        else -> SyncStep.Waiting
+    },
 )
 
 /**
@@ -75,7 +86,8 @@ internal fun syncProgress(state: HomeUiState) = SyncProgress(
  * second after the last step, as `completeSync(.final)` does.
  *
  * The card: white with 13 corners, 10 from the screen's sides and resting on the safe area's bottom.
- * Its three steps 24 in, 30 from its top and bottom and 11 apart — a spinner, `iconcheck` once done,
+ * Its four steps 24 in, 30 from its top and bottom and 11 apart — a spinner, `iconcheck` once done,
+ * a red exclamation mark if it failed, nothing before it starts —
  * and the Gilroy-Bold 14 label 10 after it — and `iconcloseblack` 22 from the top and 18 from the end.
  * White and black in both schemes, as the storyboard has it.
  */
@@ -102,7 +114,7 @@ internal fun SyncStatusSheet(progress: SyncProgress, onClose: () -> Unit) {
         }
     }
     LaunchedEffect(progress.final) {
-        if (progress.final) {
+        if (progress.final == SyncStep.Done) {
             delay(AUTO_DISMISS_MS)
             close()
         }
@@ -132,6 +144,7 @@ internal fun SyncStatusSheet(progress: SyncProgress, onClose: () -> Unit) {
             ) {
                 SyncRow(HomeStrings.FETCH_CONVERSION_RATES, progress.conversion)
                 SyncRow(HomeStrings.START_LIGHTNING_NODE, progress.node)
+                SyncRow(HomeStrings.SYNC_WALLET, progress.wallet)
                 SyncRow(HomeStrings.FINAL_CALCULATIONS, progress.final)
             }
             // `iconcloseblack`, 12 pt, 22 from the top and 18 from the end, in a 40 dp target.
@@ -154,25 +167,35 @@ internal fun SyncStatusSheet(progress: SyncProgress, onClose: () -> Unit) {
     }
 }
 
-/** One step: 14 tall, the 20 pt spinner — or the 14 pt check, 1 above its centre — and the label 10 after it. */
+/** One step: 14 tall, the 20 pt spinner — or a 14 pt icon, 1 above its centre — and the label 10 after it. */
 @Composable
-private fun SyncRow(label: String, done: Boolean) {
+private fun SyncRow(label: String, step: SyncStep) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(14.dp)) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.requiredSize(20.dp)) {
-            if (done) {
-                Image(
-                    painter = painterResource(R.drawable.sync_check),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .offset(y = (-1).dp)
-                        .size(14.dp),
-                )
-            } else {
+            val iconModifier = Modifier
+                .offset(y = (-1).dp)
+                .size(14.dp)
+            when (step) {
+                SyncStep.Waiting -> Unit
                 // The activity indicator's grey on the white card; the storyboard's yellow in dark.
-                BittrSpinner(
+                SyncStep.Running -> BittrSpinner(
                     strokeWidth = 2.dp,
                     color = if (BittrTheme.isDark) BittrTheme.colors.brandFixed else BittrTheme.colors.phrasePlaceholder,
                     modifier = Modifier.size(16.dp),
+                )
+                SyncStep.Done -> Image(
+                    painter = painterResource(R.drawable.sync_check),
+                    contentDescription = null,
+                    modifier = iconModifier,
+                )
+                SyncStep.Failed -> Image(
+                    imageVector = rememberStrokeIcon(
+                        BittrIconPaths.EXCLAMATION_CIRCLE,
+                        MaterialTheme.colorScheme.error,
+                        strokeWidth = 2.2f,
+                    ),
+                    contentDescription = null,
+                    modifier = iconModifier,
                 )
             }
         }

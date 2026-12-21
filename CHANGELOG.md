@@ -8,6 +8,78 @@ We started tracking the changelog at **0.1.184** (the TestFlight build current w
 
 ## [Unreleased]
 
+## [0.1.188] - 2026-12-21
+
+### Security
+
+- **Alerts over the PIN pad can no longer bypass it.** An alert left up when the app locked could still be tapped without the PIN, for example to open the swap screen or to close the Lightning connection. The lock now closes alerts, and "Swap and receive instantly" and "Receive on-chain" wait until the user has signed in. Alerts of a wallet removal started in Settings wait for the PIN too, so "Force close" and "Remove" can't be tapped without it. Loading cards and transaction screens no longer open over the PIN pad either. (#140, #147, #177)
+- **Every PIN attempt is counted before it is checked.** A wrong PIN whose count couldn't be saved was a free guess, and a count that couldn't be read started again at 1. If the count can't be read or saved, the PIN isn't checked and the user sees "Couldn't access your wallet" with Try again. (#172)
+- A recovery phrase proven in Forgot PIN, or typed at restore, is thrown away after two minutes away from the app. Before, whoever opened the app later could set a new PIN. A PIN typed but not yet confirmed is cleared too. (#173)
+- A new or restored wallet's recovery phrase is kept in memory until its PIN is confirmed, and the two are then stored together. A stored phrase now always belongs to a finished wallet. (#170)
+- **Removing the wallet can no longer erase a Lightning channel.** The channels are checked again at the final Remove and once more after the node has stopped, and the node can't start during a removal. Lightning data set aside from another wallet is kept. (#143)
+- LNURL services must use https (or http on a `.onion` address), and a redirect from https to plain http is refused. A pay request's invoice must be for the requested amount and match the service's description. (#137)
+- Only the address, amount and Lightning parts of a payment link are read. A link with a malformed or repeated amount, or a required parameter the app doesn't know, is refused. A link from another app only fills in Send and contacts no server until Next, and one opened while signed out expires after 10 minutes. (#137)
+
+### Changed
+
+- **An incoming Lightning payment is accepted straight away**, without an alert to tap first. The app first makes sure it is connected to bittr's node, and offers Try again if it can't connect. (#145)
+- A failed payout shows one alert with Try again, whatever went wrong. Before, some failures blamed the internet connection and others dropped the payout. (#146)
+- Closing the Lightning connection asks before force-closing when bittr's node can't be reached. (#143)
+- A new wallet can be finished, and a missing or forgotten PIN set again, without an internet connection. (#170)
+- The send confirmation shows the address or invoice below its title, as on Receive. (#150)
+- Without a Lightning connection, Move, Settings and Send explain it in an alert instead of opening the Question screen. (#151)
+- Clearer texts about the Lightning connection, on-chain sending, the receive address and Buy, with the key words in bold. Move's Send and Receive buttons use Home's icons, and the slide between Wallet and Academy has a soft bounce. (#151)
+
+### Fixed
+
+- **Payouts are requested once and no longer get lost** (#140, #145, #146, #171):
+  - Unlocking, syncing or tapping an old alert could request a payout that was still running, or already answered, a second time. Answered payouts are now remembered, also after a relaunch.
+  - Each push is stored until it has been acted on, so it survives the app being closed. Before, a second payout or an incoming payment could replace a waiting payout.
+  - Two pushes within 10 seconds of each other are no longer taken for duplicates.
+  - A received payout is recognised by its invoice, so it opens as a payout even when another one has arrived since.
+- **Proceed always pays the swap whose fees were confirmed.** A push about another swap could replace the one on the Swap screen. It now shows "Update on an earlier swap" instead. (#148)
+- A lightning→onchain swap is also claimed when its lockup is already confirmed, without a tap on refresh. (#148)
+- A completed swap's status screen shows the estimated fees again, and Home and Move update before its transaction opens. (#148)
+- **Back does nothing while a payment is being sent.** Before, the payment looked cancelled, and sending again paid twice. Send can still be closed, and the payment's result then shows on the screen that is open, or after the PIN when the app is locked. (#176)
+- Next could pay a previously scanned LNURL after the recipient had changed. (#137)
+- After scanning a QR code with both an address and an invoice, Regular could fill in that address for a later recipient. The address is now forgotten with every new code and every edit of the To field. (#174)
+- A code pasted or typed into the To field is handled as the Paste button handles it, and tapping the selected type, Regular or Instant, no longer clears the form. (#174)
+- On-chain, everything is only sent when the user tapped Available. A larger amount says how much less can be sent. (#137)
+- An amount filled in for one code no longer carries over to the next, and an amount in euros or francs needs a current conversion rate. (#137)
+- Trying a failed LNURL withdrawal again uses the same invoice, so it can't be paid twice. A mistyped Lightning Address no longer offers Try again. (#141)
+- Send's available amount was one sync behind, and stayed at the old amount after sending everything. (#150)
+- On-chain sync (#139, #144):
+  - Pull to refresh during a full scan rebuilds the wallet in the same session, and recovers a sync that hangs.
+  - A corrected device clock no longer causes a full scan at every launch.
+  - A possible crash is fixed when the wallet was replaced while a sync was reading it.
+- A wallet removal that can't go ahead starts the Lightning node again. Before, payments failed until a relaunch. (#143)
+- A payment received while a transaction is open shows once that transaction is closed. (#140)
+- The warning icon in the Home header now tells VoiceOver what is wrong. (#142)
+- The email verification alerts are shown on the main thread. (#136)
+- Bold text shows correctly on every Question screen, and an open transaction gets its "closed lightning connection" description once the closure is found. (#151)
+
+### Android
+
+The Android app has not been released yet; these are the changes to it since the previous `develop`. The iOS changes above also apply to Android, except #136, #141, #144 and #177, and the parts Android already had. The changes below are Android's own, or bring it up to what iOS already did.
+
+- **A `bitcoin:` or `lightning:` link in another app opens bittr and fills in Send**, as on iOS. A link never starts a payment or contacts a server by itself. It waits for the PIN and the sync, and never opens over a payment that is being sent or received. (#175)
+- A wallet's recovery phrase is kept when its PIN is missing, and the app asks for the phrase to set a new PIN. A PIN that can't be read is no longer treated as missing or wrong. (#152, #153)
+- The key that protects the phrase and PIN is never replaced while something is stored with it. A short Keystore failure could leave both unreadable. (#153)
+- Creating or restoring a wallet can't replace one that is already on the device, and a failed save leaves nothing behind. (#152, #154, #155)
+- The two-minute lock also applies when Android rebuilds the screen meanwhile, for example after a rotation or a switch to dark mode. It now covers "Your wallet is ready" and the bittr signup pages too. (#154)
+- Forgot PIN no longer crashes when the stored phrase can't be read, and the wallet starts once the new PIN is set. (#152, #155)
+- A failed wallet sync shows in the Home header and has its own row in the sync status. An on-chain wallet that won't start is tried again when the user returns to the app, on pull to refresh, and from Send and Swap. (#156)
+- A light sync that hangs at launch no longer blocks on-chain sending, swaps and pull to refresh. (#139)
+- Receive shows an on-chain address whole, with its amount on a separate line. An amount of 0 is invalid, and a missing conversion rate is named. (#157, #158)
+- Satoshi amounts pasted into Send keep all their characters. Before, `50000.00` became 5 000 000. (#137)
+- Differences from iOS: an LNURL service on a `.onion` address over http is refused, and an incoming payment is also accepted while the unlocked app is in the background. (#137, #145)
+
+### Internal / tests
+
+- Maestro flows run back to back without relaunching the app, and share their signup and paste steps. (#149)
+- The Home header's warning icon and the payout alerts have test IDs. (#142, #171)
+- `inactivity_lock` takes its app id from the environment, and the copy guard covers the Buy header's title.
+
 ## [0.1.186] - 2026-12-03
 
 ### Security

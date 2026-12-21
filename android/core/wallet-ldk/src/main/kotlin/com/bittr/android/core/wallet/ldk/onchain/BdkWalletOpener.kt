@@ -64,12 +64,14 @@ class StoredWalletOnAnotherNetworkException : Exception("The stored wallet was w
  * Proved by `BdkWalletOpenerTest`.
  *
  * @param topPoolIndex the highest index in the cached on-chain address pool, or null.
+ * @param onNewWallet a wallet is about to be built from scratch, so it hasn't been scanned.
  * @param onError a failure iOS hands `handleError(error:row:)`, with its row.
  */
 class BdkWalletOpener<C : Any, W : Any>(
     private val port: BdkOpenPort<C, W>,
     private val record: BdkScanRecord,
     private val topPoolIndex: () -> Int?,
+    private val onNewWallet: () -> Unit,
     private val log: (String) -> Unit = {},
     private val onError: (Throwable, Int) -> Unit = { _, _ -> },
 ) {
@@ -172,6 +174,10 @@ class BdkWalletOpener<C : Any, W : Any>(
 
     /** A new wallet in an empty [store]. */
     private fun buildNew(store: C): Opened<C, W> {
+        // A new wallet hasn't been scanned yet.
+        record.clearFullScanCompletion()
+        onNewWallet()
+
         try {
             val wallet = port.create(store)
 

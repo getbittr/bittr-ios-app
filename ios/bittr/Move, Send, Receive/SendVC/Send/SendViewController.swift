@@ -79,19 +79,22 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     var homeVC:HomeViewController?
     var maximumSendableOnchainSats:Int?
     var didTapAvailable = false
+    var filledInAmount:String? // The amount the app itself last put in the amount field.
     var completedTransaction:Transaction?
     var bitcoinQR = ""
+    var toTextIsTyped = false
     var pendingLightningInvoice = ""
     var pendingOnchainAddress = ""
     var pendingOnchainAmount:Int = 0
     
     // Pending URI data from segue
-    var pendingBitcoinURI: (address: String, amount: String, label: String)?
-    var pendingLightningURI: String?
+    var pendingPaymentURI: String?
     
     // Pending LNURL data
+    var pendingLNURLSource: String? // The LNURL or lightning address the pending data belongs to.
     var pendingLNURLCallback: String?
     var pendingLNURLDescription: String?
+    var pendingLNURLMetadata: String?
     var pendingLNURLMinAmount: Int?
     var pendingLNURLMaxAmount: Int?
     
@@ -203,14 +206,12 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
         self.bdkSpinner.startAnimating()
         self.showAlert(title: Language.getWord(withID: "syncing"), message: Language.getWord(withID: "awaitingbdksync"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
         
-        // Check whether BDK wallet is currently scanning.
-        if !BitcoinManager.shared.bdkWalletIsScanning {
+        // A previously scanned wallet waits for its light sync instead of scanning again.
+        if BitcoinManager.shared.bdkWallet != nil, BitcoinManager.shared.hasStoredFullScan, BitcoinManager.shared.bdkLightSyncIsRunning {
+            Log.info("Waiting for the loaded BDK wallet's light sync.")
+        } else if !BitcoinManager.shared.bdkWalletIsScanning {
             Log.info("BDK wallet isn't scanning. Will start scan.")
-
-            // didStartBDK is synchronous and blocking (descriptor derivation,
-            // SQLite connection, electrum client setup), so run it off main
-            // and hop back for the UI outcomes. didSyncBdkWallet manages its
-            // own threading and completes on main.
+            
             DispatchQueue.global(qos: .userInitiated).async {
                 let didStartBDK = BitcoinManager.shared.didStartBDK()
                 DispatchQueue.main.async {
@@ -261,10 +262,23 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
         case .bitcoin: self.btcLabel.text = "BTC"
         case .satoshis: self.btcLabel.text = "Sats"
         case .currency:
+            guard self.hasCurrentConversionRate() else {
+                self.showConversionRateUnavailable()
+                return
+            }
             let currency = CacheStore.value(for: CacheKeys.currency) ?? "EUR"
             self.btcLabel.text = currency
         }
         self.selectedCurrency = type
+    }
+    
+    // A fiat amount is only converted with a rate fetched in this session.
+    func hasCurrentConversionRate() -> Bool {
+        self.homeVC?.didFetchConversion == true && BitcoinManager.shared.bittrWallet.getCorrectBitcoinValue().currentValue > 0
+    }
+    
+    func showConversionRateUnavailable() {
+        self.showAlert(title: Language.getWord(withID: "oops"), message: Language.getWord(withID: "conversionfailsend"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
     }
     
     @IBAction func availableButtonTapped(_ sender: UIButton) {
@@ -273,20 +287,31 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
         if self.onchainOrLightning == .onchain {
             // Regular - use satoshis for onchain too
             let sendableInSatoshis:Int = self.maximumSendableOnchainSats ?? max(BitcoinManager.shared.bittrWallet.satoshisOnchainSpendable ?? 0, 0)
-            self.amountTextField.text = "\(sendableInSatoshis)"
+            self.fillInAmount("\(sendableInSatoshis)")
             self.didTapAvailable = true
         } else {
             // Instant
             let sendableInSatoshis:Int = Int((BitcoinManager.shared.bittrWallet.lightningChannels.getActiveChannel()?.outboundCapacityMsat ?? 0)/1000)
-            self.amountTextField.text = "\(sendableInSatoshis)"
+            self.fillInAmount("\(sendableInSatoshis)")
         }
     }
     
+    func fillInAmount(_ amount:String) {
+        self.amountTextField.text = amount
+        self.filledInAmount = amount
+    }
+    
     @IBAction func toPasteButtonTapped(_ sender: UIButton) {
-        self.view.endEditing(true)
-        if let actualString = UIPasteboard.general.string {
-            self.handleScannedOrPastedString(actualString)
+        guard let pastedString = UIPasteboard.general.string else {
+            self.view.endEditing(true)
+            return
         }
+        self.pasteCode(pastedString)
+    }
+    
+    func pasteCode(_ code: String) {
+        self.view.endEditing(true)
+        self.handleScannedOrPastedString(code)
     }
     
     @IBAction func qrButtonTapped(_ sender: UIButton) {
@@ -300,6 +325,19 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     
     @IBAction func nextButtonTapped(_ sender: UIButton) {
         self.view.endEditing(true)
+        
+        // The rates can fail to refresh after a fiat amount was entered.
+        let enteredAmount = (self.amountTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if self.selectedCurrency == .currency, !enteredAmount.isEmpty, !self.hasCurrentConversionRate() {
+            self.showConversionRateUnavailable()
+            return
+        }
+        
+        // Pending LNURL data only belongs to the LNURL it came from.
+        let enteredCode = (self.toTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if self.pendingLNURLSource != enteredCode {
+            self.clearPendingLnurlState()
+        }
         
         // Check if we have pending LNURL data FIRST (for when Next button shows "Done")
         if self.pendingLNURLCallback != nil, self.pendingLNURLMinAmount != nil, self.pendingLNURLMaxAmount != nil {
@@ -358,19 +396,21 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     
     
     @IBAction func switchTapped(_ sender: UIButton) {
-
-        if (sender.boundString ?? "") == "onchain", self.bitcoinQR != "" {
+        let tapped: OnchainOrLightning = (sender.boundString ?? "") == "onchain" ? .onchain : .lightning
+        guard tapped != self.onchainOrLightning else { return }
+        
+        self.clearPendingLnurlState()
+        
+        if tapped == .onchain, self.bitcoinQR != "" {
             self.toTextField.text = self.bitcoinQR
             self.bitcoinQR = ""
         } else {
             // Reset fields.
             self.resetFields()
         }
-
+        
         // Switch view.
-        if let tag = sender.boundString {
-            self.onchainOrLightning = (tag == "onchain") ? .onchain : .lightning
-        }
+        self.onchainOrLightning = tapped
         self.updateLabels()
     }
     
@@ -383,9 +423,20 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     
     @IBAction func availableQuestionTapped(_ sender: UIButton) {
         self.view.endEditing(true)
+        Log.info("Did tap available balance question mark.")
+        
         if self.onchainOrLightning == .lightning {
-            self.coreVC!.launchQuestion(question: Language.getWord(withID: "limitlightning"), answer: Language.getWord(withID: "limitlightninganswer"), type: "lightningsendable")
+            // User is sending Lightning.
+            
+            if BitcoinManager.shared.bittrWallet.lightningChannels.getActiveChannel() != nil {
+                // User has an active lightning connection.
+                self.coreVC!.launchQuestion(question: Language.getWord(withID: "limitlightning"), answer: Language.getWord(withID: "limitlightninganswer"), type: "lightningsendable")
+            } else {
+                // There's no active lightning connection.
+                self.showAlert(title: Language.getWord(withID: "sendbitcoin"), message: Language.getWord(withID: "questionvc13"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            }
         } else {
+            // User is sending on-chain.
             self.showAlert(title: Language.getWord(withID: "sendbitcoin"), message: Language.getWord(withID: "maximumonchain"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
         }
     }

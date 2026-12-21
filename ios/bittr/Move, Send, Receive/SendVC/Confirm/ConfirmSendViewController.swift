@@ -94,6 +94,32 @@ class ConfirmSendViewController: UIViewController {
     var maxAvailableFeePerVb:Double?
     var newTxId = ""
     
+    // Send can be closed mid-payment, and the result then shows on whatever is on screen, but never over the PIN.
+    var sendIsClosed:Bool {
+        self.sendVC?.presentingViewController == nil
+    }
+    
+    var resultPresenter:UIViewController? {
+        guard self.sendIsClosed else { return self }
+        guard self.coreVC?.userHasSignedIn == true else { return nil }
+        return self.topPresentedVC
+    }
+    
+    private var topPresentedVC:UIViewController? {
+        guard var topVC:UIViewController = self.coreVC else { return nil }
+        while let presentedVC = topVC.presentedViewController { topVC = presentedVC }
+        return topVC
+    }
+    
+    // A result that arrives while Send or the screen on top slides away waits until it has gone.
+    func afterDismissalsEnd(_ show: @escaping () -> Void) {
+        let closingVC = [self.sendVC, self.topPresentedVC].compactMap { $0 }.first { $0.isBeingDismissed }
+        guard let coordinator = closingVC?.transitionCoordinator else { return show() }
+        // A turn later, so UIKit has finished the dismissal before the screens are checked again.
+        let queued = coordinator.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async { self.afterDismissalsEnd(show) } }
+        if !queued { show() }
+    }
+    
     // The sat/vB rate behind the currently selected fee tier.
     func selectedFeeRatePerVb() -> Double {
         guard let feePerVbLow, let feePerVbMedium, let feePerVbHigh else { return 1 }
@@ -188,7 +214,7 @@ class ConfirmSendViewController: UIViewController {
             self.addressLabel.font = .monospacedSystemFont(ofSize: 15, weight: .bold)
             // An address is shown whole, so it can be checked before sending, and an invoice is shortened to three lines.
             self.addressLabel.numberOfLines = 0
-            self.addressLabel.setGroupedText(addressOrInvoice, lines: onchainOrLightning == .onchain ? .max : 3, trailing: true)
+            self.addressLabel.setGroupedText(addressOrInvoice, lines: onchainOrLightning == .onchain ? .max : 3)
         }
         // Read without the groups' spaces, by VoiceOver and the flows alike.
         self.addressLabel.accessibilityLabel = lightningAddress ?? addressOrInvoice
@@ -266,7 +292,7 @@ class ConfirmSendViewController: UIViewController {
         self.satoshisAmount = max((BitcoinManager.shared.bittrWallet.satoshisOnchainSpendable ?? 0) - self.selectedFeeInSats, 0)
         
         // Update SendVC amount text field.
-        self.sendVC?.amountTextField.text = self.satoshisAmount!.inBTC().formattedBitcoin()
+        self.sendVC?.fillInAmount(self.satoshisAmount!.inBTC().formattedBitcoin())
         self.sendVC?.selectCurrency(.bitcoin)
         
         // Update confirmation labels.
@@ -308,6 +334,9 @@ class ConfirmSendViewController: UIViewController {
     }
     
     @IBAction func backButtonTapped(_ sender: UIButton) {
+        // Going back mid-payment would make it look cancelled.
+        if self.confirmSpinner.isAnimating { return }
+        
         // Slide back to leftmost scroll view.
         self.sendVC?.slideFromConfirmToSend()
     }

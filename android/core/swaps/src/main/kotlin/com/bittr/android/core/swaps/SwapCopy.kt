@@ -13,7 +13,7 @@ object SwapCopy {
     const val LIGHTNING_TO_ONCHAIN = "Lightning to Onchain"
     const val SATS_AT_A_TIME = "Move up to <amount> sats."
     const val ENTER_AMOUNT_OF_SATOSHIS = "Enter amount of satoshis"
-    const val AMOUNT_EXCEEDED = "You can only move up to <amount> satoshis at a time. Please enter an amount within this limit."
+    const val AMOUNT_EXCEEDED = "You can only move up to <b><amount> satoshis</b> at a time. Please enter an amount within this limit."
     const val FEES_MESSAGE = "The expected fee to move <b><amount> satoshis</b> (<convertedamount>) is <b><feesamount> satoshis</b> (<convertedfees>)."
     const val FEES_MESSAGE_RANGE =
         "The expected fee to move <b><amount> satoshis</b> (<convertedamount>) is between <b><feesamountmin> and <feesamount> satoshis</b> (<convertedfees>)."
@@ -27,6 +27,8 @@ object SwapCopy {
     const val OOPS = "Oops!"
     const val SYNCING = "Syncing"
     const val AWAITING_BDK_SYNC = "To send a regular transaction, please wait a moment while we sync your wallet."
+    const val ONCHAIN_SYNC_FAILED_TITLE = "Syncing issue"
+    const val ONCHAIN_SYNC_FAILED = "We ran into an issue syncing the on-chain part of your wallet. Please try again later."
     const val CANNOT_PROCEED = "We couldn't proceed to the next step"
     const val SWAP_ERROR_2 = "We encountered some issue while processing your swap. No funds have been swapped. Please try again."
     const val VALIDATION_FAILED = "We could not verify the swap details we received. No funds have been sent. Please try again."

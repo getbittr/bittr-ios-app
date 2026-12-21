@@ -19,10 +19,18 @@ private class OverlayView: UIView {
     var card: UIView?
     // Set the moment it starts sliding out.
     var isDismissing = false
+    // Runs once, when the card is replaced or starts sliding out.
+    var whenCardIsGone: (() -> Void)?
     // Drops the current card so a replacement can be built into this same overlay.
     func discardCard() {
         card?.removeFromSuperview()
         card = nil
+        cardIsGone()
+    }
+    func cardIsGone() {
+        let whenGone = whenCardIsGone
+        whenCardIsGone = nil
+        whenGone?()
     }
 }
 
@@ -46,6 +54,9 @@ private extension UIView {
         subviews.compactMap { $0 as? AlertOverlayView }.first { !$0.isDismissing }
     }
 }
+
+// Alerts and loading cards for Core that are still on their way in.
+private var coreOverlaysArriving = 0
 
 private final class WeakController {
     weak var controller: UIViewController?
@@ -259,6 +270,7 @@ private extension UIViewController {
     func slideOut(_ overlay: OverlayView, from host: UIViewController) {
         
         overlay.isDismissing = true
+        overlay.cardIsGone()
         guard let card = overlay.card, let bottom = overlay.bottomConstraint else {
             overlay.removeFromSuperview()
             return
@@ -278,15 +290,16 @@ struct AlertButton {
     
     let title: String
     let action: (() -> Void)?
+    let backsOut: Bool
     
-    // A button that only closes the alert.
-    static func dismiss(_ title: String) -> AlertButton {
-        AlertButton(title: title, action: nil)
+    // A button that backs out of the alert, as the x does too.
+    static func dismiss(_ title: String, _ handler: (() -> Void)? = nil) -> AlertButton {
+        AlertButton(title: title, action: handler, backsOut: true)
     }
     
     // A button that closes the alert and then does something.
     static func action(_ title: String, _ handler: @escaping () -> Void) -> AlertButton {
-        AlertButton(title: title, action: handler)
+        AlertButton(title: title, action: handler, backsOut: false)
     }
 }
 
@@ -299,22 +312,26 @@ extension UIViewController {
     // goes on the card rather than the overlay because replacing a live alert
     // reuses the overlay and rebuilds only the card — the id has to travel with
     // the content, or a replaced alert keeps answering to its predecessor's id.
-    func showAlert(presentingController:UIViewController? = nil, id:String? = nil, title:String, message:String, buttons:[AlertButton]) {
+    func showAlert(presentingController:UIViewController? = nil, id:String? = nil, title:String, message:String, buttons:[AlertButton], whenGone:(() -> Void)? = nil) {
 
         let host = presentingController ?? self.alertHost
         
         self.alertPresenter = host
         
-        // The x is offered whenever at least one button merely closes the alert.
-        let isDismissable = buttons.contains { $0.action == nil }
+        let backOutButton = buttons.first { $0.backsOut }
+        let isDismissable = backOutButton != nil
         
+        let isForCore = host is CoreViewController && Thread.isMainThread
+        if isForCore { coreOverlaysArriving += 1 }
         DispatchQueue.main.async {
+            if isForCore { coreOverlaysArriving -= 1 }
             // Check whether some alert is already active.
             let live = host.view.liveAlertOverlay
             live?.stopObservingKeyboard()
             live?.discardCard()
             
             let chrome = self.makeAlertChrome(live ?? AlertOverlayView(), on: host, cardColor: Colors.getColor("yelloworblue2"))
+            chrome.overlay.whenCardIsGone = whenGone
             let card = chrome.card
             card.accessibilityIdentifier = id
 
@@ -333,7 +350,10 @@ extension UIViewController {
             closeButton.translatesAutoresizingMaskIntoConstraints = false
             closeButton.backgroundColor = .clear
             closeButton.alpha = isDismissable ? 1 : 0
-            closeButton.addAction(UIAction { [weak self] _ in self?.hideAlert() }, for: .touchUpInside)
+            closeButton.addAction(UIAction { [weak self] _ in
+                self?.hideAlert()
+                backOutButton?.action?()
+            }, for: .touchUpInside)
             card.addSubview(closeButton)
             
             // Message, inside a scroll view for when it doesn't fit on screen.
@@ -413,12 +433,19 @@ extension UIViewController {
         }
     }
     
+    // Hides the alert on this controller's own view, whichever controller showed it.
+    func hideAlertOnOwnView() {
+        self.alertPresenter = nil
+        self.hideAlert()
+    }
+    
     func hideAlert() {
         let host = self.alertPresenter ?? self
         DispatchQueue.main.async {
             guard let overlay = host.view.liveAlertOverlay else { return }
             overlay.stopObservingKeyboard()
             self.slideOut(overlay, from: host)
+            (host as? CoreViewController)?.handleWaitingPushes()
         }
     }
     
@@ -648,9 +675,24 @@ extension UIViewController {
 
     // Shows a non-dismissable loading overlay over this view controller.
     // `id` names which loading card this is (TestID.Loading.…) — see showAlert.
-    func showLoading(id: String? = nil, message: String) {
+    func showLoading(id: String? = nil, message: String, ifStillHeld: Bool = false) {
+        let isForCore = self is CoreViewController && Thread.isMainThread
+        if isForCore { coreOverlaysArriving += 1 }
         DispatchQueue.main.async {
-
+            if isForCore { coreOverlaysArriving -= 1 }
+            
+            // Never cover the PIN pad.
+            if let coreVC = self as? CoreViewController, !coreVC.userHasSignedIn {
+                coreVC.loadingMessageAfterSignIn = message
+                return
+            }
+            
+            // A held card whose request finished in the meantime stays gone.
+            if ifStillHeld {
+                guard let coreVC = self as? CoreViewController, coreVC.loadingMessageAfterSignIn != nil else { return }
+                coreVC.loadingMessageAfterSignIn = nil
+            }
+            
             // Already showing → just swap the message, don't stack a second overlay.
             if let existing = self.view.subviews.compactMap({ $0 as? LoadingOverlayView }).first(where: { !$0.isDismissing }) {
                 existing.messageLabel?.text = message
@@ -704,9 +746,39 @@ extension UIViewController {
     // Slides the loading overlay back down and removes it.
     func hideLoading() {
         DispatchQueue.main.async {
+            (self as? CoreViewController)?.loadingMessageAfterSignIn = nil
             for overlay in self.view.subviews.compactMap({ $0 as? LoadingOverlayView }) where !overlay.isDismissing {
                 self.slideOut(overlay, from: self)
             }
+            (self as? CoreViewController)?.handleWaitingPushes()
+        }
+    }
+}
+
+extension CoreViewController {
+    
+    func showsNoAlertOrLoading() -> Bool {
+        let loadingIsUp = self.view.subviews.contains { ($0 as? LoadingOverlayView)?.isDismissing == false }
+        return coreOverlaysArriving == 0 && self.view.liveAlertOverlay == nil && !loadingIsUp
+    }
+    
+    // Slides the loading overlay down, and brings it back once the user has signed in.
+    func holdLoadingUntilSignIn() {
+        DispatchQueue.main.async {
+            let subviews = self.view.subviews
+            for overlay in subviews.compactMap({ $0 as? LoadingOverlayView }) where !overlay.isDismissing {
+                // fromPinToHome shows the syncing card again.
+                if let message = overlay.messageLabel?.text, message != Language.getWord(withID: "syncingwallet3") {
+                    self.loadingMessageAfterSignIn = message
+                }
+                self.slideOut(overlay, from: self)
+            }
+        }
+    }
+    
+    func bringBackHeldLoading() {
+        if let message = self.loadingMessageAfterSignIn {
+            self.showLoading(message: message, ifStillHeld: true)
         }
     }
 }

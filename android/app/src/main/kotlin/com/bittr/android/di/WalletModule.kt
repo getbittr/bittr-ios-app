@@ -24,6 +24,7 @@ import com.bittr.android.core.wallet.ldk.adapter.lightningNodePort
 import com.bittr.android.core.wallet.ldk.bip.Bip84Account
 import com.bittr.android.core.wallet.ldk.bip.RegistrationSigner
 import com.bittr.android.core.wallet.ldk.adapter.nodeOnchainPort
+import com.bittr.android.core.wallet.ldk.adapter.readWalletState
 import com.bittr.android.core.wallet.ldk.cache.CachedBdkScanRecord
 import com.bittr.android.core.wallet.ldk.cache.CachedChannelClosureStore
 import com.bittr.android.core.wallet.ldk.cache.CachedOnchainAddressStore
@@ -38,6 +39,7 @@ import com.bittr.android.core.wallet.ldk.lightning.BittrPeerConnection
 import com.bittr.android.core.wallet.ldk.lightning.LightningNodePort
 import com.bittr.android.core.wallet.ldk.lightning.NodeEvents
 import com.bittr.android.core.wallet.ldk.lightning.NodeOnchainPort
+import com.bittr.android.core.wallet.ldk.lightning.SyncReportingNodePort
 import com.bittr.android.core.wallet.ldk.lightning.WalletBalanceReader
 import com.bittr.android.core.wallet.ldk.lightning.WalletOverviewPublisher
 import com.bittr.android.core.wallet.ldk.lightning.WipeSafety
@@ -342,6 +344,26 @@ object WalletModule {
         )
 
         /*
+         * The three `CacheManager` entries the channel closure turns on, as one
+         * store with two callers.
+         *
+         * The balance read writes the funding outpoint and clears it; the
+         * closure scan reads it and clears it; both write the closure txids.
+         * One instance because it is one set of keys over the one `cache`
+         * above — two would be two objects, but the bug they invite is the
+         * reader ending up over a *different* `WalletCache`, which is how the
+         * in-memory mirror stops being one answer to "what is on disk".
+         */
+        val closureCache = CachedChannelClosureStore(cache)
+
+        /*
+         * Home's overview — the UI half of `loadWalletData()`. Published from every
+         * reading below; the first one is `finalizeSync()`, which opens Send and
+         * Receive on Home.
+         */
+        val overview = WalletOverviewPublisher(hasNode = true, closureTxIds = closureCache::closureTxIds)
+
+        /*
          * The Lightning surface, built here rather than in the `return` below
          * because the on-chain sync needs it: `ChannelClosureRecorder` asks
          * `listChannels()` which funding transactions are still backing a live
@@ -349,7 +371,7 @@ object WalletModule {
          * sync — which is `provideLightningNodePort`'s rule applied inside the
          * composition as well as outside it.
          */
-        val lightning = lightningNodePort(lifecycle)
+        val lightning = SyncReportingNodePort(lightningNodePort(lifecycle), beginSync = overview::beginNodeSync)
         val bittrPeer = BittrPeerConnection(
             lightning = lightning,
             nodeId = environment.lightningNodeId,
@@ -378,12 +400,11 @@ object WalletModule {
         /*
          * The stored full scan and rebuild request — iOS's `lastBdkFullScan` and
          * `bdkRebuildRequested`. A launch that loads the stored wallet light syncs it
-         * instead of scanning it again while a full scan is stored, newer than the
-         * database it describes.
+         * instead of scanning it again while a full scan of that database is stored.
          */
         val scanRecord = CachedBdkScanRecord(
             cache = cache,
-            databaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
+            readDatabaseCreatedAt = { BdkStore.creationEpochSeconds(paths.bdkDatabaseFile) },
             onFailure = { failure -> Log.w(TAG, "Could not store the BDK scan record", failure) },
         )
         // The cached on-chain address pool, read by the BDK wallet's open and kept by the receive pool.
@@ -401,6 +422,7 @@ object WalletModule {
             record = scanRecord,
             // `CacheManager.getOnchainAddresses().map(\.addressIndex).max()`.
             topPoolIndex = { onchainAddresses.addresses().maxOfOrNull { it.index } },
+            onNewWallet = scans::markNeedsFullScan,
             log = { message -> Log.i(TAG, "BDK: $message") },
             onError = { failure, row -> Log.w(TAG, "BDK error (row $row)", failure) },
             onOpenFailure = { failure ->
@@ -410,19 +432,6 @@ object WalletModule {
                 Log.w(TAG, "BDK wallet failed to open; on-chain balance will read zero", failure)
             },
         )
-
-        /*
-         * The three `CacheManager` entries the channel closure turns on, as one
-         * store with two callers.
-         *
-         * The balance read writes the funding outpoint and clears it; the
-         * closure scan reads it and clears it; both write the closure txids.
-         * One instance because it is one set of keys over the one `cache`
-         * above — two would be two objects, but the bug they invite is the
-         * reader ending up over a *different* `WalletCache`, which is how the
-         * in-memory mirror stops being one answer to "what is on disk".
-         */
-        val closureCache = CachedChannelClosureStore(cache)
 
         /*
          * `storeChannelClosureTxIDIfFound()`, which iOS runs at the end of both
@@ -499,13 +508,6 @@ object WalletModule {
          * own; that decision, and the ordering of the read against the closure
          * scan, are argued in that class.
          */
-        /*
-         * Home's overview — the UI half of `loadWalletData()`. Published from every
-         * reading below; the first one is `finalizeSync()`, which opens Send and
-         * Receive on Home.
-         */
-        val overview = WalletOverviewPublisher(hasNode = true, closureTxIds = closureCache::closureTxIds)
-
         // What the event pump tells the UI — the channel-closed card, for now.
         val nodeEvents = NodeEvents()
 
@@ -519,6 +521,7 @@ object WalletModule {
                 Log.w(TAG, "Wallet balance read failed", failure)
             },
             onReading = overview::publish,
+            hasBeenScanned = { scans.hasBeenScanned },
         )
 
         /*
@@ -558,6 +561,12 @@ object WalletModule {
             balances = { balances.read() != null },
             // iOS's `appWillEnterForeground`: a start whose scan failed tries again on each return.
             foregroundReturns = foreground.isActive.drop(1).filter { it }.map { },
+            syncNode = {
+                if (overview.needsWalletSync) {
+                    runCatching { overview.trackWalletSync(lightning::syncWallets) }
+                        .onFailure { Log.w(TAG, "Node sync at start failed", it) }
+                }
+            },
             // Process-lifetime, so a hung light sync never holds up the loop or outlives its scope.
             lightSyncScope = scope,
             report = { event -> Log.i(TAG, "On-chain sync: $event") },
@@ -588,6 +597,12 @@ object WalletModule {
             Log.w(TAG, "Foreground service refused; node runs unprotected", refused)
         }
 
+        val importGuard = SeedImportGuard(
+            vault = vault,
+            stateStore = LdkStateStore(paths),
+            discriminatorStore = DiscriminatorStore(paths.discriminatorFile),
+            mainnet = !BuildConfig.DEBUG,
+        )
         val wallet = NodeBackedWalletService(
             seed = seed,
             host = WalletNodeHost(
@@ -673,7 +688,7 @@ object WalletModule {
                         Log.e(TAG, "Runner $name failed", failure)
                     }
                 },
-                onNodeUp = overview::nodeUp,
+                onNodeStart = overview::nodeStart,
             ),
             // `performWalletReset`: iOS deletes the node's storage (`deleteDocuments()`) and
             // `deleteClientInfo()` the address, funding and closure caches, so the next wallet —
@@ -700,24 +715,16 @@ object WalletModule {
                     CachedChannelClosureStore.KEY_CLOSURE_TX_IDS,
                 ).forEach(cache::remove)
             },
-            // The last word on the removal's hard rule, read with the node still up. No wallet
+            // The last word on the removal's hard rule, read from the stopped node. No wallet
             // means no channel to lose; a node that cannot answer is not safe.
-            wipeIsSafe = {
+            wipeIsSafe = { stopped ->
                 seed.state.value == WalletState.Uninitialized ||
-                    lightning.readWalletState()
+                    runCatching { stopped.readWalletState() }.getOrNull()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
-            // The next create or restore runs `prepareNodeState` below. After a removal there is
-            // no state left to judge; otherwise state whose discriminator does not match the new
-            // seed is quarantined — BIT-20's design — instead of deleting force-close sweep material.
+            // Keeps the state whose discriminator matches the phrase and quarantines the rest, BIT-20's design.
             prepareNodeState = { mnemonic ->
-                val guard = SeedImportGuard(
-                    vault = vault,
-                    stateStore = LdkStateStore(paths),
-                    discriminatorStore = DiscriminatorStore(paths.discriminatorFile),
-                    mainnet = !BuildConfig.DEBUG,
-                )
-                val decision = guard.prepareStateFor(mnemonic.phrase)
+                val decision = importGuard.prepareStateFor(mnemonic.phrase)
                 when (decision) {
                     is SeedImportDecision.Abort -> throw WalletStorageException(
                         "Could not quarantine the previous wallet's node state",
@@ -730,7 +737,7 @@ object WalletModule {
                     else -> Unit
                 }
                 decision.discriminator?.let { digest ->
-                    if (!guard.recordDiscriminator(digest)) {
+                    if (!importGuard.recordDiscriminator(digest)) {
                         Log.w(TAG, "Could not record the seed discriminator; the next import will quarantine")
                     }
                 }
@@ -772,6 +779,7 @@ object WalletModule {
             // `bdkWalletHasBeenScanned` gate on the regular send.
             onchainSend = object : OnchainSendSupport {
                 override val isReady: Boolean get() = onchainWallet.opened.value && scans.hasBeenScanned
+                override suspend fun awaitScan() = onchainLoop.awaitScan()
                 override fun drainPreview(address: String?, satPerVb: ULong) = onchainWallet.drainPreview(address, satPerVb)
                 override fun transactionVsize(address: String, amountSats: Long, satPerVb: ULong) =
                     onchainWallet.transactionVsize(address, amountSats, satPerVb)
@@ -815,7 +823,7 @@ object WalletModule {
                     onchainLoop.pauseLightSyncs()
                 },
                 endResync = overview::endResync,
-                syncNode = lightning::syncWallets,
+                syncNode = { overview.trackWalletSync(lightning::syncWallets) },
                 syncOnchain = onchainLoop::rebuildNow,
                 readNow = { balances.read() != null },
                 onFailure = { failure -> Log.w(TAG, "Wallet refresh step failed", failure) },

@@ -45,7 +45,7 @@ extension CoreViewController {
         }
     }
     
-    func restoreWalletTapped() {
+    func restoreWalletTapped(removalConfirmed:Bool = false) {
         // This function is reached from:
         // - The RestoreVC in case the user has lost their mnemonic and pin (before syncing).
         // - The HomeVC finalizeSync function in case the user has lost their mnemonic and pin (after syncing).
@@ -89,7 +89,7 @@ extension CoreViewController {
                         self.isRemovalInFlight = true
                         self.closeChannelConfirmed()
                     } else {
-                        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet4"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "closechannel")) { self.closeChannelAlert() }])
+                        self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet4"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "closechannel")) { self.closeChannelAlert() }])
                     }
                 } else {
                     // Channel is closed but the funds haven't fully returned
@@ -108,18 +108,20 @@ extension CoreViewController {
                         // so the next launch can offer to resume (covers a channel closed
                         // out from under us as well as our own coop close).
                         CacheManager.setWalletRemovalInProgress(true)
-                        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                        self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     }
                 }
             } else {
                 // Fully closed and swept — the close is done.
                 self.isRemovalInFlight = false
-                if self.resettingPin || self.removingWalletForIncorrectPin {
+                if self.resettingPin || self.removingWalletForIncorrectPin || removalConfirmed {
                     Log.info("No channels and nothing left to sweep — removing wallet.")
                     self.performWalletReset()
                 } else {
                     // Remove wallet.
-                    self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet2"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.walletRestoreAlert() }])
+                    self.genericSpinner.stopAnimating()
+                    self.fullViewCover.alpha = 0
+                    self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet2"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.walletRestoreAlert() }])
                 }
             }
         }
@@ -144,6 +146,12 @@ extension CoreViewController {
         self.startWalletInBackground()
     }
 
+    // The removal stopped short with the wallet intact, so its pushes are handled again.
+    func giveUpWalletRemoval() {
+        CacheManager.setWalletRemovalInProgress(false)
+        self.handleWaitingPushes()
+    }
+    
     func cancelWalletRemoval() {
         Log.info("Cancel wallet removal.")
         CacheManager.setWalletRemovalInProgress(false)
@@ -152,8 +160,22 @@ extension CoreViewController {
         }
     }
 
+    // A removal step can finish after a lock, and its next alert must not skip the PIN.
+    func showRemovalAlert(title:String, message:String, buttons:[AlertButton]) {
+        guard self.userHasSignedIn || self.resettingPin || self.removingWalletForIncorrectPin else {
+            Log.info("Removal alert while locked. Deferring until the PIN is entered.")
+            let earlier = self.deferredPresentation
+            self.deferredPresentation = { [weak self] in
+                earlier?()
+                self?.showRemovalAlert(title: title, message: message, buttons: buttons)
+            }
+            return
+        }
+        self.showAlert(title: title, message: message, buttons: buttons)
+    }
+    
     func walletRestoreAlert() {
-        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet3"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.performWalletReset() }])
+        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet3"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.restoreWalletTapped(removalConfirmed: true) }])
     }
     
     func closeChannelAlert() {
@@ -185,7 +207,9 @@ extension CoreViewController {
                         self.showAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "closeretrylater"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.startWalletInBackground() }])
                     } else {
                         // Manual reset: let the user explicitly choose force close.
-                        self.forceCloseChannel()
+                        self.genericSpinner.stopAnimating()
+                        self.fullViewCover.alpha = 0
+                        self.showRemovalAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.giveUpWalletRemoval() }, .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
                     }
                 }
             }
@@ -217,7 +241,7 @@ extension CoreViewController {
                     } else {
                         self.genericSpinner.stopAnimating()
                         self.fullViewCover.alpha = 0
-                        self.showAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
+                        self.showRemovalAlert(title: Language.getWord(withID: "closechannel6"), message: Language.getWord(withID: "closechannel7"), buttons: [.dismiss(Language.getWord(withID: "cancel")) { self.giveUpWalletRemoval() }, .action(Language.getWord(withID: "forceclose")) { self.forceCloseChannel() }])
                     }
                 }
                 return
@@ -242,7 +266,7 @@ extension CoreViewController {
                     self.showAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.action(Language.getWord(withID: "tryagain")) { self.startWalletInBackground() }])
                 } else {
                     self.fullViewCover.alpha = 0
-                    self.showAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    self.showRemovalAlert(title: Language.getWord(withID: "restorewallet"), message: Language.getWord(withID: "stillclosing"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                 }
             }
         }
@@ -282,7 +306,7 @@ extension CoreViewController {
                     if !self.removingWalletForIncorrectPin {
                         self.genericSpinner.stopAnimating()
                         self.fullViewCover.alpha = 0
-                        self.showAlert(title: Language.getWord(withID: "closechannel"), message: Language.getWord(withID: "forceclose3"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                        self.showRemovalAlert(title: Language.getWord(withID: "closechannel"), message: Language.getWord(withID: "forceclose3"), buttons: [.dismiss(Language.getWord(withID: "okay")) { self.giveUpWalletRemoval() }])
                     }
                 }
                 return
@@ -296,13 +320,16 @@ extension CoreViewController {
                 self.didCloseChannel()
                 self.genericSpinner.stopAnimating()
                 self.fullViewCover.alpha = 0
-                self.showAlert(title: Language.getWord(withID: "forceclose"), message: Language.getWord(withID: "forceclose4"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                self.showRemovalAlert(title: Language.getWord(withID: "forceclose"), message: Language.getWord(withID: "forceclose4"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             }
         }
     }
     
     func performWalletReset() {
+        self.walletIsBeingRemoved = true
         self.hideSettings()
+        self.fullViewCover.alpha = 0.8
+        self.genericSpinner.startAnimating()
         
         // Stop background sync timer.
         self.walletSync?.stop()
@@ -316,40 +343,51 @@ extension CoreViewController {
         
         // Remove wallet from device and remove corresponding cached data.
         DispatchQueue.global(qos: .userInitiated).async {
-            var cleanupSucceeded = false
-            do {
-                Log.info("Starting wallet reset cleanup")
-                
-                // Always try to stop the node first if it exists
-                if BitcoinManager.shared.ldkNode != nil {
+            Log.info("Starting wallet reset cleanup")
+            
+            // No node starts from here, and the running one stops, so no channel can open after the check below.
+            let removalClaimed = BitcoinManager.shared.claimWalletRemoval()
+            if removalClaimed, BitcoinManager.shared.ldkNode != nil {
+                do {
                     try BitcoinManager.shared.stop()
                     Log.info("Lightning node stopped successfully")
+                } catch {
+                    Log.info("Error stopping the node: \(error.localizedDescription)")
+                    SentryManager.capture(error, context: "ResetApp row 269")
                 }
-                
-                // Always clean up documents directory
-                try BitcoinManager.shared.deleteDocuments()
-                Log.info("Documents directory cleaned successfully")
-                
-                // Reset node state to clear all references
-                BitcoinManager.shared.resetNodeState()
-                Log.info("Node state reset completed")
-                
-                cleanupSucceeded = true
-            } catch {
-                Log.info("Error during cleanup: \(error.localizedDescription)")
-                SentryManager.capture(error, context: "ResetApp row 269")
-                
-                // Even if everything fails, try to clean up documents (and state).
+            }
+            
+            var cleanupSucceeded = false
+            let removalBlocked = !removalClaimed || !BitcoinManager.shared.channelsFullyClosedAndSwept()
+            if !removalBlocked {
                 do {
-                    Log.info("Attempting final fallback document cleanup")
+                    // Always clean up documents directory
                     try BitcoinManager.shared.deleteDocuments()
+                    Log.info("Documents directory cleaned successfully")
+                    
+                    // Reset node state to clear all references
                     BitcoinManager.shared.resetNodeState()
-                    Log.info("Final fallback document cleanup successful")
+                    Log.info("Node state reset completed")
+                    
                     cleanupSucceeded = true
                 } catch {
-                    Log.info("Final fallback document cleanup failed: \(error.localizedDescription)")
-                    SentryManager.capture(error, context: "ResetApp row 282")
+                    Log.info("Error during cleanup: \(error.localizedDescription)")
+                    SentryManager.capture(error, context: "ResetApp row 269")
+                    
+                    // Even if everything fails, try to clean up documents (and state).
+                    do {
+                        Log.info("Attempting final fallback document cleanup")
+                        try BitcoinManager.shared.deleteDocuments()
+                        BitcoinManager.shared.resetNodeState()
+                        Log.info("Final fallback document cleanup successful")
+                        cleanupSucceeded = true
+                    } catch {
+                        Log.info("Final fallback document cleanup failed: \(error.localizedDescription)")
+                        SentryManager.capture(error, context: "ResetApp row 282")
+                    }
                 }
+            } else {
+                Log.info("A node start was in flight, or a channel or channel funds appeared — nothing removed.")
             }
             
             guard cleanupSucceeded else {
@@ -360,19 +398,48 @@ extension CoreViewController {
                     // than leaving the app half-reset for the rest of the session.
                     self.resettingPin = wasResettingPin
                     self.removingWalletForIncorrectPin = wasRemovingWalletForIncorrectPin
-                    self.genericSpinner.stopAnimating()
-                    self.fullViewCover.alpha = 0
-                    self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "removalfailed"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    self.walletIsBeingRemoved = false
+                    if removalClaimed {
+                        BitcoinManager.shared.endWalletRemoval()
+                    }
+                    
+                    // A locked-out or Forgot PIN removal carries on once the wallet has synced again, while the spinner runs, but not twice in a row.
+                    let removalCarriesOn = removalBlocked && (wasResettingPin || wasRemovingWalletForIncorrectPin) && !self.removalCarriedOnAfterBlock
+                    self.removalCarriedOnAfterBlock = removalCarriesOn
+                    if !removalCarriesOn {
+                        self.genericSpinner.stopAnimating()
+                        self.fullViewCover.alpha = 0
+                        self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "removalfailed"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+                    }
+                    
+                    if removalBlocked {
+                        // Bring back the node the reset stopped.
+                        self.walletHasSynced = false
+                        self.startWallet()
+                    }
                 }
                 return
             }
             
             // Relaunch the create-wallet flow on main.
             DispatchQueue.main.async {
+                self.removalCarriedOnAfterBlock = false
                 // Node stopped and files removed, so the seed can go now, last, which completes the removal.
                 self.forgetWallet()
+                BitcoinManager.shared.endWalletRemoval()
                 self.userHasSignedIn = false
                 self.walletHasSynced = false
+                self.loadingMessageAfterSignIn = nil
+                self.deferredPresentation = nil
+                self.deferredPayoutChoice = nil
+                self.resultAlertsInLine.removeAll()
+                self.transactionScreensWaiting.removeAll()
+                self.lightningNotification = nil
+                self.isHandlingPayout = false
+                self.incomingPaymentIsWaiting = false
+                self.pendingNotificationId = nil
+                self.pendingSuggestedSwapAmount = 0
+                self.walletIsBeingRemoved = false
                 
                 // Hide signup view and launch create wallet flow.
                 Log.info("ResetApp - Launching signup after cleanup")
