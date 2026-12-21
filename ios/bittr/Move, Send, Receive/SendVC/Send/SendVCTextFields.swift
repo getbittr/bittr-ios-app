@@ -38,7 +38,8 @@ extension SendViewController {
             let enteredText = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             
             // Check if we can parse entered text successfully.
-            guard enteredText.parsedPaymentCode().isRecognized else {
+            let paymentCode = enteredText.parsedPaymentCode()
+            guard paymentCode.isRecognized else {
                 // Move to Amount field.
                 self.amountTextField.becomeFirstResponder()
                 return true
@@ -49,6 +50,11 @@ extension SendViewController {
                 self.pasteCode(enteredText)
             } else {
                 self.view.endEditing(true)
+                // An LNURL from another app, or one whose request failed.
+                if let lnurl = paymentCode.lnurl, self.pendingLNURLCallback == nil, self.pendingWithdrawCallback == nil {
+                    self.handleLNURL(code: lnurl)
+                    return true
+                }
             }
             let handledCode = self.toTextField.text ?? ""
             let handledInvoice = handledCode.bolt11Invoice()

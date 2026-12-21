@@ -280,7 +280,12 @@ class SendController(
             return false
         }
         if (destination == Destination.Unrecognised) return true
-        if (toTextIsTyped) onDestination(destination, entered, LnurlSource.ManualEntry)
+        if (toTextIsTyped) {
+            onDestination(destination, entered, LnurlSource.ManualEntry)
+        } else if (destination is Destination.Lnurl && pendingPay == null && !_state.value.lnurlLoading) {
+            handleLnurl(entered, destination, LnurlSource.ManualEntry)
+            return false
+        }
         return when (val handled = DestinationParser.parse(_state.value.toText, source.network)) {
             is Destination.Lightning -> if (handled.amountSats != null) {
                 checkLightning()

@@ -310,6 +310,25 @@ class SendControllerTest {
     }
 
     @Test
+    fun `Return requests an LNURL again after its request failed`() = runTest {
+        val source = FakeSource(lightningBalance = 10_000, responses = mapOf(wellKnown to payRequest(min = 1_000, max = 1_000_000_000)))
+        source.failOnce += wellKnown
+        val controller = SendController(source, this)
+        controller.onPaste(lightningAddress)
+        advanceUntilIdle()
+        controller.onAlertButton(0)
+
+        assertEquals(false, controller.onToReturn())
+        advanceUntilIdle()
+        assertEquals(listOf(wellKnown, wellKnown), source.fetched)
+        assertEquals(1, controller.state.value.focusAmountRequests)
+
+        controller.onToReturn()
+        advanceUntilIdle()
+        assertEquals("a request waiting for its amount isn't fetched again", listOf(wellKnown, wellKnown), source.fetched)
+    }
+
+    @Test
     fun `a service that answers HTML offers try again, which fetches it again`() = runTest {
         val source = FakeSource(lightningBalance = 10_000, responses = mapOf(wellKnown to payRequest(min = 1_000, max = 1_000_000_000)))
         source.htmlOnce += wellKnown
