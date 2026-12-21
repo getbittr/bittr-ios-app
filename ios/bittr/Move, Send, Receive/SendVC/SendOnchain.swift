@@ -270,7 +270,7 @@ extension ConfirmSendViewController {
                 
                 if let payment = payment {
                     Log.info("Transaction is available. Launch TransactionVC.")
-                    self.afterSendSettles {
+                    self.afterDismissalsEnd {
                         if !self.sendIsClosed {
                             self.sendVC?.addNewPaymentToTable(thisPayment: payment)
                         } else if !self.showTransactionOverHome(payment) {

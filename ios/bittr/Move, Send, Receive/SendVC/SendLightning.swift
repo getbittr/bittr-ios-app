@@ -164,7 +164,7 @@ extension UIViewController {
         guard let confirmSendVC = self as? ConfirmSendViewController else {
             return self.showAlert(id: id, title: title, message: message, buttons: buttons)
         }
-        confirmSendVC.afterSendSettles {
+        confirmSendVC.afterDismissalsEnd {
             if let presenter = confirmSendVC.resultPresenter {
                 presenter.showAlert(id: id, title: title, message: message, buttons: buttons)
             } else if let coreVC = confirmSendVC.coreVC {
@@ -214,7 +214,7 @@ extension UIViewController {
                             self.showResultAlert(title: Language.getWord(withID: "bittrpeer"), message: Language.getWord(withID: "bittrpeer3"), buttons: [.dismiss(Language.getWord(withID: "close"))] + connect)
                         }
                         if let confirmSendVC {
-                            confirmSendVC.afterSendSettles(showNotConnected)
+                            confirmSendVC.afterDismissalsEnd(showNotConnected)
                         } else {
                             showNotConnected()
                         }

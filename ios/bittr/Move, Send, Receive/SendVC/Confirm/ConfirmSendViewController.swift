@@ -101,16 +101,22 @@ class ConfirmSendViewController: UIViewController {
     
     var resultPresenter:UIViewController? {
         guard self.sendIsClosed else { return self }
-        guard self.coreVC?.userHasSignedIn == true, var topVC:UIViewController = self.coreVC else { return nil }
+        guard self.coreVC?.userHasSignedIn == true else { return nil }
+        return self.topPresentedVC
+    }
+    
+    private var topPresentedVC:UIViewController? {
+        guard var topVC:UIViewController = self.coreVC else { return nil }
         while let presentedVC = topVC.presentedViewController { topVC = presentedVC }
         return topVC
     }
     
-    // A result that arrives while Send slides away waits until it has gone.
-    func afterSendSettles(_ show: @escaping () -> Void) {
-        guard let sendVC = self.sendVC, sendVC.isBeingDismissed, let coordinator = sendVC.transitionCoordinator else { return show() }
-        // A turn later, so UIKit has finished the dismissal before Send is checked.
-        let queued = coordinator.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async(execute: show) }
+    // A result that arrives while Send or the screen on top slides away waits until it has gone.
+    func afterDismissalsEnd(_ show: @escaping () -> Void) {
+        let closingVC = [self.sendVC, self.topPresentedVC].compactMap { $0 }.first { $0.isBeingDismissed }
+        guard let coordinator = closingVC?.transitionCoordinator else { return show() }
+        // A turn later, so UIKit has finished the dismissal before the screens are checked again.
+        let queued = coordinator.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async { self.afterDismissalsEnd(show) } }
         if !queued { show() }
     }
     
