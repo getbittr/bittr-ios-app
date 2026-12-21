@@ -173,6 +173,9 @@ class SendController(
     private val _effects = Channel<SendEffect>(Channel.BUFFERED)
     val effects: Flow<SendEffect> = _effects.receiveAsFlow()
 
+    // Told while a payment runs, also when the screen is out of composition.
+    var onSendingChange: (Boolean) -> Unit = {}
+
     private var maxSendableOnchainSats: Long? = null
     private var didTapAvailable = false
 
@@ -822,6 +825,7 @@ class SendController(
     private fun performOnchain() {
         val confirm = _state.value.confirm ?: return
         if (confirm.sending) return
+        onSendingChange(true)
         setSending(true)
         scope.launch {
             val result = source.sendOnchain(
@@ -843,11 +847,12 @@ class SendController(
                 return@launch
             }
             finishSend(txId)
-        }
+        }.invokeOnCompletion { onSendingChange(false) }
     }
 
     /** `performLightningPayment`. */
     private fun payLightning(confirm: ConfirmState) {
+        onSendingChange(true)
         setSending(true)
         scope.launch {
             val result = source.payInvoice(confirm.addressOrInvoice, if (confirm.invoiceHasAmount) null else confirm.amountSats)
@@ -865,7 +870,7 @@ class SendController(
                 return@launch
             }
             finishSend(paymentId, note)
-        }
+        }.invokeOnCompletion { onSendingChange(false) }
     }
 
     /**

@@ -4,6 +4,9 @@ import com.bittr.android.core.common.destination.BitcoinNetwork
 import com.bittr.android.core.common.destination.Destination
 import com.bittr.android.core.lnurl.LnurlSource
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -642,6 +645,38 @@ class SendControllerTest {
         assertNull(controller.state.value.confirm)
         assertEquals(SendMath.availableLabel(20_000), controller.state.value.available)
         updates.close()
+    }
+
+    @Test
+    fun `a payment is reported as being sent until it ends`() = runTest {
+        val reports = mutableListOf<Boolean>()
+        val source = FakeSource(lightningBalance = 10_000)
+        source.payment = Result.failure(LightningPaymentFailedException())
+        val controller = SendController(source, this)
+        controller.onSendingChange = { reports += it }
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+
+        controller.onConfirm()
+        assertEquals(listOf(true), reports)
+        advanceUntilIdle()
+        assertEquals(listOf(true, false), reports)
+    }
+
+    @Test
+    fun `a payment cut off by closing Send is no longer reported as being sent`() = runTest {
+        val reports = mutableListOf<Boolean>()
+        val sendScope = CoroutineScope(coroutineContext + Job())
+        val controller = SendController(FakeSource(lightningBalance = 10_000), sendScope)
+        controller.onSendingChange = { reports += it }
+        controller.onPaste(invoice150Sats)
+        controller.onNext()
+        advanceUntilIdle()
+
+        controller.onConfirm()
+        sendScope.cancel()
+        assertEquals(listOf(true, false), reports)
     }
 
     @Test
