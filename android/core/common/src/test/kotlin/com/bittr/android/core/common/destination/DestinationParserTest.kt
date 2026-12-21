@@ -188,6 +188,12 @@ class DestinationParserTest {
     }
 
     @Test
+    fun `a lightning link with a double slash is read too`() {
+        assertEquals(Destination.Lightning(invoice150Sats, 150L), DestinationParser.parse("lightning://$invoice150Sats", network))
+        assertEquals(Destination.Unrecognised, DestinationParser.parse("//$invoice150Sats", network))
+    }
+
+    @Test
     fun `percent-encoded values are decoded`() {
         assertEquals(
             Destination.Lightning(invoice150Sats, 150L, Destination.OnChain(regtestP2wpkh, 150_000L)),

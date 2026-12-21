@@ -44,7 +44,8 @@ object DestinationParser {
 
         // The in-app browser hands over `lnurl:` links too.
         val scheme = LIGHTNING_SCHEMES.firstOrNull { code.startsWith(it, ignoreCase = true) }.orEmpty()
-        val single = code.substring(scheme.length)
+        // A `lightning://` link has the same code after the slashes.
+        val single = code.substring(scheme.length).let { if (scheme.isEmpty()) it else it.removePrefix("//") }
         Bolt11.parse(single, network)?.let { return Destination.Lightning(it.invoice, it.amountSats) }
         Lnurl.parse(single)?.let { return Destination.Lnurl(it.raw, it.target) }
         lnurlInWebLink(code)?.let { return it }

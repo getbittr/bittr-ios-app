@@ -123,7 +123,14 @@ extension SendViewController {
         }
         
         // Set fields
-        self.fillInAmount("\(satoshisAmount)")
+        let enteredAmount = self.amountTextField.text ?? ""
+        if enteredAmount != self.filledInAmount, self.getSatoshisFrom(enteredAmount: enteredAmount) == satoshisAmount {
+            // A typed amount stays the user's own.
+            self.amountTextField.text = "\(satoshisAmount)"
+            self.filledInAmount = nil
+        } else {
+            self.fillInAmount("\(satoshisAmount)")
+        }
         self.btcLabel.text = "Sats"
         self.selectedCurrency = .satoshis
         

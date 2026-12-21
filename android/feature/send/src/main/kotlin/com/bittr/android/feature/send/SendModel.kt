@@ -86,4 +86,11 @@ internal object SendMath {
 
     /** A Lightning address or an LNURL — `isValidEmail() || hasPrefix("lnurl")`. */
     fun isLnurl(text: String): Boolean = EMAIL.matches(text) || text.lowercase().startsWith("lnurl")
+
+    // What an edit put where the selection was, or nothing if the rest of the field changed too.
+    fun insertedText(earlier: String, selectionStart: Int, selectionEnd: Int, text: String, cursor: Int): String {
+        if (cursor < selectionStart || cursor > text.length) return ""
+        val restIsUnchanged = text.take(selectionStart) == earlier.take(selectionStart) && text.drop(cursor) == earlier.drop(selectionEnd)
+        return if (restIsUnchanged) text.substring(selectionStart, cursor) else ""
+    }
 }

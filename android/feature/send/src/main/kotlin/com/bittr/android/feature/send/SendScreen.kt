@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -56,7 +57,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.bittr.android.core.common.TestID
@@ -124,6 +127,8 @@ fun SendRoute(
     onSwapAndPayInvoice: (invoice: String, amountSats: Long) -> Unit = { _, _ -> },
     onSwapAndPayAddress: (address: String, amountSats: Long) -> Unit = { _, _ -> },
     lnurlRequest: SendLnurlRequest? = null,
+    paymentLink: String? = null,
+    onSendingChange: (Boolean) -> Unit = {},
 ) {
     // Kept on the sheet's back-stack entry, not this composition — see [rememberRetained].
     val controller = rememberRetained("send") { scope -> SendController(source, scope) }
@@ -152,6 +157,9 @@ fun SendRoute(
     LaunchedEffect(lnurlRequest) {
         if (lnurlRequest != null) controller.onLnurl(lnurlRequest.raw, lnurlRequest.source)
     }
+    LaunchedEffect(paymentLink) {
+        if (paymentLink != null) controller.onPaymentLink(paymentLink)
+    }
 
     val closing = LocalSheetIsClosing.current
     LaunchedEffect(closing) {
@@ -159,6 +167,7 @@ fun SendRoute(
     }
 
     val state by controller.state.collectAsState()
+    SideEffect { controller.onSendingChange = onSendingChange }
     SendScreen(state, controller, onDown, onOpenScanner, modifier)
 }
 
@@ -397,7 +406,7 @@ private fun ColumnScope.SendPage(
     Entry(
         value = state.toText,
         placeholder = state.toPlaceholder,
-        onValueChange = controller::onToChange,
+        onValueChange = { text, inserted -> if (controller.onToChange(text, inserted)) clearFocus() },
         keyboardType = KeyboardType.Uri,
         imeAction = ImeAction.Next,
         onIme = { if (controller.onToReturn()) amountFocus.requestFocus() else clearFocus() },
@@ -411,7 +420,7 @@ private fun ColumnScope.SendPage(
         Entry(
             value = state.amountText,
             placeholder = SendStrings.ENTER_AMOUNT,
-            onValueChange = controller::onAmountChange,
+            onValueChange = { text, _ -> controller.onAmountChange(text) },
             keyboardType = if (state.currency == AmountCurrency.Satoshis) KeyboardType.Number else KeyboardType.Decimal,
             imeAction = ImeAction.Done,
             onIme = {
@@ -844,7 +853,7 @@ private fun NextButton(loading: Boolean, onClick: () -> Unit) {
 private fun Entry(
     value: String,
     placeholder: String,
-    onValueChange: (String) -> Unit,
+    onValueChange: (text: String, inserted: String) -> Unit,
     keyboardType: KeyboardType,
     imeAction: ImeAction,
     onIme: () -> Unit,
@@ -854,6 +863,8 @@ private fun Entry(
 ) {
     val colors = BittrTheme.colors
     var focused by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     // Not being edited, a long address or invoice shows its two ends on one line rather than
     // clipping mid-string at the field's edge (review, pass 3). The field underneath keeps the
     // whole value, and its test id, for editing and for the flows.
@@ -890,8 +901,13 @@ private fun Entry(
             )
         }
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = shown,
+            onValueChange = { changed ->
+                field = changed
+                if (changed.text != shown.text) {
+                    onValueChange(changed.text, SendMath.insertedText(shown.text, shown.selection.min, shown.selection.max, changed.text, changed.selection.min))
+                }
+            },
             singleLine = true,
             textStyle = style.copy(
                 color = if (idleText) Color.Transparent else MaterialTheme.colorScheme.onSurface,
