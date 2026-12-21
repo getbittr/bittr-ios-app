@@ -119,6 +119,8 @@ extension CoreViewController {
                     self.performWalletReset()
                 } else {
                     // Remove wallet.
+                    self.genericSpinner.stopAnimating()
+                    self.fullViewCover.alpha = 0
                     self.showRemovalAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "restorewallet2"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "remove")) { self.walletRestoreAlert() }])
                 }
             }
