@@ -37,11 +37,11 @@ extension CoreViewController {
         if !self.userHasSignedIn {
             Log.info("User hasn't signed in yet, store notification for later.")
             self.showAlert(id: TestID.Alert.paymentRequest, title: Language.getWord(withID: "paymentrequest"), message: Language.getWord(withID: "paymentrequest2").replacingOccurrences(of: "<amount>", with: String(notification.amountMsat!/1000).addSpaces()), buttons: [.dismiss(Language.getWord(withID: "okay"))])
-        } else if !self.walletHasSynced {
-            Log.info("Wallet hasn't synced yet.")
+        } else if BitcoinManager.shared.status()?.isRunning != true {
+            Log.info("Node hasn't started yet.")
             self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
         } else {
-            // App is unlocked and synced.
+            // App is unlocked and the node is running.
             let wasAnnounced = wasAlreadyWaiting || notification.wasNotified
             if wasAnnounced { self.hideLoading() }
             

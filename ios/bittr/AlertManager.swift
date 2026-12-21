@@ -762,6 +762,13 @@ extension CoreViewController {
         return coreOverlaysArriving == 0 && self.view.liveAlertOverlay == nil && !loadingIsUp
     }
     
+    func syncingCardIsUp() -> Bool {
+        return self.view.subviews.contains { overlay in
+            guard let overlay = overlay as? LoadingOverlayView, !overlay.isDismissing else { return false }
+            return overlay.messageLabel?.text == Language.getWord(withID: "syncingwallet3")
+        }
+    }
+    
     // Slides the loading overlay down, and brings it back once the user has signed in.
     func holdLoadingUntilSignIn() {
         DispatchQueue.main.async {

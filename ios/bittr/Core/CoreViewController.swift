@@ -36,6 +36,7 @@ class CoreViewController: UIViewController {
     var removalCarriedOnAfterBlock = false
     var walletIsBeingRemoved = false
     var isContinuingStartWallet = false
+    var isConnectingToPeer = false // The start's peer connection attempt is still running.
     
     // Client details (bittrWallet now lives on BitcoinManager.shared)
     var walletSync:BackgroundSync?

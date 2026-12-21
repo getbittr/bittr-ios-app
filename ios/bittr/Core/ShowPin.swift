@@ -16,7 +16,7 @@ extension CoreViewController {
     @objc func appDidBecomeActive() {
         self.hidePrivacyCover()
         
-        if self.incomingPaymentIsWaiting, self.userHasSignedIn, self.walletHasSynced {
+        if self.incomingPaymentIsWaiting, self.userHasSignedIn, BitcoinManager.shared.status()?.isRunning == true {
             self.handleHTLCNotification()
         }
     }
@@ -232,7 +232,8 @@ extension CoreViewController {
         self.hidePinAndSignup {
             self.pinContainerView.alpha = 0
             
-            if !self.walletHasSynced, self.lightningNotification != nil || self.incomingPaymentIsWaiting || self.needsToHandleURI() {
+            if self.handleHeldReceives() { return }
+            if !self.walletHasSynced, self.showsNoAlertOrLoading(), self.lightningNotification != nil || self.incomingPaymentIsWaiting || self.needsToHandleURI() {
                 // A notification will be handled after syncing the wallet.
                 self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
             }

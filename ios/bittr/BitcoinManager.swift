@@ -46,6 +46,7 @@ class BitcoinManager {
     
     // Event listener
     private var eventListener: Task<Void, Never>?
+    private var eventListenerNode: LDKNode.Node?
     
     // Shared
     class var shared: BitcoinManager {
@@ -708,8 +709,12 @@ class BitcoinManager {
     }
     
     func listenForEvents() {
-    
+        
+        // Restarting a listener that holds an event would drop the next one.
+        if self.eventListener != nil, self.eventListenerNode === self.ldkNode { return }
+        
         self.eventListener?.cancel()
+        self.eventListenerNode = self.ldkNode
         self.eventListener = Task { [weak self] in
             guard let self else { return }
             
@@ -734,6 +739,7 @@ class BitcoinManager {
     func cancelEventListener() {
         self.eventListener?.cancel()
         self.eventListener = nil
+        self.eventListenerNode = nil
     }
     
     func closeChannel(userChannelId: ChannelId, counterPartyNodeId:PublicKey) throws {
