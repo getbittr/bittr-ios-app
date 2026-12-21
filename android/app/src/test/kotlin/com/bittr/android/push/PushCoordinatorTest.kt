@@ -124,6 +124,7 @@ class PushCoordinatorTest {
     }
 
     private val answered = mutableListOf<PushEnvelope.LightningAddress>()
+    private val cardsWhileAnswering = mutableListOf<String?>()
     private var answerSucceeds = true
 
     private var swapScreenOpen = false
@@ -210,6 +211,7 @@ class PushCoordinatorTest {
         swapHandler = swapHandler,
         lnurlHandler = LnurlPushHandler { push ->
             answered += push
+            cardsWhileAnswering += coordinator.uiState.value.loading?.message
             answerSucceeds
         },
         payoutSwap = PayoutSwapLauncher { notificationId, _ -> swapsStarted += notificationId; swapStarts },
@@ -235,7 +237,7 @@ class PushCoordinatorTest {
     )
 
     @Test
-    fun `a lightning-address push while locked asks to sign in, then asks again after the first sync`() {
+    fun `a lightning-address push while locked asks to sign in, and is answered after the first sync`() {
         coordinator.receive(addressPush)
         val signIn = state.alert!!
         assertEquals(TestID.Alert.paymentRequest, signIn.testTag)
@@ -245,34 +247,45 @@ class PushCoordinatorTest {
         assertTrue(answered.isEmpty())
 
         unlockAndSync()
-        assertEquals("signing in is not the consent", listOf(PushStrings.CANCEL, PushStrings.HANDLE_NOW), state.alert?.buttons?.map { it.label })
-        coordinator.onAlertButton(state.alert!!.buttons[1])
         assertEquals(listOf(addressPush), answered)
+        assertEquals("the sign-in alert announced it", listOf(PushStrings.GENERATING_INVOICE), cardsWhileAnswering)
         assertEquals(PushUiState(), state)
     }
 
     @Test
-    fun `a lightning-address push while open asks, and a failed answer says so`() {
-        unlockAndSync()
-        answerSucceeds = false
+    fun `a lightning-address push held for the sync is answered with its card`() {
+        walletState.value = WalletState.Ready
         coordinator.receive(addressPush)
-        val ask = state.alert!!
-        assertEquals(listOf(PushStrings.CANCEL, PushStrings.HANDLE_NOW), ask.buttons.map { it.label })
+        assertEquals(TestID.Loading.syncingWallet, state.loading?.testTag)
+        assertTrue(answered.isEmpty())
 
-        coordinator.onAlertButton(ask.buttons[1])
+        overview.value = overview.value.copy(hasSynced = true)
         assertEquals(listOf(addressPush), answered)
-        assertEquals(TestID.Alert.paymentRequestFailed, state.alert?.testTag)
-        assertNull(state.loading)
+        assertEquals(listOf(PushStrings.GENERATING_INVOICE), cardsWhileAnswering)
+        assertEquals(PushUiState(), state)
     }
 
     @Test
-    fun `cancelling a lightning-address push forgets it`() {
+    fun `a lightning-address push while open is answered without asking or a card`() {
         unlockAndSync()
         coordinator.receive(addressPush)
-        coordinator.onAlertButton(state.alert!!.buttons[0])
+        assertEquals(listOf(addressPush), answered)
+        assertEquals(listOf<String?>(null), cardsWhileAnswering)
+        assertEquals(PushUiState(), state)
+
         walletState.value = WalletState.Locked
         unlockAndSync()
-        assertTrue(answered.isEmpty())
+        assertEquals("answered once", listOf(addressPush), answered)
+    }
+
+    @Test
+    fun `a failed answer to a lightning-address push says so`() {
+        unlockAndSync()
+        answerSucceeds = false
+        coordinator.receive(addressPush)
+        assertEquals(listOf(addressPush), answered)
+        assertEquals(TestID.Alert.paymentRequestFailed, state.alert?.testTag)
+        assertNull(state.loading)
     }
 
     private val state: PushUiState get() = coordinator.uiState.value
@@ -1206,7 +1219,7 @@ class PushCoordinatorTest {
     }
 
     @Test
-    fun `a Lightning address request asked after the sync takes the syncing card down`() {
+    fun `a Lightning address request answered after the sync takes the syncing card down`() {
         coordinator.receive(addressPush)
         closeAlert()
         walletState.value = WalletState.Ready
@@ -1214,7 +1227,6 @@ class PushCoordinatorTest {
 
         overview.value = overview.value.copy(hasSynced = true)
         assertNull(state.loading)
-        closeAlert()
         coordinator.receive(PushEnvelope.LightningPayout("n1", 1_000))
         assertEquals(TestID.Alert.payout, state.alert?.testTag)
     }

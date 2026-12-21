@@ -7,11 +7,11 @@
 # time_sent, username, endpoint). handleLightningAddressNotification behaves
 # differently depending on state:
 #   - locked (!userHasSignedIn): shows a "Payment Request — please sign in" alert
-#     and stores the notification (wasNotified = true) for later.
-#   - after unlock: finalizeSync re-invokes the handler; because wasNotified is
-#     set it goes straight to handleLightningAddressNotificationImmediately,
-#     which generates a Lightning invoice for the requested amount and POSTs it
-#     back to the notification's endpoint.
+#     and stores the notification for later.
+#   - after unlock: once the wallet has synced the handler runs again and goes
+#     straight to handleLightningAddressNotificationImmediately, which generates
+#     a Lightning invoice for the requested amount and POSTs it back to the
+#     notification's endpoint.
 #
 # This flow fires the notification on the PIN screen, asserts the "please sign
 # in" alert, unlocks, and asserts the deferred processing runs. There is no e2e
@@ -110,8 +110,8 @@ appId: ${APP_ID}
     id: "alert.button.0"
 
 # Unlock. On sign-in the stored notification is re-processed once the wallet
-# syncs, and asks first: Cancel or Handle now. Handle now generates an invoice
-# and POSTs it to endpoint.
+# syncs: it is answered without asking again, by generating an invoice and
+# POSTing it to endpoint.
 - runFlow: ../helpers/unlock.yaml
 
 # On sign-in, because a notification is waiting (lightningNotification != nil),
@@ -125,16 +125,6 @@ appId: ${APP_ID}
     optional: true
 - takeScreenshot: shared/docs/screenshots/notification_lnurl/03_syncing
 
-# Signing in is not the consent: the request asks again once synced. Only the
-# Cancel / Handle now alert has a second button (the sign-in alert has one).
-- extendedWaitUntil:
-    visible:
-      id: "alert.button.1"
-    timeout: 60000
-- tapOn:
-    id: "alert.button.1"
-
-# Handle now generates the invoice and POSTs it.
 # With no reachable endpoint the POST fails and the deferred processing surfaces
 # the "Payment Request Failed" alert — proving the notification survived the lock
 # and was re-processed on unlock. Wait it out (covers the post-unlock sync), then

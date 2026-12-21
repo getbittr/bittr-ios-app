@@ -652,7 +652,7 @@ class PushCoordinator(
 
     /**
      * Someone is paying the user's Lightning address. Locked: ask them to sign in and keep the push.
-     * Syncing: wait. Synced: ask [Cancel, Handle now]. The invoice is made and posted by [lnurlHandler].
+     * Syncing: wait. Synced: answer at once. The invoice is made and posted by [lnurlHandler].
      */
     private fun handleLightningAddress(push: WaitingPush, request: PushEnvelope.LightningAddress) {
         val handler = lnurlHandler
@@ -661,31 +661,27 @@ class PushCoordinator(
             log("Lightning-address push not handled: ${if (handler == null) "no handler bound" else "no amount"}.")
             return
         }
+        // The sign-in alert or the syncing card announced a request that was already held.
+        val wasAnnounced = pending?.id == push.id
         pending = push
         val amount = PushStrings.PAYMENT_REQUEST_SIGN_IN.replace("<amount>", PushStrings.groupedSats(amountMsats))
         if (signedIn && synced) hideSyncingCard()
         when {
             !signedIn -> alert(TestID.Alert.paymentRequest, PushStrings.PAYMENT_REQUEST, amount, okay())
             !synced -> showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
-            else -> alert(
-                TestID.Alert.paymentRequest,
-                PushStrings.PAYMENT_REQUEST,
-                PushStrings.PAYMENT_REQUEST_HANDLE_NOW.replace("<amount>", PushStrings.groupedSats(amountMsats)),
-                PushAlertButton(PushStrings.CANCEL, dismisses = true) { pending = null },
-                PushAlertButton(PushStrings.HANDLE_NOW, dismisses = false) { answerLightningAddress(request, handler) },
-            )
+            else -> answerLightningAddress(request, handler, quietly = !wasAnnounced)
         }
     }
 
-    private fun answerLightningAddress(push: PushEnvelope.LightningAddress, handler: LnurlPushHandler) {
-        showLoading(null, PushStrings.GENERATING_INVOICE)
+    private fun answerLightningAddress(push: PushEnvelope.LightningAddress, handler: LnurlPushHandler, quietly: Boolean) {
+        if (!quietly) showLoading(null, PushStrings.GENERATING_INVOICE)
         pending = null
         scope.launch {
             val answered = withContext(io) { runCatching { handler.answer(push) }.getOrDefault(false) }
             if (!answered) {
                 alert(TestID.Alert.paymentRequestFailed, PushStrings.PAYMENT_REQUEST_FAILED, PushStrings.PAYMENT_REQUEST_FAILED_2, okay())
             }
-            hideLoading()
+            if (!quietly) hideLoading()
         }
     }
 

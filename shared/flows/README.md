@@ -58,7 +58,7 @@ shared/flows/
     notification_lnurl.yaml  Fires a `.lnUrl`
                           (`lightning_address_notification`) push on the PIN
                           screen → the "Payment Request — please sign in" alert,
-                          unlocks, taps Handle now when the request asks again,
+                          unlocks,
                           and asserts it is processed (generate invoice → POST) and fails gracefully
                           ("Payment Request Failed") since no e2e endpoint accepts
                           the invoice. Metadata is gathered from the e2e Lightning

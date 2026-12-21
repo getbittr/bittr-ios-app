@@ -48,18 +48,14 @@ class LightningAddressPush(
         /** Signed in, not synced: `loading.syncingWallet`; handle it again after `finalizeSync`. */
         WaitForSync,
 
-        /** Synced, the push arrived while the app was open: `paymentrequest3` [Cancel, Handle now]. */
-        AskHandleNow,
-
-        /** Synced, and the user already agreed by signing in after [AskToSignIn]: handle it now. */
+        /** Synced: handle it now, without asking. */
         HandleNow,
     }
 
-    fun step(signedIn: Boolean, synced: Boolean, wasNotified: Boolean): Step = when {
+    fun step(signedIn: Boolean, synced: Boolean): Step = when {
         !signedIn -> Step.AskToSignIn
         !synced -> Step.WaitForSync
-        wasNotified -> Step.HandleNow
-        else -> Step.AskHandleNow
+        else -> Step.HandleNow
     }
 
     /** The push, or null when a field is missing — iOS's `guard let` drops it silently. */
@@ -113,9 +109,6 @@ class LightningAddressPush(
 object LightningAddressPushCopy {
     const val TITLE = "Payment Request"
     const val SIGN_IN = "Someone wants to pay you <b><amount> satoshis</b>! Please sign in to accept the payment."
-    const val HANDLE_NOW_MESSAGE =
-        "Someone wants to pay you <b><amount> satoshis</b>! Accept now or try again later in Device Details."
-    const val HANDLE_NOW = "Handle now"
     const val GENERATING_INVOICE = "Generating invoice"
     const val FAILED_TITLE = "Payment Request Failed"
     const val FAILED =

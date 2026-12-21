@@ -70,9 +70,8 @@ Incoming LNURL push (`Notifications/NotificationManager.swift:354–380`, `Handl
 `endpoint`; dedupe repeats within 10 s. Missing field → drop. Locked → `wasNotified = true` + `alert.paymentRequest`
 `paymentrequest` "Payment Request" / `paymentrequest2` "Someone wants to pay you <b><amount> satoshis</b>! Please
 sign in to accept the payment." [Okay]. Signed in, not synced → `loading.syncingWallet` (`syncingwallet3` "syncing
-wallet"); `finalizeSync` re-invokes. Synced, `!wasNotified` → `paymentrequest3` "Someone wants to pay you <b><amount>
-satoshis</b>! Accept now or try again later in Device Details." [Cancel, `handlenow` "Handle now"]. Synced,
-`wasNotified` → immediately: loading `generatinginvoice` "Generating invoice"; `descriptionHash =
+wallet"); `finalizeSync` re-invokes. Synced → immediately, without asking: loading `generatinginvoice` "Generating
+invoice" unless nothing announced the request; `descriptionHash =
 hex(SHA256(utf8(metadata)))`; `receivePaymentWithHash(amountMsat, descriptionHash, 3600)`; `POST endpoint` JSON
 `{invoice, amount_msats, description_hash, time_sent, username}`; success no alert; failure →
 `alert.paymentRequestFailed` `paymentrequestfailed` "Payment Request Failed" / `paymentrequestfailed2` "We couldn't

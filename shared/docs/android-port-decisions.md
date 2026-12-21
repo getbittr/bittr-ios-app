@@ -152,10 +152,11 @@ Full log: `android/docs/port-specs/notifications-decisions.md`. The two that nee
     the suggested amount**, as iOS's `handleNotificationSwap`. The "Swapping isn't available…" copy is only left
     as a fallback for tests.
 
-19. **Replaced by section 69 — payouts and Lightning address requests ask first, as on iOS.** Only a payout
+19. **Replaced by section 69 — payouts ask first, as on iOS.** Only a payout
     confirmed in a pending-payout alert skips the "You're receiving a payment, tap Okay" alert, and only for its
-    first attempt. Arriving while locked no longer pays out or answers silently (decided with Ruben on 2026-09-15,
-    changed by iOS in the keep-pushes PR).
+    first attempt. Arriving while locked no longer pays out silently (decided with Ruben on 2026-09-15,
+    changed by iOS in the keep-pushes PR). A Lightning address request is answered without asking since 2026-12-21,
+    as on iOS: locked, it asks to sign in and is answered after the unlock.
 
 20. **Decided — pushes are tested on Android through a debug-only broadcast receiver.** Start
     `BITTR_PUSH_PLATFORM=android node shared/flows/scripts/push_server.js` and the flows run unchanged.
@@ -863,8 +864,8 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 **2026-12-10.**
 
 - **No banner to open.** Android shows no notification for bittr's pushes, so only a payout confirmed in a
-  pending-payout alert skips the "You're receiving a payment" alert, and a Lightning address request always asks. On
-  iOS, a push opened from its banner skips them too.
+  pending-payout alert skips the "You're receiving a payment" alert. On iOS, a push opened from its banner skips it
+  too. A Lightning address request no longer asks on either platform (2026-12-21).
 - **The pending-payout check after a sync is new on Android**, as iOS has it (65): once signed in and synced, with a
   bittr account, no payout under way and no removal, the app asks bittr for a payout it still holds and offers it.
   A payout given up with Close or Swap comes back this way. Android also drops the offer when, by the time bittr
@@ -881,8 +882,7 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
   screen exists, and shows no notification for it, so it is not forgotten when the card is only waiting to be drawn.
   One card shows at a time, and the lock hides it until the next sync. iOS forgets it when it opens.
 - **Unknown pushes are told apart by why they were unknown.** Android's carry no title or body.
-- **Already on Android:** an alert's x and Back run its closing button's action, and a Lightning address request's
-  Cancel clears it.
+- **Already on Android:** an alert's x and Back run its closing button's action.
 - **Incoming payments are still told to bittr in the background (64)**, and a stored one older than an hour is dropped,
   as on iOS.
 
