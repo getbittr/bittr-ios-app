@@ -10,6 +10,7 @@ import com.bittr.android.core.network.LightningPayout
 import com.bittr.android.core.network.OnchainPayout
 import com.bittr.android.core.network.PendingPayouts
 import com.bittr.android.core.push.PushEnvelope
+import com.bittr.android.core.wallet.SyncStep
 import com.bittr.android.core.wallet.WalletOverview
 import com.bittr.android.core.wallet.WalletState
 import java.util.UUID
@@ -57,9 +58,10 @@ data class PushUiState(
  * ### Locked, then syncing, then ready
  *
  * Payouts and incoming payments wait silently while the wallet is locked, so the user can unlock quickly. Unlocking
- * with a push held shows `loading.syncingWallet`, and the first finished sync handles it. A payout or Lightning address
- * request then asks first, unless it was confirmed on the Device screen, and only for its first attempt. An incoming
- * payment never asks, and bittr is told once the app is connected to its node. Information, expired and unknown pushes
+ * with a push held shows `loading.syncingWallet` until the node runs, which is when a payout, an incoming payment or a
+ * Lightning address request is handled; a swap update waits for the first finished sync. A payout then asks first,
+ * unless it was confirmed on the Device screen, and only for its first attempt. An incoming payment and a Lightning
+ * address request never ask, and bittr is told once the app is connected to its node. Information, expired and unknown pushes
  * open their card at once, and stay stored until it closes.
  *
  * ### Each payout once
@@ -126,7 +128,7 @@ class PushCoordinator(
     private var handlingHtlc = false
 
     /**
-     * An incoming HTLC waiting for unlock and sync. Its own slot rather than [pending], so it never
+     * An incoming HTLC waiting for the unlock and the running node. Its own slot rather than [pending], so it never
      * takes the place of a payout whose alert is still up.
      */
     private var htlcWaiting = false
@@ -145,7 +147,9 @@ class PushCoordinator(
 
     private val signedIn: Boolean get() = walletState.value == WalletState.Ready
     private val synced: Boolean get() = overview.value.hasSynced
+    private val nodeRuns: Boolean get() = overview.value.nodeRuns
     private val nothingShown: Boolean get() = _uiState.value.alert == null && loading == null
+    private val syncingCardIsUp: Boolean get() = loading?.testTag == TestID.Loading.syncingWallet
 
     init {
         // Also the pushes stored before this process started.
@@ -155,9 +159,10 @@ class PushCoordinator(
         scope.launch {
             var wasSignedIn = signedIn
             var wasSynced = synced
-            combine(walletState, overview) { state, wallet -> (state == WalletState.Ready) to wallet.hasSynced }
+            var nodeRan = nodeRuns
+            combine(walletState, overview) { state, wallet -> Triple(state == WalletState.Ready, wallet.hasSynced, wallet.nodeRuns) }
                 .distinctUntilChanged()
-                .collect { (nowSignedIn, nowSynced) ->
+                .collect { (nowSignedIn, nowSynced, nodeRunsNow) ->
                     val waiting = pending
                     val htlc = htlcWaiting
                     if (wasSignedIn && !nowSignedIn) hideSyncingCard()
@@ -173,25 +178,48 @@ class PushCoordinator(
                         resultAfterUnlock?.let { result -> _uiState.update { if (it.alert == null) it.copy(alert = result) else it } }
                         resultAfterUnlock = null
                     }
-                    if ((waiting != null || htlc) && nowSignedIn && !wasSignedIn && !nowSynced) {
-                        // lowerPinView: a push will be handled once the wallet has synced.
+                    val handledReceive = nowSignedIn && nodeRunsNow && !(wasSignedIn && nodeRan) && handleHeldReceives()
+                    // A receive held behind an alert is handled when that alert closes, so it needs no card.
+                    val waitsForSync = !nodeRunsNow || waiting?.envelope is PushEnvelope.Swap || afterSignIn != null
+                    if ((waiting != null || htlc) && nowSignedIn && !wasSignedIn && !nowSynced && !handledReceive && waitsForSync) {
+                        // lowerPinView: a push will be handled once the node runs, or the wallet has synced.
                         showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
                     }
                     if (nowSignedIn && nowSynced && !(wasSignedIn && wasSynced)) {
                         // finalizeSync: a push held for the sync is handled now, even with the syncing card still up.
                         val choice = afterSignIn?.also { afterSignIn = null }
                         choice?.invoke()
-                        if (htlc) handleHtlc()
+                        if (htlcWaiting) handleHtlc()
                         // A channel-full choice made over the PIN pad has just been carried out for this payout.
                         val choiceWasForWaitingPayout = choice != null && (waiting?.envelope as? PushEnvelope.LightningPayout)?.notificationId == channelFullPayout
-                        if (!choiceWasForWaitingPayout) pending?.let(::handlePush)
+                        // Not a push whose alert or card is already up.
+                        val stillHeld = pending?.takeIf { it.envelope is PushEnvelope.Swap || nothingShown || syncingCardIsUp }
+                        if (!choiceWasForWaitingPayout) stillHeld?.let(::handlePush)
                         handleWaitingPushes()
                         checkPendingPayout()
                     }
                     wasSignedIn = nowSignedIn
                     wasSynced = nowSynced
+                    nodeRan = nodeRunsNow
                 }
         }
+    }
+
+    // iOS `handleHeldReceives`: receiving needs the running node, not the sync. A swap update still waits for the sync.
+    private fun handleHeldReceives(): Boolean {
+        if (!signedIn || !nodeRuns || removalIsUnderWay.value) return false
+        var handled = false
+        if (htlcWaiting) {
+            handleHtlc()
+            if (handlingHtlc) return true
+            handled = true
+        }
+        val held = pending
+        if (held != null && held.envelope !is PushEnvelope.Swap && afterSignIn == null && (nothingShown || syncingCardIsUp)) {
+            handlePush(held)
+            handled = true
+        }
+        return handled
     }
 
     /** A decoded push, from FCM or the debug receiver. [id] is the message id when there is one. */
@@ -399,11 +427,11 @@ class PushCoordinator(
             return
         }
         pending = push
-        if (signedIn && synced) hideSyncingCard()
+        if (signedIn && nodeRuns) hideSyncingCard()
         when {
             // No alert: let them unlock as quickly as possible.
             !signedIn -> Unit
-            !synced -> showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
+            !nodeRuns -> showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
             push.key !in notifiedKeys -> alert(
                 TestID.Alert.payout,
                 PushStrings.BITTR_PAYOUT,
@@ -652,7 +680,7 @@ class PushCoordinator(
 
     /**
      * Someone is paying the user's Lightning address. Locked: ask them to sign in and keep the push.
-     * Syncing: wait. Synced: answer at once. The invoice is made and posted by [lnurlHandler].
+     * Node not started: wait. Node running: answer at once. The invoice is made and posted by [lnurlHandler].
      */
     private fun handleLightningAddress(push: WaitingPush, request: PushEnvelope.LightningAddress) {
         val handler = lnurlHandler
@@ -665,10 +693,10 @@ class PushCoordinator(
         val wasAnnounced = pending?.id == push.id
         pending = push
         val amount = PushStrings.PAYMENT_REQUEST_SIGN_IN.replace("<amount>", PushStrings.groupedSats(amountMsats))
-        if (signedIn && synced) hideSyncingCard()
+        if (signedIn && nodeRuns) hideSyncingCard()
         when {
             !signedIn -> alert(TestID.Alert.paymentRequest, PushStrings.PAYMENT_REQUEST, amount, okay())
-            !synced -> showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
+            !nodeRuns -> showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
             else -> answerLightningAddress(request, handler, quietly = !wasAnnounced)
         }
     }
@@ -690,7 +718,7 @@ class PushCoordinator(
     private fun handleHtlc() {
         when {
             !signedIn -> htlcWaiting = true
-            !synced -> {
+            !nodeRuns -> {
                 htlcWaiting = true
                 showLoading(TestID.Loading.syncingWallet, PushStrings.SYNCING_WALLET_3)
             }
@@ -837,3 +865,6 @@ class PushCoordinator(
             if (code == "no_held_htlc") PushStrings.HTLC_NO_HELD else PushStrings.BITTR_PAYOUT_FAIL_2
     }
 }
+
+// A wallet that has synced has a running node, also in a build that publishes no node start.
+private val WalletOverview.nodeRuns: Boolean get() = nodeStart == SyncStep.Done || hasSynced

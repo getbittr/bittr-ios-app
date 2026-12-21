@@ -8,7 +8,7 @@
 # differently depending on state:
 #   - locked (!userHasSignedIn): shows a "Payment Request — please sign in" alert
 #     and stores the notification for later.
-#   - after unlock: once the wallet has synced the handler runs again and goes
+#   - after unlock: once the node runs the handler runs again and goes
 #     straight to handleLightningAddressNotificationImmediately, which generates
 #     a Lightning invoice for the requested amount and POSTs it back to the
 #     notification's endpoint.
@@ -109,14 +109,14 @@ appId: ${APP_ID}
 - tapOn:
     id: "alert.button.0"
 
-# Unlock. On sign-in the stored notification is re-processed once the wallet
-# syncs: it is answered without asking again, by generating an invoice and
+# Unlock. On sign-in the stored notification is re-processed once the node
+# runs: it is answered without asking again, by generating an invoice and
 # POSTing it to endpoint.
 - runFlow: ../helpers/unlock.yaml
 
 # On sign-in, because a notification is waiting (lightningNotification != nil),
-# the app shows the "syncing wallet" loading card while the wallet syncs. On a
-# warm wallet the sync finishes so fast that the card can appear and vanish
+# the app shows the "syncing wallet" loading card until the node runs. With the
+# node already running the card is skipped, and otherwise it can appear and vanish
 # between two Maestro hierarchy polls, so this check is best-effort (optional):
 # it documents the intermediate state when it's catchable, but the terminal
 # "Payment Request Failed" alert below is the real proof of the deferred path.
@@ -127,7 +127,7 @@ appId: ${APP_ID}
 
 # With no reachable endpoint the POST fails and the deferred processing surfaces
 # the "Payment Request Failed" alert — proving the notification survived the lock
-# and was re-processed on unlock. Wait it out (covers the post-unlock sync), then
+# and was re-processed on unlock. Wait it out (covers the node start), then
 # let the alert finish animating in before the screenshot so it's fully visible,
 # then assert + dismiss.
 - extendedWaitUntil:

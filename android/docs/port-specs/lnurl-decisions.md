@@ -34,7 +34,7 @@ overlay and transaction notes without someone to ask. Status: **Decided** · **Q
     notifications port's job.** Merge binding: implement the notifications port's `LnurlPushHandler` by
     calling `LightningAddressPush.request(push)`, then `step(signedIn, synced)`:
     - `AskToSignIn`: `alert.paymentRequest`, `paymentrequest2`.
-    - `WaitForSync`: `loading.syncingWallet`, replayed after the first sync.
+    - `WaitForSync`: `loading.syncingWallet`, replayed once the node runs (it no longer waits for the sync).
     - `HandleNow`: `generatinginvoice`, then `handle(request)`. On failure, `alert.paymentRequestFailed`.
 
     The copy is in `LightningAddressPushCopy`. Construct it with `composition.lightning` and the app's

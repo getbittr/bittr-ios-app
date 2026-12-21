@@ -885,6 +885,11 @@ it on `didBecomeActive`, so the app switcher never shows the wallet (`CoreViewCo
 - **Already on Android:** an alert's x and Back run its closing button's action.
 - **Incoming payments are still told to bittr in the background (64)**, and a stored one older than an hour is dropped,
   as on iOS.
+- **Receiving waits for the node, not the sync (2026-12-21).** A payout, an incoming payment and a Lightning address
+  request are handled once the node runs, on both platforms; a swap update still waits for the sync. iOS also waits
+  for its peer connection attempt, starts listening for node events at the node start, and holds the channel-full
+  swap choice until the sync. Android connects inside each handler, already listens from the node start, and takes
+  the swap's address from the node's own wallet, so it needs none of those.
 
 ## 61. On-chain rebuilds and light syncs, where Android differs from iOS PR #139
 
