@@ -145,6 +145,35 @@ class BitcoinManager {
         // Keep the channel state out of iCloud/Finder backups.
         LightningStorage.excludeFromBackup()
         
+        // Set mnemonic string.
+        guard let mnemonicString = CacheManager.getMnemonic() else {
+            Log.info("Could not get mnemonic from cache.")
+            SentryManager.capture("Could not get mnemonic from cache.", context: "BitcoinManager row 71")
+            return false
+        }
+        
+        // Build new node.
+        let newLdkNode: Node
+        do {
+            newLdkNode = try self.nodeBuilder(mnemonic: mnemonicString).build()
+        } catch {
+            Log.info("Could not build newLdkNode. \(error)")
+            SentryManager.capture(error, context: "BitcoinManager row 130")
+            return false
+        }
+        
+        // Start new node.
+        guard self.didStartNode(newLdkNode) else {
+            return false
+        }
+        
+        // Successful start.
+        self.ldkNode = newLdkNode
+        return true
+    }
+    
+    private func nodeBuilder(mnemonic:String) -> Builder {
+        
         // Congifure LDK Node settings.
         let correctListeningAddresses = EnvironmentConfig.isDevelopment ? ["0.0.0.0:19735"] : ["0.0.0.0:9735"]
         
@@ -162,13 +191,6 @@ class BitcoinManager {
             routeParameters: nil
         )
         
-        // Set mnemonic string.
-        guard let mnemonicString = CacheManager.getMnemonic() else {
-            Log.info("Could not get mnemonic from cache.")
-            SentryManager.capture("Could not get mnemonic from cache.", context: "BitcoinManager row 71")
-            return false
-        }
-        
         // Set LDK background syncing.
         let backgroundSync = BackgroundSyncConfig(
             onchainWalletSyncIntervalSecs: 30,
@@ -181,11 +203,11 @@ class BitcoinManager {
         let electrumSyncConfig = ElectrumSyncConfig(backgroundSyncConfig: .some(backgroundSync))
 
         // Node builder.
-        let nodeBuilder = Builder.fromConfig(config: config)
-        nodeBuilder.setEntropyBip39Mnemonic(mnemonic: mnemonicString, passphrase: "")
+        let builder = Builder.fromConfig(config: config)
+        builder.setEntropyBip39Mnemonic(mnemonic: mnemonic, passphrase: "")
         
         // Configure LSP2 liquidity source to allow channels to be used up to 100% capacity.
-        nodeBuilder.setLiquiditySourceLsps2(
+        builder.setLiquiditySourceLsps2(
             nodeId: PublicKey(EnvironmentConfig.lightningNodeId),
             address: EnvironmentConfig.lightningNodeAddress,
             token: ""
@@ -194,35 +216,46 @@ class BitcoinManager {
         // Set correct network.
         switch network {
         case .bitcoin:
-            nodeBuilder.setGossipSourceRgs(rgsServerUrl: EnvironmentConfig.RGSServerURLs.bitcoin)
-            nodeBuilder.setChainSourceElectrum(serverUrl: EnvironmentConfig.electrumURL, config: electrumSyncConfig)
+            builder.setGossipSourceRgs(rgsServerUrl: EnvironmentConfig.RGSServerURLs.bitcoin)
+            builder.setChainSourceElectrum(serverUrl: EnvironmentConfig.electrumURL, config: electrumSyncConfig)
         case .regtest:
-            nodeBuilder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.regtest, config: esploraSyncConfig)
+            builder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.regtest, config: esploraSyncConfig)
         case .signet:
-            nodeBuilder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.signet, config: esploraSyncConfig)
+            builder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.signet, config: esploraSyncConfig)
         case .testnet:
-            nodeBuilder.setGossipSourceRgs(rgsServerUrl: EnvironmentConfig.RGSServerURLs.testnet)
-            nodeBuilder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.testnet, config: esploraSyncConfig)
+            builder.setGossipSourceRgs(rgsServerUrl: EnvironmentConfig.RGSServerURLs.testnet)
+            builder.setChainSourceEsplora(serverUrl: EnvironmentConfig.EsploraURLs.testnet, config: esploraSyncConfig)
         }
+        return builder
+    }
+    
+    enum LightningStateOwner {
+        case thisWallet
+        case anotherWallet
+        case unknown
+    }
+    
+    func lightningStateOwner(of mnemonic:String) -> LightningStateOwner {
+        // Check whether a mnemonic matches LDK Node's lightning data for this wallet.
         
-        // Build new node.
-        let newLdkNode: Node
-        do {
-            newLdkNode = try nodeBuilder.build()
-        } catch {
-            Log.info("Could not build newLdkNode. \(error)")
-            SentryManager.capture(error, context: "BitcoinManager row 130")
+        // LDK Node can't take an invalid phrase.
+        guard mnemonic.isValidMnemonic() else { return .anotherWallet }
+        guard self.claimNodeStart() == .proceed else { return .unknown }
+        var owner = LightningStateOwner.unknown
+        _ = self.runClaimedNodeStart {
+            do {
+                _ = try self.nodeBuilder(mnemonic: mnemonic).build()
+                owner = .thisWallet
+            } catch LDKNode.BuildError.WalletSetupFailed {
+                Log.info("The Lightning data doesn't belong to this recovery phrase.")
+                owner = .anotherWallet
+            } catch {
+                Log.info("The Lightning data couldn't be checked against this recovery phrase. \(error)")
+                SentryManager.capture(error, context: "lightningStateOwner")
+            }
             return false
         }
-        
-        // Start new node.
-        guard self.didStartNode(newLdkNode) else {
-            return false
-        }
-        
-        // Successful start.
-        self.ldkNode = newLdkNode
-        return true
+        return owner
     }
     
     // Start an already-built node, retrying for chain source-related failures.

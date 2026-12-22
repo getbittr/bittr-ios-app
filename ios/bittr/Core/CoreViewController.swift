@@ -105,6 +105,8 @@ class CoreViewController: UIViewController {
     @IBOutlet weak var finalLogo: UIImageView!
     var logoHasMovedUp = false
     var pinIsMissing = false
+    var walletReadFailures = 0 // The number of times the Keychain could not be read.
+    var walletIsUnreadable = false
     var currentPage:CurrentPage = .signup
     
     // Year view
@@ -206,12 +208,26 @@ class CoreViewController: UIViewController {
     @objc func checkWalletAvailability() {
         // Decide which screen the launch ends on based on whether a wallet exists.
         
+        // Reset missing PIN state.
         self.pinIsMissing = false
+        
+        // Read mnemonic and PIN in Keychain.
         var presence = CacheManager.walletSecretsPresence()
+        
+        // Check user lockout due to incorrect PIN.
         if presence == .pinMissing, CacheManager.getFailedPinAttempts() >= 10 {
-            // A locked-out wallet is removed on launch, so there is no PIN to set.
+            // The user is being locked out, and the wallet will be removed.
             presence = .present
         }
+        
+        // Check mnemonic readability in Keychain.
+        if presence != .unavailable {
+            // The mnemonic has been read successfully. Reset failure count.
+            self.walletReadFailures = 0
+            self.walletIsUnreadable = false
+        }
+        
+        // Decide what page to show.
         switch presence {
         case .present:
             Log.info("Wallet is available.")
@@ -317,7 +333,39 @@ class CoreViewController: UIViewController {
     }
     
     func showKeychainUnavailableAlert(retry: @escaping () -> Void) {
-        self.showAlert(title: Language.getWord(withID: "keychainunavailabletitle"), message: Language.getWord(withID: "keychainunavailable"), buttons: [.action(Language.getWord(withID: "tryagain"), retry)])
+        
+        // Check Keychain general availability.
+        if UIApplication.shared.isProtectedDataAvailable {
+            // The Keychain is available, but the mnemonic cannot be read. Increase failure count.
+            self.walletReadFailures += 1
+        } else {
+            // The device is locked, which explains why the mnemonic cannot be read.
+        }
+        
+        // Allow the user to retry reading the Keychain.
+        let tryAgain = AlertButton.action(Language.getWord(withID: "tryagain"), retry)
+        
+        // Decide whether or not to give the user the option to restore their wallet.
+        guard self.walletReadFailures >= 3, self.currentPage == .pin, !self.userHasSignedIn, BitcoinManager.shared.ldkNode == nil else {
+            // The mnemonic read has not yet failed 3 times. Do not prompt wallet restore.
+            self.showAlert(title: Language.getWord(withID: "keychainunavailabletitle"), message: Language.getWord(withID: "keychainunavailable"), buttons: [tryAgain])
+            return
+        }
+        
+        // The mnemonic has been unreadable for 3 consecutive attempts.
+        // Give the user the option to restore their wallet with their seed phrase.
+        self.showAlert(title: Language.getWord(withID: "keychainunavailabletitle"), message: Language.getWord(withID: "keychainunreadable"), buttons: [.action(Language.getWord(withID: "restorewallet")) { self.restoreUnreadableWallet() }, tryAgain])
+    }
+    
+    func restoreUnreadableWallet() {
+        Log.info("The mnemonic in the Keychain is unreadable. The user has opted to restore their wallet.")
+        
+        // Stop waiting for the Keychain, and remove its cover and alert.
+        self.finishAwaitingProtectedDataIfNeeded()
+        
+        // The user can restore their wallet through the PIN reset flow.
+        self.walletIsUnreadable = true
+        self.startPinReset()
     }
     
     override func viewWillDisappear(_ animated: Bool) {

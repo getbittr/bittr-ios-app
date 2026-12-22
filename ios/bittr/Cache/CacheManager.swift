@@ -435,6 +435,46 @@ class CacheManager: NSObject {
         BitcoinManager.shared.didQuarantineForeignState = true
     }
     
+    static func mnemonicIsUnreadable() -> Bool {
+        do {
+            // Try reading the mnemonic in the Keychain.
+            _ = try readMnemonic()
+            
+            // The mnemonic can be read.
+            return false
+        } catch {
+            // The mnemonic cannot be read.
+            return true
+        }
+    }
+    
+    static func restoreUnreadableMnemonic(_ mnemonic:String) throws {
+        // The mnemonic in the Keychain is unreadable.
+        // The user has re-entered the correct mnemonic, verified against LDKNode's Lightning data.
+        
+        let account = EnvironmentConfig.cacheKey(for: "mnemonic")
+        do {
+            // Try to save the new mnemonic to the Keychain, overwriting the unreadable one.
+            try persistSecret(mnemonic, account: account, label: "mnemonic", accessibility: .afterFirstUnlockThisDeviceOnly)
+        } catch SecureStore.SecureStoreError.writeVerificationFailed {
+            // The mnemonic was written but can't be read back, and removing it would leave none at all.
+            throw SecureStore.SecureStoreError.writeVerificationFailed
+        } catch {
+            // The unreadable mnemonic cannot be overwritten. Try to remove it first.
+            guard SecureStore.remove(account: account) else { throw error }
+            
+            // Try to save the new mnemonic to the Keychain.
+            for attempt in 1...3 {
+                do {
+                    try persistSecret(mnemonic, account: account, label: "mnemonic", accessibility: .afterFirstUnlockThisDeviceOnly)
+                    return
+                } catch where attempt < 3 {
+                    Log.info("Could not store the restored mnemonic on attempt \(attempt).")
+                }
+            }
+        }
+    }
+    
     static func getMnemonic() -> String? {
         readSecret(account: EnvironmentConfig.cacheKey(for: "mnemonic"))
     }

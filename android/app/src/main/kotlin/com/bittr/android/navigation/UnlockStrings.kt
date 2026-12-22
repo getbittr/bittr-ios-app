@@ -41,6 +41,21 @@ internal object UnlockStrings {
             "Do not delete the app from your phone."
     const val TRY_AGAIN = "Try again"
 
+    // `keychainunreadable`, once Try again has failed three times.
+    const val WALLET_UNREADABLE_RESTORE =
+        "We couldn't securely read your wallet just now.\n\nIf trying again doesn't help, please <b>restore your " +
+            "wallet</b> with your recovery phrase.\n\nDo not delete the app from your phone."
+
+    // `unreadablephrasemismatch`, `unreadablephraseunchecked` and `unreadablephraseunknown`.
+    const val UNREADABLE_PHRASE_MISMATCH =
+        "This recovery phrase doesn't match the wallet on this device.\n\nIf you've lost your recovery phrase, you " +
+            "can remove the wallet from this device. Without its recovery phrase, all funds in this wallet will be lost."
+    const val UNREADABLE_PHRASE_UNCHECKED =
+        "We can't restore the existing wallet on this device.\n\nPlease remove the wallet first, then restore it " +
+            "from scratch."
+    const val UNREADABLE_PHRASE_UNKNOWN =
+        "Something went wrong checking your recovery phrase against your wallet. Please restart the app and try again."
+
     // The lockout.
     const val RESTORE_WALLET = "Restore wallet"
     const val PIN_LOCK =

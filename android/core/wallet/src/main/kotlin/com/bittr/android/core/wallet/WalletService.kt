@@ -162,6 +162,19 @@ interface WalletService {
      */
     suspend fun removeWallet()
 
+    // Whether [mnemonic] is the phrase of the Lightning data on this device, for a seed that can't be read.
+    suspend fun lightningStateOwner(mnemonic: Mnemonic): LightningStateOwner = LightningStateOwner.Unverifiable
+
+    suspend fun hasLightningState(): Boolean = false
+
+    // Puts [mnemonic] in place of a seed that can't be read, keeping its Lightning data, and sets [pin].
+    suspend fun restoreUnreadableWallet(mnemonic: Mnemonic, pin: String) {
+        throw WalletStorageException("This wallet can't restore a seed that can't be read")
+    }
+
+    // Erases a wallet whose seed can't be read, without the channel check that needs a running node.
+    suspend fun removeUnreadableWallet() = removeWallet()
+
     /**
      * Put a [WalletState.Ready] wallet back to [WalletState.Locked], so the PIN is asked for
      * again. Key material is untouched and the node keeps running — this is the screen lock,
@@ -251,6 +264,17 @@ class WalletRemovalBlockedException : IllegalStateException("A Lightning channel
 
 // iOS's `walletexists`: trying again can't help.
 class WalletExistsException : WalletStorageException("A wallet is already on this device")
+
+enum class LightningStateOwner {
+    ThisWallet,
+    AnotherWallet,
+
+    // No Lightning data, or none that says whose it is.
+    Unverifiable,
+
+    // The check itself failed.
+    Unknown,
+}
 
 /**
  * The phrase offered on the forgot-PIN path is not this wallet's.

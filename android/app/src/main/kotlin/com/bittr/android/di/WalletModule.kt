@@ -11,6 +11,7 @@ import com.bittr.android.BuildConfig
 import com.bittr.android.buy.BittrRegistrationKeys
 import com.bittr.android.core.network.HttpClient
 import com.bittr.android.core.wallet.SecureStore
+import com.bittr.android.core.wallet.LightningStateOwner
 import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.WalletOverviewSource
 import com.bittr.android.core.wallet.WalletService
@@ -722,6 +723,12 @@ object WalletModule {
                     runCatching { stopped.readWalletState() }.getOrNull()
                         ?.let { WipeSafety.channelsFullyClosedAndSwept(it.channels, it.balances) } == true
             },
+            stateOwner = { mnemonic ->
+                runCatching { importGuard.stateOwner(mnemonic.phrase) }
+                    .onFailure { Log.w(TAG, "Could not check whose the node state is", it) }
+                    .getOrDefault(LightningStateOwner.Unknown)
+            },
+            nodeStateExists = { importGuard.hasLightningState() },
             // Keeps the state whose discriminator matches the phrase and quarantines the rest, BIT-20's design.
             prepareNodeState = { mnemonic ->
                 val decision = importGuard.prepareStateFor(mnemonic.phrase)

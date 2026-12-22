@@ -4,6 +4,7 @@ import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.WalletRemovalBlockedException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.WalletStorageException
 import com.bittr.android.core.wallet.ldk.lightning.ChannelView
 import com.bittr.android.core.wallet.ldk.lightning.WalletNodeReading
 import com.bittr.android.core.wallet.ldk.lightning.WipeSafety
@@ -38,6 +39,7 @@ enum class RemovalStep {
     Reset,
     ResumeRemoval,
     RemoveForPinReset,
+    RemoveUnreadable,
     CancelResume,
     GiveUpRemoval,
 }
@@ -269,10 +271,14 @@ class WalletRemovalCoordinator(
     }
 
     /** `restoreWalletTapped()` from Device details or the forgot-PIN screen. */
-    fun removeWalletTapped(origin: RemovalOrigin) {
+    fun removeWalletTapped(origin: RemovalOrigin, walletIsUnreadable: Boolean = false) {
         when (origin) {
             RemovalOrigin.ForgotPin -> {
                 forgetHeldAlert()
+                if (walletIsUnreadable) {
+                    scope.launch { offerUnreadableRemoval() }
+                    return
+                }
                 // Always asked here, node or not: this is the only confirmation this path gets.
                 show(
                     RemovalStrings.REMOVE_WALLET,
@@ -292,6 +298,29 @@ class WalletRemovalCoordinator(
                 }
             }
         }
+    }
+
+    // No node can start without the seed, so its channels can't be closed or checked first.
+    private suspend fun offerUnreadableRemoval() {
+        val unreadable = withContext(io) { seedIsUnreadable() }
+        val hasLightningState = unreadable && withContext(io) { wallet.hasLightningState() }
+        show(
+            RemovalStrings.REMOVE_WALLET,
+            if (hasLightningState) RemovalStrings.REMOVE_UNREADABLE_WALLET else RemovalStrings.REMOVE_WALLET_1,
+            RemovalButton(RemovalStrings.CANCEL),
+            RemovalButton(
+                RemovalStrings.REMOVE_WALLET,
+                if (unreadable) RemovalStep.RemoveUnreadable else RemovalStep.RemoveForPinReset,
+                destructive = true,
+            ),
+        )
+    }
+
+    private suspend fun seedIsUnreadable(): Boolean = try {
+        wallet.hasSeed()
+        false
+    } catch (_: WalletStorageException) {
+        true
     }
 
     /**
@@ -328,6 +357,10 @@ class WalletRemovalCoordinator(
             RemovalStep.ResumeRemoval, RemovalStep.RemoveForPinReset -> {
                 resettingPin = true
                 startInBackground()
+            }
+            RemovalStep.RemoveUnreadable -> {
+                resettingPin = true
+                scope.launch { performWalletReset(walletIsUnreadable = true) }
             }
             RemovalStep.CancelResume -> {
                 removalCommitted = false
@@ -525,25 +558,25 @@ class WalletRemovalCoordinator(
         _removalIsUnderWay.value = _walletIsBeingRemoved.value || flag.inProgress || resettingPin || lockout
     }
 
-    private suspend fun performWalletReset() {
+    private suspend fun performWalletReset(walletIsUnreadable: Boolean = false) {
         _walletIsBeingRemoved.value = true
         publishRemoval()
         try {
-            eraseWallet()
+            eraseWallet(walletIsUnreadable)
         } finally {
             _walletIsBeingRemoved.value = false
             publishRemoval()
         }
     }
 
-    private suspend fun eraseWallet() {
+    private suspend fun eraseWallet(walletIsUnreadable: Boolean) {
         setBusy(true)
         val wasResettingPin = resettingPin
         val wasLockout = lockout
         resettingPin = false
         lockout = false
         try {
-            withContext(io) { wallet.removeWallet() }
+            withContext(io) { if (walletIsUnreadable) wallet.removeUnreadableWallet() else wallet.removeWallet() }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (blocked: WalletRemovalBlockedException) {

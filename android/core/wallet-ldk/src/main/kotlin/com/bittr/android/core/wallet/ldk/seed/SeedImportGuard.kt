@@ -1,5 +1,6 @@
 package com.bittr.android.core.wallet.ldk.seed
 
+import com.bittr.android.core.wallet.LightningStateOwner
 import com.bittr.android.core.wallet.ldk.bip.Bip84Account
 import com.bittr.android.core.wallet.ldk.state.DiscriminatorRecord
 import com.bittr.android.core.wallet.ldk.state.DiscriminatorStore
@@ -124,6 +125,18 @@ class SeedImportGuard(
             SeedImportDecision.Abort(failure)
         }
     }
+
+    // Whose the Lightning data on disk is, by its discriminator, without moving it.
+    fun stateOwner(mnemonic: String): LightningStateOwner {
+        if (!stateStore.hasLightningState()) return LightningStateOwner.Unverifiable
+        val recorded = discriminatorStore.read() as? DiscriminatorRecord.Present
+            ?: return LightningStateOwner.Unverifiable
+        val digest = SeedDiscriminator.compute(Bip84Account.accountXpub(mnemonic, mainnet))
+        if (!SeedDiscriminator.matches(recorded.digest, digest)) return LightningStateOwner.AnotherWallet
+        return LightningStateOwner.ThisWallet
+    }
+
+    fun hasLightningState(): Boolean = stateStore.hasLightningState()
 
     /**
      * Record the discriminator for the seed being imported.

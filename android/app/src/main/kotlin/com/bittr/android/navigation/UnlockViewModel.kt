@@ -3,6 +3,7 @@ package com.bittr.android.navigation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bittr.android.AppForeground
+import com.bittr.android.core.wallet.LightningStateOwner
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.PinLockout
 import com.bittr.android.core.wallet.WalletService
@@ -18,11 +19,13 @@ import com.bittr.android.removal.RemovalStrings
 import com.bittr.android.removal.WalletRemovalCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Where the user is on the PIN gate. One entry per iOS screen. */
 enum class UnlockStep {
@@ -88,9 +91,11 @@ sealed interface UnlockAlert {
     }
 
     // Not an object: a retry that fails again needs a new card.
-    class WalletUnreadable : UnlockAlert {
+    class WalletUnreadable(val offersRestore: Boolean = false) : UnlockAlert {
         override val title = UnlockStrings.WALLET_UNREADABLE
-        override val message = UnlockStrings.WALLET_UNREADABLE_2
+        override val message =
+            if (offersRestore) UnlockStrings.WALLET_UNREADABLE_RESTORE else UnlockStrings.WALLET_UNREADABLE_2
+        override val dismissLabel = if (offersRestore) UnlockStrings.RESTORE_WALLET else null
         override val confirmLabel = UnlockStrings.TRY_AGAIN
     }
 
@@ -168,6 +173,10 @@ class UnlockViewModel @Inject constructor(
     // What Try again on [UnlockAlert.WalletUnreadable] runs.
     private var retryUnread: ((onUnlocked: () -> Unit) -> Unit)? = null
     private var discardOwed = false
+    // Wallet reads that failed in a row.
+    private var walletReadFailures = 0
+    private var walletIsUnreadable = false
+    private var provenAgainstLightningState = false
 
     init {
         viewModelScope.launch {
@@ -200,6 +209,7 @@ class UnlockViewModel @Inject constructor(
             )
         } else {
             provenSeed = null
+            provenAgainstLightningState = false
             firstPin = null
             _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = state.restarts + 1)
         }
@@ -224,7 +234,8 @@ class UnlockViewModel @Inject constructor(
      * [WalletRemovalCoordinator].
      */
     fun removeWalletTapped() {
-        removal.removeWalletTapped(RemovalOrigin.ForgotPin)
+        if (_uiState.value.busy) return
+        removal.removeWalletTapped(RemovalOrigin.ForgotPin, walletIsUnreadable)
     }
 
     /**
@@ -248,9 +259,10 @@ class UnlockViewModel @Inject constructor(
             } catch (e: WalletStorageException) {
                 // A PIN that can't be read is not a wrong PIN.
                 retryUnread = { submitPin(pin, it) }
-                _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
+                _uiState.value = _uiState.value.copy(busy = false, alert = walletUnreadable())
                 return@launch
             }
+            walletReadFailures = 0
 
             if (accepted) {
                 // Still busy: the accepted PIN stays on the pad while it slides away to Home, so
@@ -287,6 +299,12 @@ class UnlockViewModel @Inject constructor(
                 rejections = _uiState.value.rejections + 1,
             )
         }
+    }
+
+    private fun walletUnreadable(): UnlockAlert.WalletUnreadable {
+        walletReadFailures += 1
+        val offersRestore = walletReadFailures >= 3 && _uiState.value.step == UnlockStep.Pin
+        return UnlockAlert.WalletUnreadable(offersRestore)
     }
 
     fun retry(onUnlocked: () -> Unit) {
@@ -327,10 +345,20 @@ class UnlockViewModel @Inject constructor(
         _uiState.value = UnlockUiState(step = UnlockStep.ResetPhrase, restarts = _uiState.value.restarts)
     }
 
+    // The unreadable alert's Restore wallet: a phrase that owns the device's Lightning data replaces the seed.
+    fun restoreUnreadableWallet() {
+        retryUnread = null
+        walletIsUnreadable = true
+        startPinReset()
+    }
+
     /** Back out of the reset without having changed anything. */
     fun cancelPinReset() {
+        if (_uiState.value.busy) return
         removal.pinResetLeft()
+        walletIsUnreadable = false
         provenSeed = null
+        provenAgainstLightningState = false
         firstPin = null
         _uiState.value = UnlockUiState(step = UnlockStep.Pin, restarts = _uiState.value.restarts)
     }
@@ -338,9 +366,8 @@ class UnlockViewModel @Inject constructor(
     /**
      * Check the twelve typed words against the phrase on the device.
      *
-     * A blank field gets the restore arc's copy. Anything else that is not *this wallet's*
-     * phrase, a mistyped word included, gets `forgotpin3`, as on iOS: the restore arc's
-     * advice to take a fresh backup is no use to someone who is locked out.
+     * A blank field gets the restore arc's copy and a phrase that isn't valid `invalidphrase2`, as on iOS.
+     * A valid phrase that is not *this wallet's* gets `forgotpin3`.
      */
     fun submitResetPhrase(words: List<String>) {
         if (_uiState.value.busy) return
@@ -351,7 +378,10 @@ class UnlockViewModel @Inject constructor(
                 showAlert(SignupStrings.OOPS, SignupStrings.INCOMPLETE_PHRASE_2)
                 return
             }
-            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> null
+            PhraseEntry.NotInWordlist, PhraseEntry.ChecksumFailed -> {
+                showAlert(SignupStrings.OOPS, SignupStrings.INVALID_PHRASE_2)
+                return
+            }
         }
 
         _uiState.value = _uiState.value.copy(busy = true)
@@ -359,10 +389,15 @@ class UnlockViewModel @Inject constructor(
             val error = try {
                 phraseError(mnemonic)
             } catch (e: WalletStorageException) {
+                if (walletIsUnreadable) {
+                    checkAgainstLightningState(mnemonic)
+                    return@launch
+                }
                 retryUnread = { submitResetPhrase(words) }
-                _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.WalletUnreadable())
+                _uiState.value = _uiState.value.copy(busy = false, alert = walletUnreadable())
                 return@launch
             }
+            walletReadFailures = 0
             if (error != null) {
                 _uiState.value = _uiState.value.copy(
                     busy = false,
@@ -371,12 +406,29 @@ class UnlockViewModel @Inject constructor(
                 return@launch
             }
             provenSeed = mnemonic
+            provenAgainstLightningState = false
             _uiState.value = _uiState.value.copy(busy = false, step = UnlockStep.ResetPinSet)
         }
     }
 
-    private suspend fun phraseError(mnemonic: Mnemonic?): String? = when {
-        mnemonic != null && wallet.holdsSeed(mnemonic) -> null
+    private suspend fun checkAgainstLightningState(mnemonic: Mnemonic) {
+        val error = when (withContext(Dispatchers.IO) { wallet.lightningStateOwner(mnemonic) }) {
+            LightningStateOwner.ThisWallet -> null
+            LightningStateOwner.AnotherWallet -> UnlockStrings.UNREADABLE_PHRASE_MISMATCH
+            LightningStateOwner.Unverifiable -> UnlockStrings.UNREADABLE_PHRASE_UNCHECKED
+            LightningStateOwner.Unknown -> UnlockStrings.UNREADABLE_PHRASE_UNKNOWN
+        }
+        if (error != null) {
+            _uiState.value = _uiState.value.copy(busy = false, alert = UnlockAlert.Message(SignupStrings.OOPS, error))
+            return
+        }
+        provenSeed = mnemonic
+        provenAgainstLightningState = true
+        _uiState.value = _uiState.value.copy(busy = false, step = UnlockStep.ResetPinSet)
+    }
+
+    private suspend fun phraseError(mnemonic: Mnemonic): String? = when {
+        wallet.holdsSeed(mnemonic) -> null
         wallet.hasSeed() -> UnlockStrings.FORGOT_PIN_3
         else -> UnlockStrings.NO_WALLET_ON_DEVICE
     }
@@ -425,8 +477,14 @@ class UnlockViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(busy = true)
         viewModelScope.launch {
             try {
-                wallet.resetPin(mnemonic, pin)
+                if (provenAgainstLightningState) {
+                    wallet.restoreUnreadableWallet(mnemonic, pin)
+                } else {
+                    wallet.resetPin(mnemonic, pin)
+                }
                 provenSeed = null
+                provenAgainstLightningState = false
+                walletIsUnreadable = false
                 firstPin = null
                 // Restore3 stays on as the gate leaves: iOS's `hideSignup` slides it away to Home,
                 // as the unlock pad goes. Stepping back to the pad here would run the gate's own
@@ -438,6 +496,7 @@ class UnlockViewModel @Inject constructor(
                 // Belt and braces: holdsSeed already said yes. Reaching here means the
                 // stored seed changed under us, so start the proof again.
                 provenSeed = null
+                provenAgainstLightningState = false
                 firstPin = null
                 _uiState.value = UnlockUiState(
                     step = UnlockStep.ResetPhrase,
@@ -453,7 +512,7 @@ class UnlockViewModel @Inject constructor(
                     busy = false,
                     alert = UnlockAlert.Message(
                         SignupStrings.ERROR,
-                        SignupStrings.PIN_SAVE_FAIL,
+                        SignupStrings.MNEMONIC_SAVE_FAIL,
                     ),
                 )
             }

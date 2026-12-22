@@ -47,6 +47,12 @@ class Restore3ViewController: UIViewController, UITextFieldDelegate {
         let isResettingPin = self.signupVC?.coreVC?.resettingPin == true
         do {
             if isResettingPin {
+                if let mnemonic = self.signupVC?.mnemonicAwaitingPin {
+                    // The mnemonic in the Keychain is unreadable.
+                    // The user has entered the correct seed phrase.
+                    // Overwrite the mnemonic in the Keychain.
+                    try CacheManager.restoreUnreadableMnemonic(mnemonic)
+                }
                 try CacheManager.storePin(pin: previousPIN)
             } else if let mnemonic = self.signupVC?.mnemonicAwaitingPin {
                 try CacheManager.storeWallet(mnemonic: mnemonic, pin: previousPIN)
@@ -58,7 +64,7 @@ class Restore3ViewController: UIViewController, UITextFieldDelegate {
             self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "walletexists"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         } catch {
-            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: isResettingPin ? "pinsavefail" : "mnemonicsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            self.showAlert(title: Language.getWord(withID: "error"), message: Language.getWord(withID: "mnemonicsavefail"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
         }
         self.pinIsStored = true
@@ -67,6 +73,7 @@ class Restore3ViewController: UIViewController, UITextFieldDelegate {
         
         self.coreVC!.didSignIn()
         self.signupVC?.coreVC?.resettingPin = false
+        self.signupVC?.coreVC?.walletIsUnreadable = false
         self.signupVC?.coreVC?.pinIsMissing = false
         self.coreVC!.buyVC?.registerIbanVC?.dismiss(animated: true)
         self.coreVC!.buyVC?.parseIbanEntities(uponPageLaunch: false)

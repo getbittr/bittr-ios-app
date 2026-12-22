@@ -54,7 +54,11 @@ extension CoreViewController {
         Log.info("Restore wallet tapped.")
         
         if !self.walletHasSynced {
-            if self.resettingPin {
+            if self.resettingPin, self.walletIsUnreadable, CacheManager.mnemonicIsUnreadable() {
+                Log.info("The user wants to remove an unreadable wallet from the Reset PIN view.")
+                let message = LightningStorage.hasLightningState() ? "removeunreadablewallet" : "removewallet1"
+                self.showAlert(title: Language.getWord(withID: "removewalletfromdevice"), message: Language.getWord(withID: message), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "removewalletfromdevice")) { self.performWalletReset(walletIsUnreadable: true) }])
+            } else if self.resettingPin {
                 Log.info("The user wants to remove the wallet from the Reset PIN view.")
                 self.showAlert(title: Language.getWord(withID: "removewalletfromdevice"), message: Language.getWord(withID: "removewallet1"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action(Language.getWord(withID: "removewalletfromdevice")) { self.startWalletInBackground() }])
             } else if self.removingWalletForIncorrectPin {
@@ -325,7 +329,7 @@ extension CoreViewController {
         }
     }
     
-    func performWalletReset() {
+    func performWalletReset(walletIsUnreadable:Bool = false) {
         self.walletIsBeingRemoved = true
         self.hideSettings()
         self.fullViewCover.alpha = 0.8
@@ -358,9 +362,12 @@ extension CoreViewController {
             }
             
             var cleanupSucceeded = false
-            let removalBlocked = !removalClaimed || !BitcoinManager.shared.channelsFullyClosedAndSwept()
+            let removalBlocked = !removalClaimed || (!walletIsUnreadable && !BitcoinManager.shared.channelsFullyClosedAndSwept())
             if !removalBlocked {
                 do {
+                    if walletIsUnreadable {
+                        try LightningStorage.quarantineLightningState()
+                    }
                     // Always clean up documents directory
                     try BitcoinManager.shared.deleteDocuments()
                     Log.info("Documents directory cleaned successfully")
@@ -374,16 +381,21 @@ extension CoreViewController {
                     Log.info("Error during cleanup: \(error.localizedDescription)")
                     SentryManager.capture(error, context: "ResetApp row 269")
                     
-                    // Even if everything fails, try to clean up documents (and state).
-                    do {
-                        Log.info("Attempting final fallback document cleanup")
-                        try BitcoinManager.shared.deleteDocuments()
-                        BitcoinManager.shared.resetNodeState()
-                        Log.info("Final fallback document cleanup successful")
-                        cleanupSucceeded = true
-                    } catch {
-                        Log.info("Final fallback document cleanup failed: \(error.localizedDescription)")
-                        SentryManager.capture(error, context: "ResetApp row 282")
+                    if !walletIsUnreadable {
+                        // Even if everything fails, try to clean up documents (and state).
+                        do {
+                            Log.info("Attempting final fallback document cleanup")
+                            try BitcoinManager.shared.deleteDocuments()
+                            BitcoinManager.shared.resetNodeState()
+                            Log.info("Final fallback document cleanup successful")
+                            cleanupSucceeded = true
+                        } catch {
+                            Log.info("Final fallback document cleanup failed: \(error.localizedDescription)")
+                            SentryManager.capture(error, context: "ResetApp row 282")
+                        }
+                    } else {
+                        // The wallet is unreadable.
+                        // Deleting the documents now could delete Lightning data the quarantine didn't move, so an unreadable wallet stays as it is.
                     }
                 }
             } else {
@@ -404,7 +416,7 @@ extension CoreViewController {
                     }
                     
                     // A locked-out or Forgot PIN removal carries on once the wallet has synced again, while the spinner runs, but not twice in a row.
-                    let removalCarriesOn = removalBlocked && (wasResettingPin || wasRemovingWalletForIncorrectPin) && !self.removalCarriedOnAfterBlock
+                    let removalCarriesOn = removalBlocked && !walletIsUnreadable && (wasResettingPin || wasRemovingWalletForIncorrectPin) && !self.removalCarriedOnAfterBlock
                     self.removalCarriedOnAfterBlock = removalCarriesOn
                     if !removalCarriesOn {
                         self.genericSpinner.stopAnimating()
@@ -412,7 +424,7 @@ extension CoreViewController {
                         self.showAlert(title: Language.getWord(withID: "removewallet"), message: Language.getWord(withID: "removalfailed"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
                     }
                     
-                    if removalBlocked {
+                    if removalBlocked, !walletIsUnreadable {
                         // Bring back the node the reset stopped.
                         self.walletHasSynced = false
                         self.startWallet()
@@ -440,6 +452,8 @@ extension CoreViewController {
                 self.pendingNotificationId = nil
                 self.pendingSuggestedSwapAmount = 0
                 self.walletIsBeingRemoved = false
+                self.walletReadFailures = 0
+                self.walletIsUnreadable = false
                 
                 // Hide signup view and launch create wallet flow.
                 Log.info("ResetApp - Launching signup after cleanup")

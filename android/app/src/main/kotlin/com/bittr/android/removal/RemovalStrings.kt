@@ -17,6 +17,13 @@ internal object RemovalStrings {
         "Are you sure you want to remove this wallet from your device?\n\n" +
             "You can restore the wallet using your recovery phrase."
 
+    // `removeunreadablewallet`.
+    const val REMOVE_UNREADABLE_WALLET =
+        "We can't read the wallet on this device, so we can't close its lightning connection before removing it. " +
+            "Any funds in your lightning connection may be lost.\n\nYou can only restore this wallet with its " +
+            "recovery phrase. Without it, all funds in this wallet will be lost.\n\nAre you sure you want to " +
+            "remove this wallet from your device?"
+
     /** `restorewallet2`. */
     const val RESTORE_WALLET_2 =
         "Are you sure you'd like to remove this wallet from your device?\n\n" +

@@ -221,6 +221,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
     
     @IBAction func restoreButtonTapped(_ sender: UIButton) {
         self.view.endEditing(true)
+        guard !self.restoreButtonSpinner.isAnimating else { return }
         guard !self.mnemonicView.isHidden else {
             self.showAlert(title: Language.getWord(withID: "becareful"), message: Language.getWord(withID: "mnemonichidden"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
             return
@@ -245,6 +246,13 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
         }
         let enteredMnemonic = enteredWords.joined(separator: " ")
         
+        // Make sure the entered seed phrase is valid.
+        guard enteredMnemonic.isValidMnemonic() else {
+            // The entered seed phrase is invalid.
+            self.resetWithError(Language.getWord(withID: "invalidphrase2"))
+            return
+        }
+        
         // Check whether this is a PIN reset or wallet restoration.
         if coreVC.resettingPin {
             Log.info("PIN reset mode detected.")
@@ -255,7 +263,46 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
                 currentMnemonic = try CacheManager.readMnemonic()
             } catch {
                 Log.info("Keychain cannot be read.")
-                self.resetWithKeychainUnavailable(sender)
+                
+                // Check whether we already knew the Keychain is unreadable.
+                guard coreVC.walletIsUnreadable else {
+                    // The Keychain wasn't unreadable until now. Alert the user.
+                    self.resetWithKeychainUnavailable(sender)
+                    return
+                }
+                
+                // Check whether the wallet contains Lightning data.
+                guard LightningStorage.hasLightningState() else {
+                    // The wallet on the device doesn't have a Lightning state.
+                    // We cannot verify the entered mnemonic against LDK Node's lightning data.
+                    // Prompt the user to remove their wallet. There's no Lightning channel.
+                    self.resetWithError(Language.getWord(withID: "unreadablephraseunchecked"))
+                    return
+                }
+                
+                // Verify that the entered mnemonic matches LDK Node's lightning data for this wallet.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let owner = BitcoinManager.shared.lightningStateOwner(of: enteredMnemonic)
+                    DispatchQueue.main.async {
+                        guard owner != .unknown else {
+                            self.resetWithError(Language.getWord(withID: "unreadablephraseunknown"))
+                            return
+                        }
+                        guard owner == .thisWallet else {
+                            Log.info("Entered mnemonic doesn't belong to the wallet on this device.")
+                            // Prompt the user to enter the correct seed phrase, or remove their wallet.
+                            self.resetWithError(Language.getWord(withID: "unreadablephrasemismatch"))
+                            return
+                        }
+                        Log.info("Entered mnemonic belongs to the wallet on this device.")
+                        // Proceed to PIN reset.
+                        
+                        self.signupVC?.mnemonicAwaitingPin = enteredMnemonic
+                        self.restoreButtonSpinner.stopAnimating()
+                        self.restoreButtonText.alpha = 1
+                        self.signupVC?.moveToPage(1, checkConnection: false)
+                    }
+                }
                 return
             }
             guard let currentMnemonic else {
@@ -274,15 +321,6 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
             
         } else {
             Log.info("Wallet restore mode detected.")
-            
-            // Validate mnemonic before storing.
-            guard enteredMnemonic.isValidMnemonic() else {
-                Log.info("Mnemonic validation failed.")
-                self.resetWithError(Language.getWord(withID: "invalidphrase2"))
-                return
-            }
-            Log.info("Mnemonic validation successful")
-            
             do {
                 try CacheManager.ensureNoWalletExists()
             } catch CacheManager.WalletCreationError.walletExists {
@@ -317,6 +355,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
     
     @IBAction func backButtonTapped(_ sender: UIButton) {
         self.view.endEditing(true)
+        guard !self.restoreButtonSpinner.isAnimating else { return }
         
         if self.signupVC == nil {
             return
@@ -326,8 +365,16 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
             // We're resetting the device PIN.
             self.signupVC!.coreVC!.pinContainerView.alpha = 1
             self.signupVC!.coreVC!.resettingPin = false
+            self.signupVC!.mnemonicAwaitingPin = nil
+            self.signupVC!.coreVC!.walletIsUnreadable = false
             // Go back from SignupVC to PinVC.
-            self.signupVC!.coreVC!.showPin()
+            let coreVC = self.signupVC!.coreVC!
+            coreVC.showPin {
+                if CacheManager.mnemonicIsUnreadable() {
+                    // Recheck mnemonic readability when returning to PinVC.
+                    coreVC.checkWalletAvailability()
+                }
+            }
         } else {
             // We're restoring an existing wallet.
             self.signupVC!.mnemonicAwaitingPin = nil
@@ -336,6 +383,7 @@ class RestoreViewController: UIViewController, UITextFieldDelegate {
     }
     
     @IBAction func removeWalletButtonTapped(_ sender: UIButton) {
+        guard !self.restoreButtonSpinner.isAnimating else { return }
         self.coreVC!.restoreWalletTapped()
     }
     

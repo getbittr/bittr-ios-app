@@ -159,6 +159,7 @@ class PinViewController: UIViewController, UITextFieldDelegate, UICollectionView
                 self.coreVC?.showKeychainUnavailableAlert { self.confirmPinButtonTapped(sender) }
                 return
             }
+            self.coreVC?.walletReadFailures = 0
             
             if pinCheck == .correct {
                 // Correct pin.
