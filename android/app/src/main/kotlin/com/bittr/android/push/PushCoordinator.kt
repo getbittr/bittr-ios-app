@@ -552,17 +552,24 @@ class PushCoordinator(
     }
 
     // Close gives the payout up; bittr offers it again through the pending-payout check.
-    private fun payoutRetryAlert(message: String, notificationId: String) = alert(
-        null,
-        PushStrings.BITTR_PAYOUT,
-        message,
-        close { stopWaitingForPayout(notificationId) },
-        PushAlertButton(PushStrings.TRY_AGAIN, dismisses = false) {
-            if (payoutIsAlreadyRunning() || !payoutIsStillWaiting(notificationId)) return@PushAlertButton
-            showLoading(TestID.Loading.receivingPayment, PushStrings.RECEIVING_PAYMENT)
-            launchPayout { facilitatePayout() }
-        },
-    )
+    private fun payoutRetryAlert(message: String, notificationId: String) {
+        if (!signedIn) {
+            // The payout stays held, so it is offered again once the PIN has been entered.
+            alert(null, PushStrings.BITTR_PAYOUT, PushStrings.BITTR_PAYOUT_SIGN_IN, okay())
+            return
+        }
+        alert(
+            null,
+            PushStrings.BITTR_PAYOUT,
+            message,
+            close { stopWaitingForPayout(notificationId) },
+            PushAlertButton(PushStrings.TRY_AGAIN, dismisses = false) {
+                if (payoutIsAlreadyRunning() || !payoutIsStillWaiting(notificationId)) return@PushAlertButton
+                showLoading(TestID.Loading.receivingPayment, PushStrings.RECEIVING_PAYMENT)
+                launchPayout { facilitatePayout() }
+            },
+        )
+    }
 
     /** `handleChannelFullWithSwapSuggestion`. */
     private fun channelFull(outcome: LightningPayout.Outcome.ChannelFull, notificationId: String) {

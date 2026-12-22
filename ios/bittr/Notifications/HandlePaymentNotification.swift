@@ -202,6 +202,11 @@ extension CoreViewController {
     
     // Close gives the payout up; bittr offers it again through the pending-payout check.
     func showPayoutRetryAlert(_ message: String, notificationId: String, retry: @escaping () -> Void) {
+        guard self.userHasSignedIn else {
+            // The payout stays held, so it is offered again once the PIN has been entered.
+            self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: Language.getWord(withID: "bittrpayoutsignin"), buttons: [.dismiss(Language.getWord(withID: "okay"))])
+            return
+        }
         self.showAlert(title: Language.getWord(withID: "bittrpayout"), message: message, buttons: [.dismiss(Language.getWord(withID: "close")) { self.stopWaitingForPayout(notificationId) }, .action(Language.getWord(withID: "tryagain"), retry)])
     }
     
