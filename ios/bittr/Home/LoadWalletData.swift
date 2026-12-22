@@ -339,6 +339,7 @@ extension CoreViewController {
     
     func didSignIn() {
         self.userHasSignedIn = true
+        self.walletReadFailures = 0
         if !self.walletHasSynced {
             self.startWallet()
         }

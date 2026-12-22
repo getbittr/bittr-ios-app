@@ -51,6 +51,7 @@ enum SecureStore {
     enum SecureStoreError: Error {
         case unexpectedStatus(OSStatus)
         case writeVerificationFailed
+        case undecodable
     }
 
     /// Unlock requirement for an item. Both variants are ThisDeviceOnly
@@ -76,7 +77,8 @@ enum SecureStore {
 
     static func getString(account: String) throws -> String? {
         guard let data = try getData(account: account) else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard let value = String(data: data, encoding: .utf8) else { throw SecureStoreError.undecodable }
+        return value
     }
 
     // MARK: - Data
