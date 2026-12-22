@@ -86,9 +86,9 @@ appId: ${APP_ID}
 - runScript: ../scripts/sleep.js
 
 # Unlock. Because a payment is waiting (incomingPaymentIsWaiting), the app shows
-# the "syncing wallet" loading card while the wallet syncs. Both this card and
-# the "receiving payment" one below are transient: on a warm wallet the sync
-# (and a fast backend reply) can flash them between two Maestro hierarchy polls,
+# the "syncing wallet" loading card until the node runs. Both this card and
+# the "receiving payment" one below are transient: with the node running the
+# first is skipped, and a fast backend reply can flash the second between polls,
 # so both checks are best-effort (optional) — the terminal "Incoming payment"
 # alert below is the real proof the deferred .htlcIncoming flow ran.
 - runFlow: ../helpers/unlock.yaml

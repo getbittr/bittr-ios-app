@@ -64,11 +64,9 @@ internal object PushStrings {
     const val EARLIER_SWAP_STATUS = "Your swap of <b><amount> sats</b> has a new status: <b><status></b>."
     const val EARLIER_SWAP_ACTION = "Once you're done here, please open that swap from its transaction, so we can complete it."
 
-    // Lightning address (`paymentrequest`, `paymentrequest2`, `paymentrequest3`, `generatinginvoice`).
+    // Lightning address (`paymentrequest`, `paymentrequest2`, `generatinginvoice`).
     const val PAYMENT_REQUEST = "Payment Request"
     const val PAYMENT_REQUEST_SIGN_IN = "Someone wants to pay you <b><amount> satoshis</b>! Please sign in to accept the payment."
-    const val PAYMENT_REQUEST_HANDLE_NOW =
-        "Someone wants to pay you <b><amount> satoshis</b>! Accept now or try again later in Device Details."
     const val GENERATING_INVOICE = "Generating invoice"
     const val PAYMENT_REQUEST_FAILED = "Payment Request Failed"
     const val PAYMENT_REQUEST_FAILED_2 =
@@ -84,7 +82,6 @@ internal object PushStrings {
     const val CANCEL = "Cancel"
     const val CONFIRM = "Confirm"
     const val TRY_AGAIN = "Try again"
-    const val HANDLE_NOW = "Handle now"
     const val RECEIVE_ONCHAIN = "Receive on-chain"
     const val SWAP_AND_RECEIVE_INSTANTLY = "Swap & Instant Receive"
 

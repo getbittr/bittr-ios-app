@@ -391,8 +391,9 @@ extension CoreViewController {
             return
         }
         
-        // A push held for the sync is handled now, even with the syncing card up, unless a channel-full choice just carried it out.
-        if let heldPush = self.lightningNotification, !choiceWasForWaitingPayout, !CacheManager.walletRemovalIsInProgress() {
+        // A push still held is handled now, unless its alert is up or a channel-full choice just carried it out.
+        let isStillHeld = self.lightningNotification?.type == .swap || self.syncingCardIsUp() || self.showsNoAlertOrLoading()
+        if let heldPush = self.lightningNotification, isStillHeld, !choiceWasForWaitingPayout, !CacheManager.walletRemovalIsInProgress() {
             self.handlePush(heldPush)
         }
         self.handleWaitingPushes()

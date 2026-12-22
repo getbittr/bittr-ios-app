@@ -255,8 +255,10 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
             transaction1.timestamp > transaction2.timestamp
         }
         
-        // Update cache
-        CacheManager.cachedHomeTransactions = self.visibleTransactions
+        // Update cache, unless a refresh is rebuilding the list from it.
+        if !self.didStartReset {
+            CacheManager.cachedHomeTransactions = self.visibleTransactions
+        }
         
         guard !didFindDuplicateTransaction else {
             self.reloadTransactionsTable()
@@ -265,7 +267,9 @@ class HomeViewController: UIViewController, UITableViewDelegate, UITableViewData
         
         // Update balance and transactions.
         // For funding transactions, .channelReady will update the balance.
-        if !thisTransaction.isFundingTransaction {
+        // The loaded balance already counts a payment it had received, and one it was sending.
+        let balanceCountsIt = BitcoinManager.shared.bittrWallet.allTransactions.contains { $0.cacheIDs.contains(thisTransaction.id) && ($0.status == .succeeded || $0.direction == .outbound) }
+        if !thisTransaction.isFundingTransaction, !balanceCountsIt {
             BitcoinManager.shared.bittrWallet.satoshisLightning += (thisTransaction.received - thisTransaction.sent)
         }
         BitcoinManager.shared.bittrWallet.lightningChannels = BitcoinManager.shared.listChannels()

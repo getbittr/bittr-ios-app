@@ -103,9 +103,22 @@ extension CoreViewController {
         // Set CoreVC.
         BitcoinManager.shared.coreVC = self
         
-        if !isConnectedToPeer() {
+        // Start listening for events.
+        BitcoinManager.shared.listenForEvents()
+        
+        // Connect to peer.
+        if isConnectedToPeer() {
+            self.handleHeldReceives()
+        } else {
             // Connect to peer.
-            Task { _ = await BitcoinManager.shared.connectToLightningPeer()}
+            self.isConnectingToPeer = true
+            Task {
+                _ = await BitcoinManager.shared.connectToLightningPeer()
+                await MainActor.run {
+                    self.isConnectingToPeer = false
+                    self.handleHeldReceives()
+                }
+            }
         }
         
         DispatchQueue.global(qos: .userInitiated).async {

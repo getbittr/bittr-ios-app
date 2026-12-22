@@ -35,11 +35,11 @@ extension CoreViewController {
         if !self.userHasSignedIn {
             Log.info("User hasn't signed in yet. Storing notification for later.")
             // No alert: let them unlock as quickly as possible.
-        } else if !self.walletHasSynced {
-            Log.info("Wallet hasn't synced yet.")
+        } else if BitcoinManager.shared.status()?.isRunning != true {
+            Log.info("Node hasn't started yet.")
             self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
         } else {
-            Log.info("Wallet has synced. Will process notification.")
+            Log.info("Node is running. Will process notification.")
             if !notification.wasNotified {
                 // App was open when notification came in.
                 Log.info("Will notify user of alert.")
@@ -52,12 +52,29 @@ extension CoreViewController {
         }
     }
     
+    // Receiving needs the running node, not the sync. A swap update still waits for the sync.
+    @discardableResult
+    func handleHeldReceives() -> Bool {
+        guard self.userHasSignedIn, !self.isConnectingToPeer, !self.walletIsBeingRemoved, !CacheManager.walletRemovalIsInProgress(), BitcoinManager.shared.status()?.isRunning == true else { return false }
+        var didHandle = false
+        if self.incomingPaymentIsWaiting {
+            self.handleHTLCNotification()
+            if self.isHandlingIncomingHTLC { return true }
+            didHandle = true
+        }
+        if let heldPush = self.lightningNotification, heldPush.type != .swap, self.deferredPayoutChoice == nil, self.showsNoAlertOrLoading() || self.syncingCardIsUp() {
+            self.handlePush(heldPush)
+            didHandle = true
+        }
+        return didHandle
+    }
+    
     func handleHTLCNotification() {
         Log.info("Will handle HTLC (incoming payment) notification. signedIn=\(self.userHasSignedIn) synced=\(self.walletHasSynced) alreadyHandling=\(self.isHandlingIncomingHTLC)")
         if !self.userHasSignedIn {
             self.incomingPaymentIsWaiting = true
             // No alert: let them unlock as quickly as possible.
-        } else if !self.walletHasSynced {
+        } else if BitcoinManager.shared.status()?.isRunning != true {
             self.incomingPaymentIsWaiting = true
             self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
         } else {
@@ -729,27 +746,27 @@ extension CoreViewController {
     }
     
     func syncLDKnode() {
-        if BitcoinManager.shared.status()?.isRunning == true {
-            
+        if BitcoinManager.shared.status()?.isRunning == true, !self.isContinuingStartWallet {
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     // Sync LDK node.
                     try BitcoinManager.shared.syncWallets()
-                    Log.info("Did sync LDK node.")
-                    
-                    // Fetch channel details.
-                    let channels = BitcoinManager.shared.listChannels()
-                    Log.info("Did list channels.")
-                    
-                    // Reset balance and transactions.
-                    DispatchQueue.main.async {
-                        BitcoinManager.shared.bittrWallet.lightningChannels = channels
-                        Log.info("Will reload wallet data.")
-                        self.homeVC!.loadWalletData()
-                    }
                 } catch {
                     Log.info("Could not sync LDK node. \(error.localizedDescription)")
                     SentryManager.capture(error, context: "HandlePaymentNotification row 484")
+                    return
+                }
+                Log.info("Did sync LDK node.")
+                
+                // Fetch channel details.
+                let channels = BitcoinManager.shared.listChannels()
+                Log.info("Did list channels.")
+                
+                // Reset balance and transactions.
+                DispatchQueue.main.async {
+                    BitcoinManager.shared.bittrWallet.lightningChannels = channels
+                    Log.info("Will reload wallet data.")
+                    self.homeVC!.loadWalletData()
                 }
             }
         }
@@ -1005,6 +1022,15 @@ extension CoreViewController {
             self.deferredPayoutChoice = { [weak self] in self?.swapAndPayForNotification() }
             return
         }
+        
+        // The swap needs the on-chain wallet, which starts after the sync.
+        guard self.walletHasSynced else {
+            Log.info("swapAndPayForNotification before the sync. Deferring until it has finished.")
+            self.deferredPayoutChoice = { [weak self] in self?.swapAndPayForNotification() }
+            self.showLoading(id: TestID.Loading.syncingWallet, message: Language.getWord(withID: "syncingwallet3"))
+            return
+        }
+        if self.syncingCardIsUp() { self.hideLoading() }
         
         guard let notificationId = self.pendingNotificationId, !self.payoutIsAnswered(notificationId) else {
             Log.info("This payout is no longer waiting; not opening the swap.")

@@ -18,10 +18,9 @@ class LightningAddressPushTest {
     @Test
     fun `the steps follow iOS's order`() {
         val handler = LightningAddressPush(lightning = unused(), http = unusedHttp())
-        assertEquals(LightningAddressPush.Step.AskToSignIn, handler.step(signedIn = false, synced = true, wasNotified = false))
-        assertEquals(LightningAddressPush.Step.WaitForSync, handler.step(signedIn = true, synced = false, wasNotified = true))
-        assertEquals(LightningAddressPush.Step.HandleNow, handler.step(signedIn = true, synced = true, wasNotified = true))
-        assertEquals(LightningAddressPush.Step.AskHandleNow, handler.step(signedIn = true, synced = true, wasNotified = false))
+        assertEquals(LightningAddressPush.Step.AskToSignIn, handler.step(signedIn = false, synced = true))
+        assertEquals(LightningAddressPush.Step.WaitForSync, handler.step(signedIn = true, synced = false))
+        assertEquals(LightningAddressPush.Step.HandleNow, handler.step(signedIn = true, synced = true))
     }
 
     @Test
