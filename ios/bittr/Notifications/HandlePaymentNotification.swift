@@ -193,6 +193,23 @@ extension CoreViewController {
         return CacheManager.payoutWasAnswered(notificationId) || CacheManager.payoutInvoiceHashes(notificationId).contains { BitcoinManager.shared.getPaymentDetails(paymentHash: $0)?.status == .succeeded }
     }
     
+    // Make sure a pending payout hasn't yet been received successfully.
+    func payoutHasArrived(_ payout: BittrPendingPayout) -> Bool {
+        
+        // Check whether an invoice with this ID has been paid out successfully.
+        let invoiceWasPaid = CacheManager.payoutInvoiceHashes(payout.id ?? "").contains { BitcoinManager.shared.getPaymentDetails(paymentHash: $0)?.status == .succeeded }
+        
+        // Check whether a currently open channel has a funding transaction with this ID.
+        let transactionId = payout.transaction?["tx_id"] as? String
+        let fundedChannel = transactionId != nil && BitcoinManager.shared.listChannels().contains { $0.fundingTxo?.txid == transactionId }
+        
+        // Check whether a funding transaction with this ID belongs to a channel that has since been closed.
+        let wasFundingTransaction = CacheManager.getLightningTransactions().contains { $0.isFundingTransaction && $0.id == transactionId }
+        
+        // Invoice was paid, channel was funded, or closed channel was funded.
+        return invoiceWasPaid || fundedChannel || wasFundingTransaction
+    }
+    
     func stopWaitingForPayout(_ notificationId: String) {
         if self.lightningNotification?.notificationID == notificationId {
             self.lightningNotification = nil

@@ -295,7 +295,9 @@ extension UIViewController {
                     case .success(let receivedDictionary):
                         Log.info("Successfully received notifications dictionary.")
                         
-                        let receivedNotifications = receivedDictionary.toNotifications()
+                        // Prevent notifying the user about a payout that has already arrived.
+                        let wallet = coreVC ?? deviceVC?.coreVC
+                        let receivedNotifications = receivedDictionary.toNotifications().filter { wallet?.payoutHasArrived($0) != true }
                         Log.debug("Received notifications: \(receivedNotifications.count)")
                         
                         guard let lastNotification = receivedNotifications.last, let amountMsat = lastNotification.transaction?["bitcoin_amount"] as? String else {
