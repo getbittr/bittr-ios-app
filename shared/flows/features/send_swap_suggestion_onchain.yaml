@@ -205,7 +205,7 @@ appId: ${APP_ID}
     direction: DOWN
     duration: 800
 - assertVisible:
-    id: "send.toLabel"
+    id: "send.toTextField"
 
 # Close Send → back on Home.
 - tapOn:

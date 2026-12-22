@@ -3,10 +3,11 @@
 # Like features/send_onchain.yaml, but instead of typing an amount the user taps
 # the "You can send <amount> satoshis" label to send the maximum. Because that
 # leaves only the minimum fee as headroom, the fee step is exercised hard:
-#   1. Open Send, switch to Regular, wait out the BDK sync spinner.
+#   1. Open Send and enter the address, which switches it to Regular; press the
+#      keyboard return (jumps to the amount field) and wait out the BDK sync
+#      spinner.
 #   2. Tap the "Send all" label and confirm the amount lands in the field.
-#   3. Enter the address, press the keyboard return (jumps to the amount field),
-#      tap Done — sliding to the ConfirmSendViewController.
+#   3. Tap Next — sliding to the ConfirmSendViewController.
 #   4. Pick the fast (≈10 min) fee. For a max-amount send that fee usually
 #      exceeds the balance → a "Balance" alert offers "Update amount"; take it
 #      and confirm the amount shrank.
@@ -50,14 +51,25 @@ appId: ${APP_ID}
 - tapOn:
     id: "home.sendButton"
 
-# Switch to Regular (onchain). Dismiss the "syncing wallet" alert if present,
-# then wait for the BDK spinner to stop — once it does, the "You can send
-# <amount> satoshis" label holds the real maximum.
+# Enter the destination address: a typed address switches Send to Regular
+# (onchain) and shows the amount and "You can send…" rows. The return key
+# confirms it and moves to the amount field. Dismiss the "syncing wallet" alert
+# if present (it can come with either step), then wait for the BDK spinner to
+# stop — once it does, the "You can send <amount> satoshis" label holds the
+# real maximum.
 - tapOn:
-    id: "send.regularButton"
+    id: "send.toTextField"
+- inputText: "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
 - tapOn:
     id: "alert.button.0"
     optional: true
+- pressKey: Enter
+- tapOn:
+    id: "alert.button.0"
+    optional: true
+- assertVisible:
+    id: "send.toLabel"
+    text: "Address"
 - extendedWaitUntil:
     notVisible:
       id: "send.bdkSpinner"
@@ -77,21 +89,22 @@ appId: ${APP_ID}
     id: "send.availableLabel"
 - evalScript: ${output.previousSendable = maestro.copiedText}
 
+# The amount keyboard may cover the "You can send" row. The currency button
+# closes it; Cancel keeps the currency.
+- tapOn:
+    id: "send.currencyButton"
+- tapOn:
+    id: "alert.button.0"
+
 # Tap the "You can send <amount> satoshis" label to fill the amount field with
-# the maximum sendable amount, and confirm it landed.
+# the maximum sendable amount, confirm it landed, and continue with Next.
 - tapOn:
     id: "send.availableButton"
 - assertVisible:
     id: "send.amountTextField"
     text: ".*[0-9].*"
-
-# Enter the destination address, then press the keyboard return — it jumps to
-# the amount field (which still holds the Send-all amount) — and tap Done.
 - tapOn:
-    id: "send.toTextField"
-- inputText: "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
-- pressKey: Enter
-- runFlow: ../helpers/amount_done.yaml
+    id: "send.nextButton"
 
 # Slid to the ConfirmSendViewController. Remember the BTC amount (8 decimals, so
 # it changes reliably if the amount is later reduced to fit the fee).
@@ -211,24 +224,35 @@ appId: ${APP_ID}
       - tapOn:
           id: "header.downButton"
 
-# Back on Send. lightSync refreshes the sendable amount once the post-send sync
-# lands, so this label has to end up reading something other than it did before —
-# the balance has dropped by the amount sent plus fees. Waiting for the change is
-# what proves that refresh happened, instead of assuming it did. Same shape as
-# the fee-adjustment wait earlier in this flow.
+# Back on the SendViewController with the fields cleared: the address field is
+# empty, so its title and the amount row are hidden.
+- assertVisible:
+    id: "send.toTextField"
+- assertNotVisible:
+    id: "send.toTextField"
+    text: ".*bcrt1.*"
+- assertNotVisible:
+    id: "send.toLabel"
+- assertNotVisible:
+    id: "send.amountTextField"
+- takeScreenshot: shared/docs/screenshots/send_onchain_all/06_send_cleared
+
+# lightSync refreshes the sendable amount once the post-send sync lands, so the
+# label has to end up reading something other than it did before — the balance
+# has dropped by the amount sent plus fees. It only shows for an entered code,
+# so enter the address again first; waiting for the change is what proves that
+# refresh happened, instead of assuming it did. Same shape as the fee-adjustment
+# wait earlier in this flow.
+- tapOn:
+    id: "send.toTextField"
+- inputText: "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
+- assertVisible:
+    id: "send.availableLabel"
 - extendedWaitUntil:
     notVisible:
       id: "send.availableLabel"
       text: "${output.previousSendable}"
     timeout: 60000
-
-# Back on the SendViewController with the fields cleared.
-- assertVisible:
-    id: "send.toLabel"
-- assertNotVisible:
-    id: "send.toTextField"
-    text: ".*bcrt1.*"
-- takeScreenshot: shared/docs/screenshots/send_onchain_all/06_send_cleared
 
 # Close Send.
 - tapOn:

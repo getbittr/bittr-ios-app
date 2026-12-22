@@ -201,6 +201,7 @@
     "amountTextField": null,
     "pasteButton": null,
     "scanButton": null,
+    "nfcButton": null,
     "regularButton": null,
     "switchQuestionButton": null,
     "currencyButton": null,

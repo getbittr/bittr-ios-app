@@ -81,7 +81,6 @@
         "shared/flows/features/receive_invoice.yaml",
         "shared/flows/features/receive_onchain.yaml",
         "shared/flows/features/send_lightning.yaml",
-        "shared/flows/features/send_onchain.yaml",
         "shared/flows/features/send_onchain_all.yaml"
       ]
     },
@@ -213,16 +212,19 @@
       ]
     },
     {
-      "matcher": "Address and amount",
+      "matcher": "Address",
       "class": "copy",
       "keys": [
-        "addressandamount"
+        "address"
       ],
       "texts": {
-        "addressandamount": "Address and amount"
+        "address": "Address"
       },
+      "why": "The Send address field's title (send.toLabel) once an address is entered.",
       "flows": [
-        "shared/flows/features/receive_onchain.yaml"
+        "shared/flows/features/receive_onchain.yaml",
+        "shared/flows/features/send_onchain.yaml",
+        "shared/flows/features/send_onchain_all.yaml"
       ]
     },
     {
@@ -362,14 +364,15 @@
       ]
     },
     {
-      "matcher": "Invoice and amount",
+      "matcher": "Invoice",
       "class": "copy",
       "keys": [
-        "invoiceandamount"
+        "invoice"
       ],
       "texts": {
-        "invoiceandamount": "Invoice and amount"
+        "invoice": "Invoice"
       },
+      "why": "The Send address field's title (send.toLabel) once an invoice is entered.",
       "flows": [
         "shared/flows/features/receive_invoice.yaml",
         "shared/flows/features/receive_onchain.yaml",

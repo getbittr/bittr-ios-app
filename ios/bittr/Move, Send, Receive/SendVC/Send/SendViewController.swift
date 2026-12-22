@@ -7,8 +7,9 @@
 
 import UIKit
 import LDKNode
+import CoreNFC
 
-class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFailureReporting {
+class SendViewController: UIViewController, UITextFieldDelegate, UITextViewDelegate, OnchainSyncFailureReporting {
     
     // Generic
     @IBOutlet weak var yellowCard: UIView!
@@ -23,6 +24,7 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     @IBOutlet weak var centerBackgroundButton: UIButton!
     
     // Switch view
+    @IBOutlet weak var switchStack: UIView!
     @IBOutlet weak var viewRegular: UIView!
     @IBOutlet weak var viewInstant: UIView!
     @IBOutlet weak var regularButton: UIButton!
@@ -34,10 +36,10 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     @IBOutlet weak var switchQuestionButton: UIButton!
     
     // To view
-    @IBOutlet weak var toLabel: UILabel! // Address or Invoice
     @IBOutlet weak var addressStack: UIView!
     @IBOutlet weak var toView: UIView! // Background
-    @IBOutlet weak var toTextField: UITextField! // Text field
+    @IBOutlet weak var toTextField: SendToTextView!
+    @IBOutlet weak var toTitle: UILabel!
     @IBOutlet weak var toButton: UIButton!
     @IBOutlet weak var backgroundQR: UIView!
     @IBOutlet weak var backgroundPaste: UIView!
@@ -47,9 +49,15 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     @IBOutlet weak var stackLabelPaste: UILabel!
     @IBOutlet weak var stackImageQR: UIImageView!
     @IBOutlet weak var stackImagePaste: UIImageView!
+    @IBOutlet weak var backgroundNFC: UIView!
+    @IBOutlet weak var nfcButton: UIButton!
+    @IBOutlet weak var stackLabelNFC: UILabel!
+    @IBOutlet weak var stackImageNFC: UIImageView!
     
     // Amount view
     @IBOutlet weak var amountStack: UIView!
+    @IBOutlet var amountBelowAddress: NSLayoutConstraint!
+    @IBOutlet weak var availableStack: UIView!
     @IBOutlet weak var btcView: UIView!
     @IBOutlet weak var btcLabel: UILabel!
     @IBOutlet weak var btcButton: UIButton!
@@ -64,6 +72,7 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     
     // Main scroll - Next button
     @IBOutlet weak var nextView: UIView! // Background
+    @IBOutlet var nextBelowAvailable: NSLayoutConstraint!
     @IBOutlet weak var nextSpinner: UIActivityIndicatorView!
     @IBOutlet weak var nextLabel: UILabel! // Next or Manual input
     @IBOutlet weak var nextButton: UIButton!
@@ -82,10 +91,12 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     var filledInAmount:String? // The amount the app itself last put in the amount field.
     var completedTransaction:Transaction?
     var bitcoinQR = ""
+    var bitcoinQRInvoice = ""
     var toTextIsTyped = false
     var pendingLightningInvoice = ""
     var pendingOnchainAddress = ""
     var pendingOnchainAmount:Int = 0
+    var nfcSession: NFCNDEFReaderSession?
     
     // Pending URI data from segue
     var pendingPaymentURI: String?
@@ -118,6 +129,10 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     // Confirm variables
     var confirmSendVC:ConfirmSendViewController?
     var feeEstimates:FeeEstimates?
+    
+    // Row layout
+    lazy var amountBelowSwitch = self.amountStack.topAnchor.constraint(equalTo: self.viewRegular.bottomAnchor, constant: 30)
+    lazy var nextBelowAddress = self.nextView.topAnchor.constraint(equalTo: self.addressStack.bottomAnchor, constant: 20)
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -239,6 +254,10 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     }
     
     @IBAction func amountButtonTapped(_ sender: UIButton) {
+        if let invoiceAmount = self.invoiceAmount {
+            self.showInvoiceAmountFixed(invoiceAmount)
+            return
+        }
         self.amountTextField.becomeFirstResponder()
         self.amountButton.alpha = 0
     }
@@ -282,6 +301,10 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     }
     
     @IBAction func availableButtonTapped(_ sender: UIButton) {
+        if let invoiceAmount = self.invoiceAmount {
+            self.showInvoiceAmountFixed(invoiceAmount)
+            return
+        }
         self.selectCurrency(.satoshis)
         
         if self.onchainOrLightning == .onchain {
@@ -299,6 +322,32 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     func fillInAmount(_ amount:String) {
         self.amountTextField.text = amount
         self.filledInAmount = amount
+        self.didTapAvailable = false
+    }
+    
+    // An invoice that carries an amount is paid for exactly that amount.
+    var invoiceAmount: Int? {
+        guard self.onchainOrLightning == .lightning, let amountMsat = (self.toTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).bolt11Invoice()?.amountMilliSatoshis() else { return nil }
+        return Int(amountMsat)/1000
+    }
+    
+    func updateAmountLock() {
+        let invoiceAmount = self.invoiceAmount
+        if let invoiceAmount {
+            if self.amountTextField.isFirstResponder { self.amountTextField.resignFirstResponder() }
+            if self.amountTextField.text != "\(invoiceAmount)" || self.selectedCurrency != .satoshis {
+                self.fillInAmount("\(invoiceAmount)")
+                self.btcLabel.text = "Sats"
+                self.selectedCurrency = .satoshis
+            }
+        }
+        self.amountView.alpha = invoiceAmount == nil ? 1 : 0.6
+        self.btcView.alpha = invoiceAmount == nil ? 1 : 0.6
+    }
+    
+    func showInvoiceAmountFixed(_ invoiceAmount:Int) {
+        self.view.endEditing(true)
+        self.showAlert(title: Language.getWord(withID: "invoice"), message: Language.getWord(withID: "invoiceamountfixed").replacingOccurrences(of: "<amount>", with: "\(invoiceAmount)".addSpaces()), buttons: [.dismiss(Language.getWord(withID: "okay"))])
     }
     
     @IBAction func toPasteButtonTapped(_ sender: UIButton) {
@@ -312,6 +361,11 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
     func pasteCode(_ code: String) {
         self.view.endEditing(true)
         self.handleScannedOrPastedString(code)
+    }
+    
+    @IBAction func nfcButtonTapped(_ sender: UIButton) {
+        self.view.endEditing(true)
+        self.didTapNFC()
     }
     
     @IBAction func qrButtonTapped(_ sender: UIButton) {
@@ -334,8 +388,8 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
         }
         
         // Pending LNURL data only belongs to the LNURL it came from.
-        let enteredCode = (self.toTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if self.pendingLNURLSource != enteredCode {
+        let enteredCode = (self.toTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if self.pendingLNURLSource != (enteredCode.lud17URL() != nil ? enteredCode : enteredCode.lowercased()) {
             self.clearPendingLnurlState()
         }
         
@@ -400,22 +454,24 @@ class SendViewController: UIViewController, UITextFieldDelegate, OnchainSyncFail
         guard tapped != self.onchainOrLightning else { return }
         
         self.clearPendingLnurlState()
-        
-        if tapped == .onchain, self.bitcoinQR != "" {
-            self.toTextField.text = self.bitcoinQR
-            self.bitcoinQR = ""
-        } else {
-            // Reset fields.
-            self.resetFields()
-        }
+        self.didTapAvailable = false
         
         // Switch view.
         self.onchainOrLightning = tapped
+        
+        // The switch only shows for a combined QR, so both of its codes are at hand.
+        UIView.animate(withDuration: 0.25) {
+            self.toTextField.text = tapped == .onchain ? self.bitcoinQR : self.bitcoinQRInvoice
+        }
         self.updateLabels()
     }
     
     @IBAction func btcButtonTapped(_ sender: UIButton) {
         self.view.endEditing(true)
+        if let invoiceAmount = self.invoiceAmount {
+            self.showInvoiceAmountFixed(invoiceAmount)
+            return
+        }
         
         let bitcoinValue = BitcoinManager.shared.bittrWallet.getCorrectBitcoinValue()
         self.showAlert(title: Language.getWord(withID: "selectcurrency"), message: Language.getWord(withID: "selectcurrencymessage"), buttons: [.dismiss(Language.getWord(withID: "cancel")), .action("Bitcoin") { self.selectCurrency(.bitcoin) }, .action("Satoshis") { self.selectCurrency(.satoshis) }, .action(bitcoinValue.chosenCurrency) { self.selectCurrency(.currency) }])

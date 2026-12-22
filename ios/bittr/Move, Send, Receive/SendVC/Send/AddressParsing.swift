@@ -18,6 +18,7 @@ extension SendViewController {
         // A new code replaces any LNURL that was still pending, and a combined QR's address.
         self.clearPendingLnurlState()
         self.bitcoinQR = ""
+        self.bitcoinQRInvoice = ""
         self.toTextIsTyped = false
         
         // Drain only for onchain addresses without amount.
@@ -96,6 +97,7 @@ extension SendViewController {
             if bitcoinAddress != nil {
                 Log.info("Did also find onchain address.")
                 self.bitcoinQR = bitcoinAddress!
+                self.bitcoinQRInvoice = lightningInvoice
             }
         } else if let bitcoinAddress {
             Log.info("Did find onchain address.")
@@ -190,7 +192,8 @@ extension String {
         if single.isValidInvoice() {
             paymentCode.lightningInvoice = single
         } else if single.isValidEmail() || single.hasPrefix("lnurl") {
-            paymentCode.lnurl = single
+            // A LUD-17 link keeps its case, as its path can need it.
+            paymentCode.lnurl = single.lud17URL() != nil ? String(code.suffix(single.count)) : single
         } else if single.hasPrefix("https://") || single.hasPrefix("http://"), let lnurl = URLComponents(string: single)?.queryItems?.first(where: { $0.name == "lightning" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), lnurl.hasPrefix("lnurl") {
             // LUD-01's fallback: a web link that carries its LNURL in a lightning parameter.
             paymentCode.lnurl = lnurl
@@ -216,12 +219,21 @@ extension String {
     }
     
     func asBitcoinAddress() -> String? {
-        // Verify non-lowercased address first.
-        if self.isValidBitcoinAddress() { return self }
+        // Verify non-lowercased address first, and lowercase a valid uppercase segwit address.
+        if self.isValidBitcoinAddress() {
+            let lowercased = self.lowercased()
+            return lowercased != self && lowercased.isValidBitcoinAddress() ? lowercased : self
+        }
         
         // If invalid, then verify lowercased address.
         guard self.rangeOfCharacter(from: .lowercaseLetters) == nil else { return nil }
         return self.lowercased().isValidBitcoinAddress() ? self.lowercased() : nil
+    }
+    
+    // LUD-17: lnurlp:// and lnurlw:// stand for the same link over https.
+    func lud17URL() -> String? {
+        guard let scheme = ["lnurlp://", "lnurlw://"].first(where: { self.lowercased().hasPrefix($0) }) else { return nil }
+        return "https://" + self.dropFirst(scheme.count)
     }
     
     func isValidBitcoinAddress() -> Bool {

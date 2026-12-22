@@ -2,20 +2,25 @@
 #
 # Starts like features/receive_onchain.yaml (launch, auto-recover/unlock, wait
 # for the Home sync spinner) and then sends a small onchain payment end to end:
-#   1. Open Send and switch to Regular (onchain). Dismiss the "wallet still
-#      syncing" alert if it appears and wait for the BDK sync spinner to stop.
-#   2. Enter a regtest address, switch the amount currency from Sats to the
-#      euro (€) and confirm the currency label reads EUR.
+#   1. Open Send, check the scanner and NFC cards explain they can't be used
+#      here, then enter a regtest address, which switches it to Regular
+#      (onchain). Dismiss the "wallet still syncing" alert if it appears.
+#   2. Switch the amount currency from Sats to the euro (€), confirm the
+#      currency label reads EUR and wait for the BDK sync spinner to stop.
 #   3. Enter 5 (euros) and continue to the ConfirmSendViewController.
 #   4. Verify the address + euro amount, pick the fast (≈10 min) fee, send.
 #   5. Confirm the transaction. On success the app syncs and opens the new
 #      transaction; if the sync hasn't produced it yet it shows the success
 #      alert instead. Either way, mine 6 blocks so it confirms and dismiss
 #      whichever appeared, landing back on Send.
-#   6. Back on Send the fields are cleared and the "You can send <amount>
-#      satoshis" label has refreshed to a new figure (lightSync updates it after
-#      the send); close Send, pull Home to resync and open the new transaction
-#      from the top of the history table.
+#   6. Back on Send the fields are cleared; with the address entered again the
+#      "You can send <amount> satoshis" label has refreshed to a new figure
+#      (lightSync updates it after the send); close Send, pull Home to resync
+#      and open the new transaction from the top of the history table.
+#
+# The Instant question mark is covered by send_lightning, and the Regular /
+# Instant question mark, which only shows for a combined QR, by receive_onchain
+# when the wallet has a channel.
 #
 # Assumes a wallet with an onchain balance (run the buy/receive flows first).
 # If launched on a clean install it auto-runs onboarding first. Does NOT
@@ -89,50 +94,60 @@ appId: ${APP_ID}
       - tapOn:
           id: "alert.button.0"
 - assertVisible:
-    id: "send.regularButton"
-
-# Still on the default Instant (lightning) view: tap the question mark next to
-# the "You can send…" label → an alert when no lightning connection is ready,
-# otherwise the QuestionViewController explaining the connection. Close either
-# → back on Send. Let the scanner alert slide out first, so its Okay isn't
-# mistaken for the new alert's.
+    id: "send.toTextField"
+# Let the scanner alert slide out first, so its Okay isn't mistaken for a later alert's.
 - extendedWaitUntil:
     notVisible:
       id: "alert.button.0"
     timeout: 5000
-- evalScript: ${output.lightningAlert = false}
-- tapOn:
-    id: "send.availableQuestionButton"
-- runFlow:
-    when:
-      visible:
-        id: "alert.button.0"
-    commands:
-      - evalScript: ${output.lightningAlert = true}
-      - takeScreenshot: shared/docs/screenshots/send_onchain/01c_lightning_sendable_alert
-      - tapOn:
-          id: "alert.button.0"
-- runFlow:
-    when:
-      true: ${!output.lightningAlert}
-    commands:
-      - assertVisible:
-          id: "question.yellowCard"
-      - takeScreenshot: shared/docs/screenshots/send_onchain/01c_lightning_sendable_info
-      - tapOn:
-          id: "header.downButton"
-- assertVisible:
-    id: "send.regularButton"
 
-# Switch to Regular (onchain). Recomputing the max sendable amount kicks off a
-# BDK scan if it hasn't run yet, which surfaces a "syncing wallet" alert and
-# spins the spinner next to "You can send 0 satoshis". Dismiss the alert if
-# present, then wait for the spinner to stop before entering an amount.
+# Tap the NFC card. A simulator or emulator can't read tags, so it explains
+# that; a phone with NFC shows the reading prompt or asks to turn NFC on. The
+# first button closes each of them.
 - tapOn:
-    id: "send.regularButton"
+    id: "send.nfcButton"
+- assertVisible:
+    id: "alert.button.0"
+- takeScreenshot: shared/docs/screenshots/send_onchain/01c_nfc_alert
+- tapOn:
+    id: "alert.button.0"
+- extendedWaitUntil:
+    notVisible:
+      id: "alert.button.0"
+    timeout: 5000
+
+# Enter the destination address: a typed address switches Send to Regular
+# (onchain) and shows the amount and "You can send…" rows. Recomputing the max
+# sendable amount kicks off a BDK scan if it hasn't run yet, which surfaces a
+# "syncing wallet" alert and spins the spinner next to "You can send 0
+# satoshis". The return key confirms the address and moves to the amount field;
+# the alert can come with either step, so dismiss it after both.
+- tapOn:
+    id: "send.toTextField"
+- inputText: "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
 - tapOn:
     id: "alert.button.0"
     optional: true
+- pressKey: Enter
+- tapOn:
+    id: "alert.button.0"
+    optional: true
+- assertVisible:
+    id: "send.toLabel"
+    text: "Address"
+
+# Switch the amount currency from Sats to euros via the custom currency alert
+# (this also closes the keyboard), then confirm the label updated to EUR.
+- tapOn:
+    id: "send.currencyButton"
+# Custom currency alert buttons: [Cancel, Bitcoin, Satoshis, €] — euro is index 3.
+- tapOn:
+    id: "alert.button.3"
+- assertVisible:
+    id: "send.currencyLabel"
+    text: "EUR"
+
+# Wait for the spinner to stop before entering an amount.
 - extendedWaitUntil:
     notVisible:
       id: "send.bdkSpinner"
@@ -152,17 +167,6 @@ appId: ${APP_ID}
     id: "send.availableLabel"
 - evalScript: ${output.previousSendable = maestro.copiedText}
 
-# Tap the question mark next to the "Regular"/"Instant" toggle → an alert
-# explaining the difference between Regular and Instant (single Okay button) →
-# close it.
-- tapOn:
-    id: "send.switchQuestionButton"
-- assertVisible:
-    id: "alert.button.0"
-- takeScreenshot: shared/docs/screenshots/send_onchain/02a_regular_instant_info
-- tapOn:
-    id: "alert.button.0"
-
 # Tap the question mark next to the "You can send…" label → an alert explaining
 # the onchain maximum sendable balance (single Okay button) → close it.
 - tapOn:
@@ -172,23 +176,6 @@ appId: ${APP_ID}
 - takeScreenshot: shared/docs/screenshots/send_onchain/02b_max_sendable_info
 - tapOn:
     id: "alert.button.0"
-
-# Enter the destination address. The address keyboard stays up, but tapping the
-# currency toggle next dismisses it on its own.
-- tapOn:
-    id: "send.toTextField"
-- inputText: "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
-
-# Switch the amount currency from Sats to euros via the custom currency alert
-# (this also closes the address keyboard), then confirm the label updated to EUR.
-- tapOn:
-    id: "send.currencyButton"
-# Custom currency alert buttons: [Cancel, Bitcoin, Satoshis, €] — euro is index 3.
-- tapOn:
-    id: "alert.button.3"
-- assertVisible:
-    id: "send.currencyLabel"
-    text: "EUR"
 
 # Enter the amount (5 euros) and continue. "Done" on the amount keyboard moves
 # straight on to the Confirm screen.
@@ -280,27 +267,35 @@ appId: ${APP_ID}
       - tapOn:
           id: "header.downButton"
 
-# Back on Send. lightSync refreshes the sendable amount once the post-send sync
-# lands, so this label has to end up reading something other than it did before —
-# the balance has dropped by the amount sent plus fees. Waiting for the change is
-# what proves that refresh happened, instead of assuming it did. Same shape as
-# the fee-adjustment wait in send_onchain_all.
+# Back on the SendViewController with the fields cleared: the address field is
+# empty, so its title and the amount row are hidden.
+- assertVisible:
+    id: "send.toTextField"
+- assertNotVisible:
+    id: "send.toTextField"
+    text: ".*bcrt1.*"
+- assertNotVisible:
+    id: "send.toLabel"
+- assertNotVisible:
+    id: "send.amountTextField"
+- takeScreenshot: shared/docs/screenshots/send_onchain/06_send_cleared
+
+# lightSync refreshes the sendable amount once the post-send sync lands, so the
+# label has to end up reading something other than it did before — the balance
+# has dropped by the amount sent plus fees. It only shows for an entered code,
+# so enter the address again first; waiting for the change is what proves that
+# refresh happened, instead of assuming it did. Same shape as the fee-adjustment
+# wait in send_onchain_all.
+- tapOn:
+    id: "send.toTextField"
+- inputText: "bcrt1qz2d3feqzlr3ggslt3ugs768utz8kmweah95qgv"
+- assertVisible:
+    id: "send.availableLabel"
 - extendedWaitUntil:
     notVisible:
       id: "send.availableLabel"
       text: "${output.previousSendable}"
     timeout: 60000
-
-# Back on the SendViewController with the fields cleared.
-- assertVisible:
-    id: "send.toLabel"
-- assertNotVisible:
-    id: "send.toTextField"
-    text: ".*bcrt1.*"
-- assertNotVisible:
-    id: "send.amountTextField"
-    text: ".*[0-9].*"
-- takeScreenshot: shared/docs/screenshots/send_onchain/06_send_cleared
 
 # Close Send.
 - tapOn:

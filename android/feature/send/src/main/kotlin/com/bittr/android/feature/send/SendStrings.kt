@@ -9,17 +9,19 @@ internal object SendStrings {
     /** `sendbitcoin`. */
     const val SEND_BITCOIN = "send bitcoin"
     const val YOU_CAN_SEND = "You can send <amount> satoshis."
-    const val ADDRESS_AND_AMOUNT = "Address and amount"
-    const val INVOICE_AND_AMOUNT = "Invoice and amount"
-    const val ENTER_BITCOIN_ADDRESS = "Enter bitcoin address"
-    const val ENTER_BITCOIN_ADDRESS_2 = "Please enter a bitcoin address."
-    const val ENTER_INVOICE = "Enter lightning address or invoice"
+    const val PLEASE_ENTER_ADDRESS_OR_INVOICE = "Please enter an address or invoice."
+    const val ENTER_ADDRESS_OR_INVOICE = "Enter address or invoice"
+    const val PLEASE_ENTER_AMOUNT = "Please enter an amount."
     const val ENTER_AMOUNT = "Enter amount"
     const val ENTER_VALID_AMOUNT = "Please enter a valid amount."
     /** `sendvcscan`. */
     const val SCAN = "Scan"
     /** `sendvcpaste`. */
     const val PASTE = "Paste"
+    /** `sendvcnfc`. */
+    const val NFC = "NFC"
+    /** `sendvcnfcmessage`, for a phone rather than an iPhone. */
+    const val NFC_MESSAGE = "Hold your phone near the payment tag."
     const val REGULAR = "Regular"
     const val INSTANT = "Instant"
     const val NEXT = "Next"
@@ -76,6 +78,12 @@ internal object SendStrings {
             "address or lightning invoice."
     const val INVALID_PAYMENT_LINK =
         "This payment link isn't valid, so bittr won't use it. Please ask the recipient for a new one."
+    const val NFC_NOT_SUPPORTED = "NFC not supported"
+    const val NFC_NOT_AVAILABLE = "Your device can't read NFC tags. Please scan the QR code or paste the code instead."
+    /** Android only: NFC can be switched off. */
+    const val NFC_OFF = "NFC is off"
+    const val NFC_NO_CODE = "We couldn't read a payment code from this tag."
+    const val NFC_OFF_MESSAGE = "Please turn on NFC in your device's settings, or scan the QR code or paste the code instead."
     const val SYNCING = "Syncing"
     const val AWAITING_BDK_SYNC = "To send a regular transaction, please wait a moment while we sync your wallet."
     /** `onchainsyncfailedtitle`. */
@@ -90,6 +98,7 @@ internal object SendStrings {
         "We couldn't fetch the latest conversion rates. Please enter the amount in bitcoin or satoshis."
     const val CANNOT_PROCEED = "We couldn't proceed to the next step"
     const val AMOUNT_MISSING = "Please enter the amount of satoshis you'd like to send."
+    const val INVOICE_AMOUNT_FIXED = "This invoice is for the amount of <b><amount> satoshis</b>. The amount cannot be changed."
     const val BOLT12_NOT_SUPPORTED =
         "This type of lightning payment isn't supported yet. Please use a lightning invoice or address instead."
     const val INVALID_INVOICE_2 = "The following is not a valid invoice.\n\n<invoice>"
