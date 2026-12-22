@@ -98,7 +98,6 @@ object SignupStrings {
         "Something went wrong securely saving your wallet. Please try again."
     const val WALLET_EXISTS =
         "There's already a wallet on this device. Please close and reopen the app to open it."
-    const val PIN_SAVE_FAIL = "Something went wrong securely saving your PIN. Please try again."
 
     // `keychainunavailabletitle` / `keychainunavailable`.
     const val WALLET_UNREADABLE = "Couldn't access your wallet"

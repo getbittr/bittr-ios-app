@@ -59,7 +59,11 @@ fun UnlockScreen(
             message = alert.message,
             buttons = listOfNotNull(
                 alert.dismissLabel?.let { label ->
-                    BittrAlertButton(label, dismissesAlert = true, onClick = viewModel::dismissAlert)
+                    if (alert is UnlockAlert.WalletUnreadable) {
+                        BittrAlertButton(label, onClick = viewModel::restoreUnreadableWallet)
+                    } else {
+                        BittrAlertButton(label, dismissesAlert = true, onClick = viewModel::dismissAlert)
+                    }
                 },
                 when (alert) {
                     is UnlockAlert.Warning, UnlockAlert.ConfirmReset, UnlockAlert.PinMissing ->

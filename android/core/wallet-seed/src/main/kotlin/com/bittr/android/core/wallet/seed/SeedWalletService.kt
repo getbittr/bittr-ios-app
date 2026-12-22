@@ -135,6 +135,27 @@ class SeedWalletService(
         _state.value = WalletState.Ready
     }
 
+    override suspend fun restoreUnreadableWallet(mnemonic: Mnemonic, pin: String) {
+        require(isValidPin(pin)) { "PIN must be $MIN_PIN_LENGTH–$MAX_PIN_LENGTH digits" }
+        // The seed can be read again, so only the PIN needs resetting.
+        if (runCatching { store.read(KEY_SEED) }.isSuccess) return resetPin(mnemonic, pin)
+        val verifier = pinVerifier(pin)
+        val phrase = mnemonic.phrase.toByteArray(Charsets.UTF_8)
+        try {
+            store.write(KEY_SEED, phrase)
+        } catch (e: WalletStorageException) {
+            // A lost Keystore key can't seal anything new while values sealed with it are still stored.
+            store.removeIfPresent(KEY_PIN_ATTEMPTS)
+            store.removeIfPresent(KEY_PIN)
+            runCatching { store.removeIfPresent(RETIRED_KEY_PENDING_CREATION) }
+            store.removeIfPresent(KEY_SEED)
+            store.write(KEY_SEED, phrase)
+        }
+        store.write(KEY_PIN, verifier)
+        resetFailedAttempts()
+        _state.value = WalletState.Ready
+    }
+
     override fun lock() {
         if (_state.value == WalletState.Ready) _state.value = WalletState.Locked
     }

@@ -324,7 +324,7 @@ class PinGateFlowTest {
         resetPinWithThePhrase()
 
         awaitTag(TestID.Alert.buttonAt(0))
-        composeRule.onNodeWithText(SignupStrings.PIN_SAVE_FAIL).assertIsDisplayed()
+        composeRule.onNodeWithText(SignupStrings.MNEMONIC_SAVE_FAIL).assertIsDisplayed()
         composeRule.onNodeWithTag(TestID.Alert.buttonAt(0)).performClick()
         assertFalse(unlocked)
 
@@ -649,7 +649,7 @@ class PinGateFlowTest {
 
         store.failReads = true
         confirmPin(viewModel)
-        assertEquals(SignupStrings.PIN_SAVE_FAIL, viewModel.uiState.value.alert?.message)
+        assertEquals(SignupStrings.MNEMONIC_SAVE_FAIL, viewModel.uiState.value.alert?.message)
         assertEquals(UnlockStep.ResetPinConfirm, viewModel.uiState.value.step)
 
         store.failReads = false
@@ -697,18 +697,17 @@ class PinGateFlowTest {
     }
 
     @Test
-    fun `a mistyped word is an incorrect phrase, unless the seed cannot be checked`() {
+    fun `a mistyped word is an invalid phrase, even when the seed cannot be read`() {
         aWalletWithPin1234()
         val viewModel = gate()
         composeRule.runOnUiThread { viewModel.startPinReset() }
         val mistyped = flowWords.dropLast(1) + "endorsee"
 
-        assertEquals(UnlockStrings.FORGOT_PIN_3, resetPhraseError(viewModel, mistyped))
+        assertEquals(SignupStrings.INVALID_PHRASE_2, resetPhraseError(viewModel, mistyped))
 
         composeRule.runOnUiThread { viewModel.dismissAlert() }
         store.failReads = true
-        assertEquals(UnlockStrings.WALLET_UNREADABLE_2, resetPhraseError(viewModel, mistyped))
-        assertTrue(viewModel.uiState.value.alert is UnlockAlert.WalletUnreadable)
+        assertEquals(SignupStrings.INVALID_PHRASE_2, resetPhraseError(viewModel, mistyped))
     }
 
     private fun resetPhraseError(viewModel: UnlockViewModel, words: List<String> = flowWords): String? {

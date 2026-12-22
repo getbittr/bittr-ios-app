@@ -1,10 +1,12 @@
 package com.bittr.android.core.wallet.ldk.host
 
+import com.bittr.android.core.wallet.LightningStateOwner
 import com.bittr.android.core.wallet.Mnemonic
 import com.bittr.android.core.wallet.WalletExistsException
 import com.bittr.android.core.wallet.WalletRemovalBlockedException
 import com.bittr.android.core.wallet.WalletService
 import com.bittr.android.core.wallet.WalletState
+import com.bittr.android.core.wallet.WrongSeedException
 import com.bittr.android.core.wallet.ldk.node.ManagedNode
 import kotlinx.coroutines.flow.StateFlow
 
@@ -71,6 +73,9 @@ class NodeBackedWalletService(
      * to yes for the same reason [wipeNodeState] is a no-op.
      */
     private val wipeIsSafe: suspend (stopped: ManagedNode?) -> Boolean = { true },
+    // `SeedImportGuard.stateOwner` in production.
+    private val stateOwner: suspend (Mnemonic) -> LightningStateOwner = { LightningStateOwner.Unverifiable },
+    private val nodeStateExists: suspend () -> Boolean = { false },
 ) : WalletService {
 
     override val state: StateFlow<WalletState> get() = seed.state
@@ -181,6 +186,23 @@ class NodeBackedWalletService(
     override suspend fun removeWallet() = host.withWalletDown(
         whileStopped = { stopped -> if (!wipeIsSafe(stopped)) throw WalletRemovalBlockedException() },
     ) {
+        wipeNodeState()
+        seed.removeWallet()
+    }
+
+    override suspend fun lightningStateOwner(mnemonic: Mnemonic): LightningStateOwner = stateOwner(mnemonic)
+
+    override suspend fun hasLightningState(): Boolean = nodeStateExists()
+
+    override suspend fun restoreUnreadableWallet(mnemonic: Mnemonic, pin: String) = host.withWalletDown {
+        // Checked again with the node held down, so the seed is only replaced over its own Lightning data.
+        if (stateOwner(mnemonic) != LightningStateOwner.ThisWallet) {
+            throw WrongSeedException("The recovery phrase offered doesn't own this device's Lightning data")
+        }
+        seed.restoreUnreadableWallet(mnemonic, pin)
+    }
+
+    override suspend fun removeUnreadableWallet() = host.withWalletDown {
         wipeNodeState()
         seed.removeWallet()
     }
